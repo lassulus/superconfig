@@ -59,8 +59,7 @@
     openssh.authorizedKeys.keys = config.users.users.mainUser.openssh.authorizedKeys.keys;
   };
   # Sunshine runs in the games session and reads its server key
-  clan.core.vars.generators.sunshine-server.files."key.pem".owner =
-    lib.mkForce config.users.users.games.name;
+  lass.sunshine.user = config.users.users.games.name;
 
   # Autostart straight into sway: greetd logs the games user in on boot with no
   # prompt and execs sway (a login shell so the wrapped sway + session env from

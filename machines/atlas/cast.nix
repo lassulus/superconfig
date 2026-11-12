@@ -13,6 +13,7 @@
 # retiolum to neoprism.
 {
   config,
+  lib,
   pkgs,
   self,
   ...
@@ -61,13 +62,22 @@ in
   networking.firewall.interfaces.retiolum.allowedTCPPorts = [ port ];
 
   # Owncast's stream key: its admin -> Configuration -> Server Setup ->
-  # Stream Keys
-  clan.core.vars.generators.atlas-cast = {
-    prompts.stream-key = {
-      description = "Owncast stream key for atlas' livestream to cast.lassul.us";
-      type = "hidden";
-      persist = true;
-    };
+  # Stream Keys. The prompt value is stored once as a file.
+  secrets.store.atlas-cast = {
+    prompts.stream-key.description = "Owncast stream key for atlas' livestream to cast.lassul.us";
+    files.stream-key = { };
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "atlas-cast";
+          runtimeInputs = [ pkgs.coreutils ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            cat "$prompts/stream-key" > "$out/stream-key"
+          '';
+        }
+      );
   };
 
   # Off at boot (nothing wants it), started and stopped by
@@ -86,7 +96,7 @@ in
       ExecStart = cast;
       User = user.name;
       LoadCredential = [
-        "stream-key:${config.clan.core.vars.generators.atlas-cast.files.stream-key.path}"
+        "stream-key:${config.secrets.store.atlas-cast.files.stream-key.path}"
       ];
       # wf-recorder finishes the stream on SIGINT
       KillSignal = "SIGINT";
@@ -120,7 +130,7 @@ in
         pkgs.writers.writePython3 "atlas-cast-control" { flakeIgnore = [ "E501" ]; } ./cast-control.py
       } ${toString port} %d/token atlas-cast.service";
       LoadCredential = [
-        "token:${config.clan.core.vars.generators.atlas-cast-control.files.token.path}"
+        "token:${config.secrets.store.atlas-cast-control.files.token.path}"
       ];
       # a fixed name for the polkit rule above
       User = "atlas-cast-control";

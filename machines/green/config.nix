@@ -1,10 +1,11 @@
 {
   config,
+  lib,
   pkgs,
   ...
 }:
 {
-  clan.core.vars.password-store.secretLocation = "/var/state/secret-vars";
+  secrets.settings.store.pass.secretLocation = "/var/state/secrets";
 
   imports = [
     ../../configs
@@ -24,20 +25,28 @@
 
   lass.sync-containers3.inContainer = {
     enable = true;
-    pubkey = config.clan.core.vars.generators.green-container.files."green.sync.pub".path;
+    pubkey = config.secrets.store.green-container.files."green.sync.pub".path;
   };
 
-  clan.core.vars.generators.green-container = {
+  secrets.store.green-container = {
     files."green.sync.key" = { };
-    files."green.sync.pub".secret = false;
-    runtimeInputs = with pkgs; [
-      coreutils
-      openssh
-    ];
-    script = ''
-      ssh-keygen -t ed25519 -N "" -f "$out"/green.sync.key
-      mv "$out"/green.sync.key.pub "$out"/green.sync.pub
-    '';
+    files."green.sync.pub".backend = "in_repo";
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "green-container";
+          runtimeInputs = [
+            pkgs.coreutils
+            pkgs.openssh
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            ssh-keygen -t ed25519 -N "" -f "$out"/green.sync.key
+            mv "$out"/green.sync.key.pub "$out"/green.sync.pub
+          '';
+        }
+      );
   };
 
   systemd.tmpfiles.rules = [

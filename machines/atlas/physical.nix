@@ -1,5 +1,6 @@
 {
   config,
+  lib,
   modulesPath,
   pkgs,
   ...
@@ -72,18 +73,26 @@
     enable = true;
     port = 2222;
     authorizedKeys = config.users.users.root.openssh.authorizedKeys.keys;
-    hostKeys = [ config.clan.core.vars.generators.initrd-ssh.files.ssh_host_ed25519_key.path ];
+    hostKeys = [ config.secrets.store.initrd-ssh.files.ssh_host_ed25519_key.path ];
   };
   # A dedicated key, it lies unencrypted in the initrd on /boot. "activation"
-  # makes it a plain file below secretLocation that is there when the
-  # bootloader install copies it into the initrd (/run/secrets is filled
-  # after that), and keeps it out of the store.
-  clan.core.vars.generators.initrd-ssh = {
-    files.ssh_host_ed25519_key.neededFor = "activation";
-    files."ssh_host_ed25519_key.pub".secret = false;
-    runtimeInputs = [ pkgs.openssh ];
-    script = ''
-      ssh-keygen -t ed25519 -N "" -C "" -f "$out"/ssh_host_ed25519_key
-    '';
+  # makes it a plain file below secretLocation that deploy uploads before the
+  # switch, so it is there when the bootloader install copies it into the
+  # initrd (/run/secrets is filled after that), and keeps it out of the store.
+  secrets.store.initrd-ssh = {
+    files.ssh_host_ed25519_key.activation = true;
+    files."ssh_host_ed25519_key.pub".backend = "in_repo";
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "initrd-ssh";
+          runtimeInputs = [ pkgs.openssh ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            ssh-keygen -t ed25519 -N "" -C "" -f "$out"/ssh_host_ed25519_key
+          '';
+        }
+      );
   };
 }

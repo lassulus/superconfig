@@ -7,7 +7,7 @@
 }:
 let
   cfg = config.lass.hermes.instances.dma;
-  vars = config.clan.core.vars.generators;
+  vars = config.secrets.store;
 
   # Telegram user IDs of lass and Domi. Only they may talk to the bot, in DMs
   # and in groups.
@@ -109,15 +109,23 @@ in
     readWritePaths = [ cfg.stateDir ];
   };
 
-  clan.core.vars.generators.hermes-dma-telegram = {
-    prompts.bot-token = {
-      description = "Telegram bot token (from @BotFather) for hermes-dma";
-      type = "hidden";
-      persist = true;
-    };
+  # The bot token is stored once as a file, as the prompt was persisted.
+  secrets.store.hermes-dma-telegram = {
+    prompts.bot-token.description = "Telegram bot token (from @BotFather) for hermes-dma";
+    files.bot-token = { };
     files."telegram.env" = { };
-    script = ''
-      echo "TELEGRAM_BOT_TOKEN=$(cat "$prompts"/bot-token)" > "$out/telegram.env"
-    '';
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "hermes-dma-telegram";
+          runtimeInputs = [ pkgs.coreutils ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            cat "$prompts/bot-token" > "$out/bot-token"
+            echo "TELEGRAM_BOT_TOKEN=$(cat "$prompts"/bot-token)" > "$out/telegram.env"
+          '';
+        }
+      );
   };
 }

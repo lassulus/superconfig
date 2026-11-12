@@ -1,4 +1,4 @@
-{ config, pkgs, ... }:
+{ config, lib, ... }:
 {
   imports = [
     ../../configs
@@ -8,7 +8,7 @@
     ../../configs/autoupdate.nix
   ];
 
-  clan.core.vars.password-store.secretLocation = "/var/state/secret-vars";
+  secrets.settings.store.pass.secretLocation = "/var/state/secrets";
 
   system.stateVersion = "24.05";
 
@@ -19,19 +19,27 @@
 
   lass.sync-containers3.inContainer = {
     enable = true;
-    pubkey = config.clan.core.vars.generators.radio-sync.files."radio.sync.pub".value;
+    pubkey = config.secrets.store.radio-sync.files."radio.sync.pub".value;
   };
 
-  clan.core.vars.generators.radio-sync = {
+  secrets.store.radio-sync = {
     files."radio.sync.key" = { };
-    files."radio.sync.pub".secret = false;
-    runtimeInputs = with pkgs; [
-      coreutils
-      openssh
-    ];
-    script = ''
-      ssh-keygen -t ed25519 -N "" -f "$out"/radio.sync.key
-      mv "$out"/radio.sync.key.pub "$out"/radio.sync.pub
-    '';
+    files."radio.sync.pub".backend = "in_repo";
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "radio-sync";
+          runtimeInputs = [
+            pkgs.coreutils
+            pkgs.openssh
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            ssh-keygen -t ed25519 -N "" -f "$out"/radio.sync.key
+            mv "$out"/radio.sync.key.pub "$out"/radio.sync.pub
+          '';
+        }
+      );
   };
 }

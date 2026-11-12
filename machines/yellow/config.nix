@@ -5,7 +5,7 @@
   ...
 }:
 {
-  clan.core.vars.password-store.secretLocation = "/var/state/secret-vars";
+  secrets.settings.store.pass.secretLocation = "/var/state/secrets";
 
   imports = [
     ../../configs
@@ -69,7 +69,7 @@
       # not resolve the endpoint from inside it: recent wireguard-tools resolve
       # in the current netns, which stalls the deploy on ~70s of DNS retries.
       # Resolve here in the main netns and hand wg a numeric Endpoint.
-      conf=$(wg-quick strip ${config.clan.core.vars.generators.airvpn.files."airvpn.conf".path})
+      conf=$(wg-quick strip ${config.secrets.store.airvpn.files."airvpn.conf".path})
       ep=$(printf '%s\n' "$conf" | sed -n 's/^Endpoint *= *//p')
       ephost=''${ep%:*}
       epport=''${ep##*:}
@@ -98,17 +98,25 @@
     };
   };
 
-  clan.core.vars.generators.airvpn = {
+  secrets.store.airvpn = {
     files."airvpn.conf" = { };
     prompts.config.description = ''
       login into https://airvpn.org/ goto https://airvpn.org/generator/
       generate a wireguard config
       paste the config here
     '';
-    runtimeInputs = with pkgs; [ coreutils ];
-    script = ''
-      cat "$prompts"/config > "$out"/airvpn.conf
-    '';
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "airvpn";
+          runtimeInputs = [ pkgs.coreutils ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            cat "$prompts"/config > "$out"/airvpn.conf
+          '';
+        }
+      );
   };
 
   # so we can forward traffic from the transmission network namespace
@@ -130,16 +138,24 @@
       LimitNOFILE = 65536;
     };
   };
-  clan.core.vars.generators.yellow-container = {
+  secrets.store.yellow-container = {
     files."yellow.sync.key" = { };
-    files."yellow.sync.pub".secret = false;
-    runtimeInputs = with pkgs; [
-      coreutils
-      openssh
-    ];
-    script = ''
-      ssh-keygen -t ed25519 -N "" -f "$out"/yellow.sync.key
-      mv "$out"/yellow.sync.key.pub "$out"/yellow.sync.pub
-    '';
+    files."yellow.sync.pub".backend = "in_repo";
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "yellow-container";
+          runtimeInputs = [
+            pkgs.coreutils
+            pkgs.openssh
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            ssh-keygen -t ed25519 -N "" -f "$out"/yellow.sync.key
+            mv "$out"/yellow.sync.key.pub "$out"/yellow.sync.pub
+          '';
+        }
+      );
   };
 }

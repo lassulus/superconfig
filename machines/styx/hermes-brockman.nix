@@ -1,11 +1,12 @@
 {
   config,
+  lib,
   pkgs,
   ...
 }:
 let
   cfg = config.lass.hermes.instances.brockman;
-  vars = config.clan.core.vars.generators;
+  vars = config.secrets.store;
 in
 {
   imports = [ ../../configs/hermes-agent ];
@@ -74,21 +75,37 @@ in
     readWritePaths = [ cfg.stateDir ];
   };
 
-  clan.core.vars.generators.hermes-brockman-matrix = {
-    prompts.matrix-access-token = {
-      description = "Matrix access token for @hermes-brockman:lassul.us";
-      type = "hidden";
-      persist = true;
-    };
+  secrets.store.hermes-brockman-matrix = {
+    prompts.matrix-access-token.description = "Matrix access token for @hermes-brockman:lassul.us";
     files."matrix.env" = { };
-    script = ''
-      echo "MATRIX_ACCESS_TOKEN=$(cat "$prompts"/matrix-access-token)" > "$out/matrix.env"
-    '';
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "hermes-brockman-matrix";
+          runtimeInputs = [ pkgs.coreutils ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            echo "MATRIX_ACCESS_TOKEN=$(cat "$prompts"/matrix-access-token)" > "$out/matrix.env"
+          '';
+        }
+      );
   };
 
-  clan.core.vars.generators.hermes-brockman-model.prompts.env = {
-    description = "Model provider env lines for hermes-brockman (e.g. ANTHROPIC_API_KEY=...)";
-    type = "multiline-hidden";
-    persist = true;
+  secrets.store.hermes-brockman-model = {
+    prompts.env.description = "Model provider env lines for hermes-brockman (e.g. ANTHROPIC_API_KEY=...)";
+    files.env = { };
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "hermes-brockman-model";
+          runtimeInputs = [ pkgs.coreutils ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            cat "$prompts/env" > "$out/env"
+          '';
+        }
+      );
   };
 }
