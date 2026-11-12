@@ -6,6 +6,7 @@
 {
   self,
   config,
+  options,
   lib,
   ...
 }:
@@ -29,5 +30,10 @@ in
   config = {
     secrets.backends.defaults.store = "pass";
     secrets.backends.defaults.prompt = "answer";
+
+    assertions = lib.optional (options ? clan.core.vars) {
+      assertion = config.clan.core.vars.generators == { };
+      message = "clan.core.vars.generators ${toString (lib.attrNames config.clan.core.vars.generators)}: clan vars are not deployed here, use secrets.store";
+    };
   };
 }

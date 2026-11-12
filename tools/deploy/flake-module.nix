@@ -2,6 +2,7 @@
 {
   perSystem =
     {
+      lib,
       pkgs,
       system,
       ...
@@ -9,7 +10,8 @@
     {
       # deploy [--flake PATH] [--yes] <machine> [[user@]host]   (host defaults to <machine>.r)
       #
-      # Generates vars, copies the flake source to /var/lib/deploy/incoming
+      # Generates secrets (nixos-secrets, modules/secrets), copies the flake
+      # source to /var/lib/deploy/incoming
       # on the target, builds it there in the systemd unit deploy-build
       # (progress via nom), shows the source diff against the running system
       # (/var/lib/deploy/src) and the closure diff, asks (--yes: does not
@@ -23,7 +25,8 @@
           name = "deploy";
           runtimeInputs = [
             self.packages.${system}.pass
-            self.packages.${system}.clan-cli
+            self.packages.${system}.nixos-secrets
+            pkgs.git
             pkgs.gnutar
             pkgs.jq
             pkgs.less
@@ -58,7 +61,6 @@
             [[ $target == *@* ]] || target=root@$target
 
             state=/var/lib/deploy
-            nix="/run/current-system/sw/bin/nix --extra-experimental-features 'nix-command flakes'"
 
             tmp=$(mktemp -d)
             chmod 700 "$tmp"
@@ -174,7 +176,7 @@
             fi
 
             # Decrypt the bulk key once (one Secure Enclave unlock); every
-            # later pass call from clan then uses it without prompting.
+            # later pass call from the secrets backend then uses it without prompting.
             PASS_BULK_KEY_FILE="" pass show bulk-operations/age-key >"$tmp/bulk-key"
             if [ ! -s "$tmp/bulk-key" ]; then
               echo "deploy: could not extract the bulk key" >&2
@@ -182,18 +184,36 @@
             fi
             export PASS_BULK_KEY_FILE="$tmp/bulk-key"
 
+            # nixos-secrets <command> [args]: on the machine as evaluated for
+            # this host's system, so backend and generators run here (as with clan)
+            secrets() {
+              [ -s "$tmp/secrets.json" ] ||
+                nix eval --json "$flake#clanInternals.machines.${system}.$machine" \
+                  --apply "c: ($(<${self.inputs.nixos-secrets}/pkgs/by-name/ni/nixos-secrets/src/nixos_secrets/nix/jsonify.nix)) { configuration = c; }" \
+                  >"$tmp/secrets.json"
+              SECRETS_REPO=$flake SECRETS_TARGET=$target SECRETS_SSH_OPTS="''${ssh_opts[*]}" \
+                nixos-secrets "$@" ${lib.optionalString pkgs.stdenv.isDarwin "--no-sandbox"} --json "$tmp/secrets.json"
+            }
+
             if in_progress deploy-build; then
               step "a build is still running on $target, attaching"
             else
-              step "generating vars for $machine"
+              step "generating secrets for $machine"
               pass git pull --rebase
-              clan vars generate --flake "$flake" "$machine"
+              # its default is 10s per generator; on success the answer
+              # backend's fixup removes the machine's prompt answers
+              # (secrets-prompts), a failed generate keeps them
+              secrets generate --timeout 600
+              # the backend stages new public files
+              git -C "$flake" diff --cached --quiet -- vars ||
+                git -C "$flake" commit -q -m "vars: update (machine: $machine)" -- vars
               pass git push
 
               step "copying source to $target:$state/incoming"
               # The flake source exactly as nix sees it: tracked files only.
               meta=$(nix flake metadata --json "$flake")
-              src=$(jq -r .path <<<"$meta")
+              # metadata only names the store path; prefetch copies it there
+              src=$(nix flake prefetch --json "$flake" | jq -r .storePath)
               # Its git revision (-dirty with uncommitted changes), written to
               # /var/lib/superconfig-revision once the switch succeeded.
               revision=$(jq -r '.revision // .dirtyRevision // "unknown"' <<<"$meta")
@@ -235,22 +255,8 @@
             fi
 
             step "uploading secrets"
-            secret_location=$(remote "$nix eval --raw $state/incoming#nixosConfigurations.$machine.config.clan.core.vars.password-store.secretLocation")
-            clan vars upload --flake "$flake" --directory "$tmp/vars" "$machine"
-            if [ -s "$tmp/vars/.pass_info" ] &&
-              [ "$(remote cat "$secret_location/.pass_info" 2>/dev/null)" = "$(cat "$tmp/vars/.pass_info")" ]; then
-              echo "secrets in $secret_location unchanged"
-            else
-              # Same layout and permissions as `clan vars upload`; swapped in
-              # with a rename so the directory is never empty.
-              find "$tmp/vars" -type d -exec chmod 700 {} +
-              find "$tmp/vars" -type f -exec chmod 400 {} +
-              # shellcheck disable=SC2016 # expanded on the target
-              tar -C "$tmp/vars" --owner=0 --group=0 --numeric-owner -czf - . |
-                remote "d=$secret_location;" \
-                  'rm -rf "$d.new" "$d.old" && install -d -m 700 "$d.new" && tar -C "$d.new" -xzf - &&' \
-                  '{ [ ! -e "$d" ] || mv "$d" "$d.old"; } && mv "$d.new" "$d" && rm -rf "$d.old"'
-            fi
+            # skips the upload (and decryption) when nothing changed
+            secrets deploy
 
             step "switching $target"
             start deploy-switch \

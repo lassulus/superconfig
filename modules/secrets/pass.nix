@@ -6,6 +6,7 @@
 # neededFor = "activation". The location is not clan's: what clan vars
 # uploaded stays untouched, for rolling back to a clan generation.
 {
+  self,
   config,
   lib,
   pkgs,
@@ -154,6 +155,11 @@ let
   };
 in
 {
+  # clan's password-store module would install /run/secrets as well
+  disabledModules = [
+    "${self.inputs.clan-core}/nixosModules/clanCore/vars/secret/password-store.nix"
+  ];
+
   options.secrets.settings.store.pass.secretLocation = mkOption {
     type = types.str;
     # not clan's /etc/secret-vars, which is kept for rollbacks
