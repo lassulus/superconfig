@@ -290,10 +290,10 @@ pkgs.testers.runNixOSTest {
     machine.succeed(cli.format("deploy -l /"))
     # each pass backend has its own tarball with its own files
     machine.succeed(
-      "tar -tzf /etc/secrets/secrets.tar.gz | grep -qx per-machine/machine/existing/key",
-      "! tar -tzf /etc/secrets/secrets.tar.gz | grep -q shared",
-      "tar -tzf /etc/secrets-shared/secrets.tar.gz | grep -qx shared/common/token",
-      "! tar -tzf /etc/secrets-shared/secrets.tar.gz | grep -q per-machine",
+      "tar -tzf /etc/secrets/secrets.tar.gz | grep -x per-machine/machine/existing/key",
+      "! tar -tzf /etc/secrets/secrets.tar.gz | grep shared",
+      "tar -tzf /etc/secrets-shared/secrets.tar.gz | grep -x shared/common/token",
+      "! tar -tzf /etc/secrets-shared/secrets.tar.gz | grep per-machine",
     )
     # activation files are there right after deploy, before activation
     t.assertEqual("/etc/secrets/activation/per-machine/machine/early/key", machine.succeed("cat /etc/early-path"))
