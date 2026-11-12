@@ -103,6 +103,10 @@
     droid-nix.url = "github:lassulus/droid-nix";
     droid-nix.inputs.nixpkgs.follows = "nixpkgs";
 
+    # NixOS vars (nixos-secrets, nixpkgs PR 547171): the secrets module and
+    # CLI, see modules/secrets
+    nixos-secrets.url = "github:lassulus/nixos-secrets-flake";
+    nixos-secrets.inputs.nixpkgs.follows = "nixpkgs";
   };
 
   outputs =
@@ -343,6 +347,33 @@
           # CI builds the machines on the build farm with it
           # (.github/farm-build.sh)
           packages.nix-with-grpc = inputs.nix-grpc-store.lib.wrapNix pkgs pkgs.nixVersions.latest;
+          # The input only has Linux packages: built from its package.nix,
+          # without bubblewrap on darwin (deploy runs --no-sandbox there).
+          packages.nixos-secrets =
+            (pkgs.callPackage "${inputs.nixos-secrets}/pkgs/by-name/ni/nixos-secrets/package.nix" {
+              bubblewrap = if pkgs.stdenv.hostPlatform.isLinux then pkgs.bubblewrap else null;
+            }).overrideAttrs
+              {
+                # Upstream's sandbox has a writable overlay as / (cwd writes
+                # land there) and /dev/{null,random,urandom}; it also gets
+                # /proc (nix key generate reads /proc/self/exe) and HOME
+                # (syncthing needs one). Its fake /etc/passwd only has root, so
+                # ssh-keygen run by a normal user found no user for its uid: the
+                # caller gets a line too ("user" if the host has no entry for
+                # its uid). Strict mode and PATH are the
+                # generators' own (writeShellApplication). A dry run gives a
+                # secret it would generate a new id, as a real run does, so its
+                # dependents are listed as regenerated instead of the run
+                # failing with a KeyError on them.
+                postPatch = ''
+                  substituteInPlace nixos_secrets/generate.py \
+                    --replace-fail '"--clearenv",' '"--proc", "/proc", "--clearenv", "--setenv", "HOME", "/tmp",' \
+                    --replace-fail "print(f\"Generating '{entry}'\")" \
+                      "print(f\"Generating '{entry}'\"); args.dry_run and up_to_date_meta.update({entry: SecretsMetadata.fresh({})})" \
+                    --replace-fail 'f.write("root:x:0:0:System Administrator:/var/empty:/run/current-system/sw/bin/nologin")' \
+                      'f.write("root:x:0:0:System Administrator:/var/empty:/run/current-system/sw/bin/nologin\n"); os.getuid() and f.write("%s:x:%d:%d::/var/empty:/run/current-system/sw/bin/nologin\n" % (next((p.pw_name for p in __import__("pwd").getpwall() if p.pw_uid == os.getuid()), "user"), os.getuid(), os.getgid()))'
+                '';
+              };
           devShells.default = pkgs.mkShellNoCC {
             packages = [
               self.packages.${pkgs.system}.pass

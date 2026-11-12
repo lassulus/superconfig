@@ -565,6 +565,26 @@
         "type": "github"
       }
     },
+    "nixos-secrets": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796670590,
+        "narHash": "sha256-btMzOc51KiEVb7WrESh7oXyuJGl6zn5h4deVEb4Yixs=",
+        "owner": "lassulus",
+        "repo": "nixos-secrets-flake",
+        "rev": "5900c2f2903de81db61eee03a963e982e2001055",
+        "type": "github"
+      },
+      "original": {
+        "owner": "lassulus",
+        "repo": "nixos-secrets-flake",
+        "type": "github"
+      }
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1796541329,
@@ -689,6 +709,7 @@
         "nix-index-database": "nix-index-database",
         "nix-rosetta-builder": "nix-rosetta-builder",
         "nixos-hardware": "nixos-hardware",
+        "nixos-secrets": "nixos-secrets",
         "nixpkgs": "nixpkgs",
         "nixpkgs-triage": "nixpkgs-triage",
         "nixvim": "nixvim",
