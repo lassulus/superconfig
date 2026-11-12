@@ -20,7 +20,7 @@
       serviceName = config.manifest.name;
     };
     value = {
-      # internet/yggdrasil are 2000; retiolum wins
+      # internet is 2000; retiolum wins
       networking.priority = 3000;
     };
   }) config.instances;

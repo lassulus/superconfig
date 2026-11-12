@@ -169,9 +169,6 @@
             acheron.tags = [ "server" ];
           };
           instances = {
-            tor = {
-              roles.server.tags.all = { };
-            };
             retiolum = {
               module.input = "self";
               roles.default.tags.nixos = { };
@@ -182,67 +179,6 @@
                 neoprism.settings.port = 45621;
                 starkstrom.settings.host = "194.110.87.67";
                 starkstrom.settings.port = 45621;
-              };
-            };
-            state-version = {
-              module.name = "importer";
-              roles.default.tags.all = { };
-              roles.default.settings.extraModules = [
-                {
-                  clan.core.state-version.enable = true;
-                }
-              ];
-            };
-            yggdrasil = {
-              roles.default.tags.nixos = { };
-              roles.default.extraModules = [
-                (
-                  { config, lib, ... }:
-                  let
-                    inherit (config.services.yggdrasil) settings;
-                    # "tcp://[::]:6443" -> "6443"
-                    urlPort = url: lib.last (lib.splitString ":" url);
-                  in
-                  {
-                    lass.ports =
-                      lib.genAttrs (map urlPort settings.Listen) (port: "yggdrasil-${port}")
-                      // lib.genAttrs (lib.unique (map (i: toString i.Port) settings.MulticastInterfaces)) (
-                        _: "yggdrasil-multicast"
-                      )
-                      # multicast beacons, fixed in yggdrasil itself
-                      // {
-                        "9001" = "yggdrasil-beacon";
-                      };
-                  }
-                )
-              ];
-            };
-            tor-yggdrasil = {
-              module.name = "tor";
-              roles.client.tags.nixos = { };
-              roles.client.extraModules = [
-                (
-                  { config, ... }:
-                  {
-                    lass.ports.${toString config.services.tor.client.socksListenAddress.port} = "tor-socks";
-                  }
-                )
-              ];
-              roles.server.tags.nixos = { };
-              roles.server.settings = {
-                secretHostname = false;
-                portMapping = [
-                  {
-                    # tcp
-                    port = 6443;
-                    target.port = 6443;
-                  }
-                  {
-                    # tls
-                    port = 6446;
-                    target.port = 6443;
-                  }
-                ];
               };
             };
           };

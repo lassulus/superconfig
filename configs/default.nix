@@ -24,6 +24,7 @@ in
     ./gc.nix
     ./mc.nix
     ./zsh.nix
+    ./tor.nix
     ./tor-ssh.nix
     ./networkd.nix
     ./pinned-registry.nix
@@ -91,6 +92,31 @@ in
               excludeShellChecks = [ "SC2154" ];
               text = ''
                 ssh-keygen -t ed25519 -N "" -f "$out"/ssh.id_ed25519
+              '';
+            }
+          );
+      };
+    }
+    {
+      # clan's state-version module, on secrets.store: the release of the
+      # first deploy, kept in the repo
+      clan.core.settings.state-version.enable = false;
+      system.stateVersion = lib.mkDefault (
+        lib.removeSuffix "\n" config.secrets.store.state-version.files.version.value
+      );
+      secrets.store.state-version = {
+        files.version = {
+          backend = "in_repo";
+          value = lib.mkDefault config.system.nixos.release;
+        };
+        generate =
+          { pkgs, ... }:
+          lib.getExe (
+            pkgs.writeShellApplication {
+              name = "state-version";
+              excludeShellChecks = [ "SC2154" ];
+              text = ''
+                echo -n ${config.system.stateVersion} > "$out"/version
               '';
             }
           );
