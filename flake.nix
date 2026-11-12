@@ -252,6 +252,7 @@
             (machineName: _: {
               imports = [
                 ./machines/${machineName}/physical.nix
+                ./modules/secrets
               ];
             })
             (
@@ -421,6 +422,8 @@
                   ${./configs/services/git/ci-trigger.py}
                 touch $out
               '';
+              # VM test of modules/secrets
+              secrets-pass = import ./modules/secrets/test.nix { inherit self pkgs; };
             };
         };
       flake.lib = import ./lib { inherit (nixpkgs) lib; };
