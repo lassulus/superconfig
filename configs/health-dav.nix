@@ -31,24 +31,32 @@ in
         }
       ];
     };
-    environmentFile = config.clan.core.vars.generators.health-dav.files.env.path;
+    environmentFile = config.secrets.store.health-dav.files.env.path;
   };
   systemd.services.webdav.serviceConfig = {
     StateDirectory = "health-dav";
     StateDirectoryMode = "0750";
   };
 
-  clan.core.vars.generators.health-dav = {
+  secrets.store.health-dav = {
     files.password = { };
     files.env = { };
-    runtimeInputs = [
-      pkgs.coreutils
-      pkgs.openssl
-    ];
-    script = ''
-      openssl rand -hex 16 | tr -d '\n' > "$out/password"
-      printf 'HEALTH_DAV_PASSWORD=%s\n' "$(cat "$out/password")" > "$out/env"
-    '';
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "health-dav";
+          runtimeInputs = [
+            pkgs.coreutils
+            pkgs.openssl
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            openssl rand -hex 16 | tr -d '\n' > "$out/password"
+            printf 'HEALTH_DAV_PASSWORD=%s\n' "$(cat "$out/password")" > "$out/env"
+          '';
+        }
+      );
   };
 
   networking.firewall.interfaces.retiolum.allowedTCPPorts = [ config.lass.servicePorts.health-dav ];

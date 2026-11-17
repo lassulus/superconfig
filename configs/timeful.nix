@@ -32,36 +32,54 @@ in
       --db=schej-it --gzip --archive=/var/backup/timeful.archive.gz
   '';
 
-  clan.core.vars.generators.timeful = {
+  secrets.store.timeful = {
     files.env = { };
-    runtimeInputs = [ pkgs.openssl ];
     # ENCRYPTION_KEY is fed raw to aes.NewCipher, so it must be exactly
     # 16/24/32 bytes (upstream's `openssl rand -base64 32` hint is 44 bytes).
-    script = ''
-      {
-        echo "SESSION_SECRET=$(openssl rand -hex 32)"
-        echo "ENCRYPTION_KEY=$(openssl rand -hex 16)"
-      } > $out/env
-    '';
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "timeful";
+          runtimeInputs = [
+            pkgs.openssl
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            {
+              echo "SESSION_SECRET=$(openssl rand -hex 32)"
+              echo "ENCRYPTION_KEY=$(openssl rand -hex 16)"
+            } > "$out"/env
+          '';
+        }
+      );
   };
 
   # GitHub OAuth app (https://github.com/settings/developers), callback URL
   # https://when.lassul.us/api/auth/github/callback
-  clan.core.vars.generators.timeful-github = {
+  secrets.store.timeful-github = {
     files.env = { };
-    prompts.client_id = {
-      description = "GitHub OAuth app client ID for ${domain}";
-      persist = true;
-    };
-    prompts.client_secret = {
-      description = "GitHub OAuth app client secret for ${domain}";
-      type = "hidden";
-      persist = true;
-    };
-    script = ''
-      printf 'GITHUB_CLIENT_ID=%s\nGITHUB_CLIENT_SECRET=%s\n' \
-        "$(cat "$prompts"/client_id)" "$(cat "$prompts"/client_secret)" > "$out/env"
-    '';
+    files.client_id = { };
+    files.client_secret = { };
+    prompts.client_id.description = "GitHub OAuth app client ID for ${domain}";
+    prompts.client_secret.description = "GitHub OAuth app client secret for ${domain}";
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "timeful-github";
+          runtimeInputs = [
+            pkgs.coreutils
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            cat "$prompts/client_id" > "$out/client_id"
+            cat "$prompts/client_secret" > "$out/client_secret"
+            printf 'GITHUB_CLIENT_ID=%s\nGITHUB_CLIENT_SECRET=%s\n' \
+              "$(cat "$prompts"/client_id)" "$(cat "$prompts"/client_secret)" > "$out/env"
+          '';
+        }
+      );
   };
 
   systemd.services.timeful = {
@@ -85,8 +103,8 @@ in
       # ./logs.log, which would grow forever; the journal already has it.
       ExecStartPre = "${pkgs.coreutils}/bin/ln -sfn /dev/null logs.log";
       EnvironmentFile = [
-        config.clan.core.vars.generators.timeful.files.env.path
-        config.clan.core.vars.generators.timeful-github.files.env.path
+        config.secrets.store.timeful.files.env.path
+        config.secrets.store.timeful-github.files.env.path
       ];
       DynamicUser = true;
       StateDirectory = "timeful";

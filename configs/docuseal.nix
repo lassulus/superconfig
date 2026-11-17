@@ -1,5 +1,6 @@
 {
   config,
+  lib,
   pkgs,
   ...
 }:
@@ -20,18 +21,29 @@
     };
   };
 
-  clan.core.vars.generators.docuseal = {
+  secrets.store.docuseal = {
     files.secret-key-base = { };
-    runtimeInputs = [ pkgs.openssl ];
-    script = ''
-      openssl rand -hex 64 | tr -d '\n' > $out/secret-key-base
-    '';
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "docuseal";
+          runtimeInputs = [
+            pkgs.coreutils
+            pkgs.openssl
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            openssl rand -hex 64 | tr -d '\n' > "$out"/secret-key-base
+          '';
+        }
+      );
   };
 
   services.docuseal.secretKeyBaseFile = "/run/credentials/docuseal.service/secret-key-base";
 
   systemd.services.docuseal.serviceConfig = {
-    LoadCredential = "secret-key-base:${config.clan.core.vars.generators.docuseal.files.secret-key-base.path}";
+    LoadCredential = "secret-key-base:${config.secrets.store.docuseal.files.secret-key-base.path}";
     # relax syscall filter — Rails/Ruby needs more syscalls than the default allows
     SystemCallFilter = pkgs.lib.mkForce [ ];
     SystemCallArchitectures = pkgs.lib.mkForce "";

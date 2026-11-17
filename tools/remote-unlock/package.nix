@@ -6,7 +6,7 @@
 #
 #  1. reads the passphrase from pass (admin/<machine>/luks, the entry the old
 #     unlock of configs/pass.nix used) or stdin; it is never printed
-#  2. reads the initrd's onion name, a secret clan var, from pass
+#  2. reads the initrd's onion name, a secret of configs/initrd-unlock, from pass
 #     (clan-vars/per-machine/<machine>/initrd-unlock-tor/hostname) in the
 #     same decrypt step: one approval (bulk key, as tools/deploy) for both;
 #     the name is never printed, not even in ssh's errors

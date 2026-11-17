@@ -48,7 +48,7 @@ let
     }
   );
 
-  grafanaVars = config.clan.core.vars.generators.monitoring-grafana.files;
+  grafanaVars = config.secrets.store.monitoring-grafana.files;
 in
 {
   lass.ports = lib.mapAttrs' (service: port: lib.nameValuePair (toString port) service) ports;
@@ -146,7 +146,7 @@ in
     startLimitIntervalSec = 0;
     serviceConfig = {
       ExecStart = "${lib.getExe receiver} --config-path ${receiverConfig}";
-      EnvironmentFile = config.clan.core.vars.generators.monitoring-matrix.files.env.path;
+      EnvironmentFile = config.secrets.store.monitoring-matrix.files.env.path;
       DynamicUser = true;
       Restart = "always";
       RestartSec = 30;
@@ -154,23 +154,31 @@ in
   };
 
   # Shared, so both servers post as the same bot into the same room.
-  # Declared identically on every server, as clan requires for shared vars.
-  clan.core.vars.generators.monitoring-matrix = {
-    share = true;
+  # Declared identically on every server, as shared secrets require.
+  secrets.store.monitoring-matrix = {
+    backend = "pass-shared";
     files.env = { };
     prompts.user-id.description = "Matrix user id of the alert bot, e.g. @alerts:lassul.us";
-    prompts.access-token = {
-      description = "Access token of the alert bot";
-      type = "hidden";
-    };
+    prompts.access-token.description = "Access token of the alert bot";
     prompts.room-id.description = "Matrix room id for alerts (!…:lassul.us); invite the bot first";
-    script = ''
-      {
-        printf 'MATRIX_USER_ID=%s\n' "$(cat "$prompts/user-id")"
-        printf 'MATRIX_ACCESS_TOKEN=%s\n' "$(cat "$prompts/access-token")"
-        printf 'MATRIX_ROOM_ID=%s\n' "$(cat "$prompts/room-id")"
-      } > "$out/env"
-    '';
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "monitoring-matrix";
+          runtimeInputs = [
+            pkgs.coreutils
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            {
+              printf 'MATRIX_USER_ID=%s\n' "$(cat "$prompts/user-id")"
+              printf 'MATRIX_ACCESS_TOKEN=%s\n' "$(cat "$prompts/access-token")"
+              printf 'MATRIX_ROOM_ID=%s\n' "$(cat "$prompts/room-id")"
+            } > "$out/env"
+          '';
+        }
+      );
   };
 
   services.gatus = {
@@ -193,8 +201,8 @@ in
         http_port = ports.grafana;
       };
       security = {
-        admin_password = "$__file{${grafanaVars.admin-password.path}}";
-        secret_key = "$__file{${grafanaVars.secret-key.path}}";
+        admin_password = "$__file{/run/credentials/grafana.service/admin-password}";
+        secret_key = "$__file{/run/credentials/grafana.service/secret-key}";
       };
       "auth.anonymous" = {
         enabled = true;
@@ -228,18 +236,31 @@ in
     };
   };
 
-  clan.core.vars.generators.monitoring-grafana = {
-    files.admin-password.owner = "grafana";
-    files.secret-key.owner = "grafana";
-    runtimeInputs = [
-      pkgs.coreutils
-      pkgs.openssl
-    ];
-    script = ''
-      openssl rand -hex 16 | tr -d '\n' > "$out/admin-password"
-      openssl rand -hex 32 | tr -d '\n' > "$out/secret-key"
-    '';
+  secrets.store.monitoring-grafana = {
+    files.admin-password = { };
+    files.secret-key = { };
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "monitoring-grafana";
+          runtimeInputs = [
+            pkgs.coreutils
+            pkgs.openssl
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            openssl rand -hex 16 | tr -d '\n' > "$out/admin-password"
+            openssl rand -hex 32 | tr -d '\n' > "$out/secret-key"
+          '';
+        }
+      );
   };
+  # grafana runs as user grafana
+  systemd.services.grafana.serviceConfig.LoadCredential = [
+    "admin-password:${grafanaVars.admin-password.path}"
+    "secret-key:${grafanaVars.secret-key.path}"
+  ];
 
   networking.firewall.interfaces.retiolum = {
     allowedTCPPorts = with ports; [

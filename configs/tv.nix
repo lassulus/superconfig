@@ -8,7 +8,7 @@
 let
   domain = "glotz.lassul.us";
   port = config.lass.servicePorts.tv;
-  vars = config.clan.core.vars.generators;
+  vars = config.secrets.store;
   styx = self.inputs.kartei.hosts.styx.nets.retiolum.ip4.addr;
   proxyPort = self.nixosConfigurations.styx.config.lass.servicePorts.tv-proxy;
   pot = pkgs.python3Packages.bgutil-ytdlp-pot-provider;
@@ -167,56 +167,130 @@ in
     };
   };
 
-  clan.core.vars.generators.tv-secret = {
+  secrets.store.tv-secret = {
     files.secret = { };
     # nginx only rate limits requests outside of the secret path
-    files."nginx.conf".owner = "nginx";
-    runtimeInputs = [
-      pkgs.coreutils
-      pkgs.openssl
-    ];
-    script = ''
-      openssl rand -base64 64 | tr -dc A-Za-z0-9 | cut -c 1-6 | tr -d '\n' > "$out/secret"
-      printf 'map $uri $tv_guess { "~^/%s/" ""; default $binary_remote_addr; }\n' "$(cat "$out/secret")" > "$out/nginx.conf"
-    '';
+    files."nginx.conf" = { };
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "tv-secret";
+          runtimeInputs = [
+            pkgs.coreutils
+            pkgs.openssl
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            openssl rand -base64 64 | tr -dc A-Za-z0-9 | cut -c 1-6 | tr -d '\n' > "$out/secret"
+            # nginx variables, not shell ones
+            # shellcheck disable=SC2016
+            printf 'map $uri $tv_guess { "~^/%s/" ""; default $binary_remote_addr; }\n' "$(cat "$out/secret")" > "$out/nginx.conf"
+          '';
+        }
+      );
   };
-  clan.core.vars.generators.tv-gemini.prompts.key = {
-    description = "Gemini API key for ${domain}'s picker (aistudio.google.com/apikey)";
-    type = "hidden";
-    persist = true;
+  secrets.store.tv-gemini = {
+    prompts.key.description = "Gemini API key for ${domain}'s picker (aistudio.google.com/apikey)";
+    files.key = { };
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "tv-gemini";
+          runtimeInputs = [
+            pkgs.coreutils
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            cat "$prompts/key" > "$out/key"
+          '';
+        }
+      );
   };
-  clan.core.vars.generators.tv-jellyfin.prompts.key = {
-    description = "Jellyfin API key for ${domain} (flix.lassul.us: Dashboard > API Keys)";
-    type = "hidden";
-    persist = true;
+  secrets.store.tv-jellyfin = {
+    prompts.key.description = "Jellyfin API key for ${domain} (flix.lassul.us: Dashboard > API Keys)";
+    files.key = { };
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "tv-jellyfin";
+          runtimeInputs = [
+            pkgs.coreutils
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            cat "$prompts/key" > "$out/key"
+          '';
+        }
+      );
   };
-  clan.core.vars.generators.tv-jellyseerr.prompts.key = {
-    description = "Jellyseerr API key for ${domain}'s movie requests (Jellyseerr: Settings > General > API Key)";
-    type = "hidden";
-    persist = true;
+  secrets.store.tv-jellyseerr = {
+    prompts.key.description = "Jellyseerr API key for ${domain}'s movie requests (Jellyseerr: Settings > General > API Key)";
+    files.key = { };
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "tv-jellyseerr";
+          runtimeInputs = [
+            pkgs.coreutils
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            cat "$prompts/key" > "$out/key"
+          '';
+        }
+      );
   };
-  clan.core.vars.generators.tv-youtube.prompts.cookies = {
-    description = "cookies.txt of the Google account for ${domain}, exported while signed in to YouTube";
-    type = "multiline-hidden";
-    persist = true;
+  secrets.store.tv-youtube = {
+    prompts.cookies.description = "cookies.txt of the Google account for ${domain}, exported while signed in to YouTube";
+    files.cookies = { };
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "tv-youtube";
+          runtimeInputs = [
+            pkgs.coreutils
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            cat "$prompts/cookies" > "$out/cookies"
+          '';
+        }
+      );
   };
   # bearer key for the editor endpoints: POST /<secret>/api/skip, api/schedule/*, api/channels/{add,remove,approve,reject}, api/slots/* and GET api/search
-  clan.core.vars.generators.tv-admin = {
+  secrets.store.tv-admin = {
     files.key = { };
-    runtimeInputs = [
-      pkgs.coreutils
-      pkgs.openssl
-    ];
-    script = ''
-      openssl rand -base64 64 | tr -dc A-Za-z0-9 | cut -c 1-32 | tr -d '\n' > "$out/key"
-    '';
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "tv-admin";
+          runtimeInputs = [
+            pkgs.coreutils
+            pkgs.openssl
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            openssl rand -base64 64 | tr -dc A-Za-z0-9 | cut -c 1-32 | tr -d '\n' > "$out/key"
+          '';
+        }
+      );
   };
 
+  # nginx runs as nginx, so the root-only map is a credential of nginx.service
+  systemd.services.nginx.serviceConfig.LoadCredential = [
+    "tv-nginx.conf:${vars.tv-secret.files."nginx.conf".path}"
+  ];
   # Every miss of the 6-character secret is limited to 1/s per IP; requests
   # inside the secret path (page, api/time polling, media ranges) are not
   # counted, since their key is empty.
   services.nginx.appendHttpConfig = ''
-    include ${vars.tv-secret.files."nginx.conf".path};
+    include /run/credentials/nginx.service/tv-nginx.conf;
     limit_req_zone $tv_guess zone=tv:1m rate=1r/s;
   '';
   services.nginx.virtualHosts.${domain} = {

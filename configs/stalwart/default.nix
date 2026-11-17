@@ -14,7 +14,7 @@
 let
   domain = "lassul.us";
   hostname = "mail.${domain}";
-  vars = config.clan.core.vars.generators;
+  vars = config.secrets.store;
   packages = self.packages.${pkgs.stdenv.hostPlatform.system};
   certDir = config.security.acme.certs.${hostname}.directory;
   bulwarkPort = toString config.lass.servicePorts.bulwark;
@@ -326,40 +326,53 @@ in
   };
 
   # Fallback admin of stalwart-apply and stalwart-reconcile.
-  clan.core.vars.generators.stalwart-admin = {
+  secrets.store.stalwart-admin = {
     files.password = { };
     files."admin.env" = { };
-    runtimeInputs = with pkgs; [
-      coreutils
-      mkpasswd
-      pwgen
-    ];
-    script = ''
-      pwgen -s 32 1 | tr -d '\n' > "$out/password"
-      printf 'STALWART_RECOVERY_ADMIN=admin:%s\n' \
-        "$(mkpasswd -sm bcrypt < "$out/password")" > "$out/admin.env"
-    '';
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "stalwart-admin";
+          runtimeInputs = [
+            pkgs.coreutils
+            pkgs.mkpasswd
+            pkgs.pwgen
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            pwgen -s 32 1 | tr -d '\n' > "$out/password"
+            printf 'STALWART_RECOVERY_ADMIN=admin:%s\n' \
+              "$(mkpasswd -sm bcrypt < "$out/password")" > "$out/admin.env"
+          '';
+        }
+      );
   };
 
   # 40c3@ list; recipients stay out of the repo and the nix store
-  clan.core.vars.generators.mailserver-40c3 = {
-    prompts.recipients = {
-      description = "40c3@lassul.us recipients, one per line";
-      type = "multiline";
-    };
+  secrets.store.mailserver-40c3 = {
+    prompts.recipients.description = "40c3@lassul.us recipients, one per line";
     files."virtual" = { };
     # random, changes on every generate; restarts stalwart
-    files."revision".secret = false;
-    runtimeInputs = with pkgs; [
-      coreutils
-      gnused
-      util-linux
-    ];
-    script = ''
-      printf '40c3@lassul.us %s\n' \
-        "$(sed 's/[[:space:]]//g; /^$/d' "$prompts/recipients" | paste -sd,)" > "$out/virtual"
-      uuidgen > "$out/revision"
-    '';
+    files."revision".backend = "in_repo";
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "mailserver-40c3";
+          runtimeInputs = [
+            pkgs.coreutils
+            pkgs.gnused
+            pkgs.util-linux
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            printf '40c3@lassul.us %s\n' \
+              "$(sed 's/[[:space:]]//g; /^$/d' "$prompts/recipients" | paste -sd,)" > "$out/virtual"
+            uuidgen > "$out/revision"
+          '';
+        }
+      );
   };
 
   # where book, Zitadel and tranquil-pds read their app password

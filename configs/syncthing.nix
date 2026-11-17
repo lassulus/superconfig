@@ -1,7 +1,6 @@
 {
   config,
   lib,
-  pkgs,
   ...
 }:
 let
@@ -25,13 +24,12 @@ let
   machine_peers = lib.foldr (
     host: acc:
     let
-      syncthing_id_path =
-        config.clan.core.settings.directory + "/vars/per-machine/${host}/syncthing/syncthing.pub/value";
+      pub = ../vars/per-machine/${host}/syncthing/syncthing.pub/value;
     in
-    if builtins.pathExists syncthing_id_path then
+    if builtins.pathExists pub then
       acc
       // {
-        ${host}.id = lib.removeSuffix "\n" (builtins.readFile syncthing_id_path);
+        ${host}.id = lib.removeSuffix "\n" (builtins.readFile pub);
       }
     else
       acc
@@ -60,8 +58,8 @@ in
     enable = true;
     group = "syncthing";
     configDir = "/var/lib/syncthing";
-    key = config.clan.core.vars.generators.syncthing.files."syncthing.key".path;
-    cert = config.clan.core.vars.generators.syncthing.files."syncthing.cert".path;
+    key = config.secrets.store.syncthing.files."syncthing.key".path;
+    cert = config.secrets.store.syncthing.files."syncthing.cert".path;
     settings.devices = used_peers;
     settings.folders = lib.mapAttrs (share: devices: {
       enable = lib.elem config.networking.hostName devices;
@@ -79,21 +77,29 @@ in
     user = "lass";
   };
 
-  clan.core.vars.generators.syncthing = {
+  secrets.store.syncthing = {
     files."syncthing.key" = { };
     files."syncthing.cert" = { };
-    files."syncthing.pub".secret = false;
-    runtimeInputs = with pkgs; [
-      coreutils
-      gnugrep
-      syncthing
-    ];
-    script = ''
-      syncthing generate --config "$out"
-      mv "$out"/key.pem "$out"/syncthing.key
-      mv "$out"/cert.pem "$out"/syncthing.cert
-      cat "$out"/config.xml | grep -oP '(?<=<device id=")[^"]+' | uniq > "$out"/syncthing.pub
-    '';
+    files."syncthing.pub".backend = "in_repo";
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "syncthing";
+          runtimeInputs = [
+            pkgs.coreutils
+            pkgs.gnugrep
+            pkgs.syncthing
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            syncthing generate --home "$out"
+            mv "$out"/key.pem "$out"/syncthing.key
+            mv "$out"/cert.pem "$out"/syncthing.cert
+            grep -oP '(?<=<device id=")[^"]+' < "$out"/config.xml | uniq > "$out"/syncthing.pub
+          '';
+        }
+      );
   };
 
   boot.kernel.sysctl."fs.inotify.max_user_watches" = 524288;

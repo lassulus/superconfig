@@ -12,33 +12,45 @@ in
 }:
 let
   cfg = config.services.zitadel;
-  vars = config.clan.core.vars.generators.zitadel.files;
+  vars = config.secrets.store.zitadel.files;
+  # zitadel runs as user zitadel, the root-only secrets come as credentials
+  creds = "/run/credentials/zitadel.service";
   yaml = pkgs.formats.yaml { };
   configFile = yaml.generate "config.yaml" cfg.settings;
   args = lib.cli.toCommandLineShellGNU { } {
     config = [ configFile ];
     steps = [
       (yaml.generate "steps.yaml" cfg.steps)
-      vars."steps.yaml".path
+      "${creds}/steps.yaml"
     ];
     masterkeyFile = cfg.masterKeyFile;
     inherit (cfg) tlsMode;
   };
   idpCredentials = name: url: {
-    prompts.client_id = {
-      description = ''
-        ${name} login on ${domain}: client id of an OAuth app (${url})
-        with the callback URL
-          https://${domain}/ui/login/login/externalidp/callback
-        Leave empty to not offer ${name} logins.
-      '';
-      persist = true;
-    };
-    prompts.client_secret = {
-      description = "${name} login on ${domain}: client secret of that OAuth app";
-      type = "hidden";
-      persist = true;
-    };
+    files.client_id = { };
+    files.client_secret = { };
+    prompts.client_id.description = ''
+      ${name} login on ${domain}: client id of an OAuth app (${url})
+      with the callback URL
+        https://${domain}/ui/login/login/externalidp/callback
+      Leave empty to not offer ${name} logins.
+    '';
+    prompts.client_secret.description = "${name} login on ${domain}: client secret of that OAuth app";
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "idp-credentials";
+          runtimeInputs = [
+            pkgs.coreutils
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            cat "$prompts/client_id" > "$out/client_id"
+            cat "$prompts/client_secret" > "$out/client_secret"
+          '';
+        }
+      );
   };
 in
 {
@@ -63,28 +75,37 @@ in
   #     apps.web.redirectUris = [ "https://assist.lassul.us/<callback>" ];
   #   };
 
-  clan.core.vars.generators.zitadel = {
-    files."masterkey".owner = "zitadel";
+  secrets.store.zitadel = {
+    files."masterkey" = { };
     # initial password of the admin user lass, changed at first login
     files."admin-password".deploy = false;
-    files."steps.yaml".owner = "zitadel";
-    runtimeInputs = [
-      pkgs.jq
-      pkgs.openssl
-      pkgs.pwgen
-    ];
-    script = ''
-      openssl rand -hex 16 | tr -d '\n' > "$out/masterkey"
-      pwgen -s -c -n -y 32 1 | tr -d '\n' > "$out/admin-password"
-      jq -n --rawfile pw "$out/admin-password" \
-        '{FirstInstance: {Org: {Human: {Password: $pw}}}}' > "$out/steps.yaml"
-    '';
+    files."steps.yaml" = { };
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "zitadel";
+          runtimeInputs = [
+            pkgs.coreutils
+            pkgs.jq
+            pkgs.openssl
+            pkgs.pwgen
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            openssl rand -hex 16 | tr -d '\n' > "$out/masterkey"
+            pwgen -s -c -n -y 32 1 | tr -d '\n' > "$out/admin-password"
+            jq -n --rawfile pw "$out/admin-password" \
+              '{FirstInstance: {Org: {Human: {Password: $pw}}}}' > "$out/steps.yaml"
+          '';
+        }
+      );
   };
 
   services.zitadel = {
     enable = true;
     package = self.packages.${pkgs.stdenv.hostPlatform.system}.zitadel;
-    masterKeyFile = vars."masterkey".path;
+    masterKeyFile = "${creds}/masterkey";
     settings = {
       # daily usage report to zitadel.com, on by default
       ServicePing.Enabled = false;
@@ -158,8 +179,8 @@ in
   lass.zitadel.idps = {
     GitHub = {
       type = "github";
-      clientIdFile = config.clan.core.vars.generators.zitadel-github.files.client_id.path;
-      clientSecretFile = config.clan.core.vars.generators.zitadel-github.files.client_secret.path;
+      clientIdFile = config.secrets.store.zitadel-github.files.client_id.path;
+      clientSecretFile = config.secrets.store.zitadel-github.files.client_secret.path;
       scopes = [
         "read:user"
         "user:email"
@@ -167,8 +188,8 @@ in
     };
     Google = {
       type = "google";
-      clientIdFile = config.clan.core.vars.generators.zitadel-google.files.client_id.path;
-      clientSecretFile = config.clan.core.vars.generators.zitadel-google.files.client_secret.path;
+      clientIdFile = config.secrets.store.zitadel-google.files.client_id.path;
+      clientSecretFile = config.secrets.store.zitadel-google.files.client_secret.path;
       scopes = [
         "openid"
         "profile"
@@ -183,7 +204,7 @@ in
       name = "Your own provider";
       issuer = "https://byoidc.lassul.us";
       clientId = "zitadel";
-      clientSecretFile = config.clan.core.vars.generators.byoidc.files."client-secret".path;
+      clientSecretFile = config.secrets.store.byoidc.files."client-secret".path;
       providerOptions = {
         isLinkingAllowed = false;
         isCreationAllowed = true;
@@ -192,10 +213,8 @@ in
       };
     };
   };
-  clan.core.vars.generators.zitadel-github =
-    idpCredentials "GitHub" "https://github.com/settings/applications/new";
-  clan.core.vars.generators.zitadel-google =
-    idpCredentials "Google" "https://console.cloud.google.com/apis/credentials";
+  secrets.store.zitadel-github = idpCredentials "GitHub" "https://github.com/settings/applications/new";
+  secrets.store.zitadel-google = idpCredentials "Google" "https://console.cloud.google.com/apis/credentials";
 
   # The other way round: auth.0xc0fee.dev (Zitadel, the login of
   # docs.c3gsm.de) offers id.lassul.us as a generic OIDC IdP with this
@@ -219,6 +238,10 @@ in
     after = [ "postgresql.target" ];
     requires = [ "postgresql.target" ];
     serviceConfig = {
+      LoadCredential = [
+        "masterkey:${vars."masterkey".path}"
+        "steps.yaml:${vars."steps.yaml".path}"
+      ];
       ExecStartPre = "${lib.getExe' cfg.package "zitadel"} init zitadel --config ${configFile}";
       ExecStart = lib.mkForce "${lib.getExe' cfg.package "zitadel"} start-from-setup ${args}";
     };
@@ -236,7 +259,7 @@ in
   };
 
   # users, passkeys, IdP links, OIDC apps; its secrets are encrypted with the
-  # masterkey from clan vars
+  # masterkey from secrets.store.zitadel
   lass.backup.state.zitadel.preBackup = ''
     mkdir -p /var/backup/postgresql
     ${pkgs.sudo}/bin/sudo -u postgres ${config.services.postgresql.package}/bin/pg_dump \

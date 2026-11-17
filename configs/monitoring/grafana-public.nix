@@ -41,13 +41,24 @@
 
   # "-": Grafana also starts before the var is set.
   systemd.services.grafana.serviceConfig.EnvironmentFile =
-    "-${config.clan.core.vars.generators.grafana-oidc.files.env.path}";
+    "-${config.secrets.store.grafana-oidc.files.env.path}";
 
-  clan.core.vars.generators.grafana-oidc = {
+  secrets.store.grafana-oidc = {
     files.env = { };
     prompts.client-id.description = "Client id of the Zitadel app grafana/web (CLIENT_ID in /var/lib/zitadel-apps/grafana-web.env on neoprism)";
-    script = ''
-      printf 'GF_AUTH_GENERIC_OAUTH_CLIENT_ID=%s\n' "$(cat "$prompts"/client-id)" > "$out/env"
-    '';
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "grafana-oidc";
+          runtimeInputs = [
+            pkgs.coreutils
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            printf 'GF_AUTH_GENERIC_OAUTH_CLIENT_ID=%s\n' "$(cat "$prompts"/client-id)" > "$out/env"
+          '';
+        }
+      );
   };
 }

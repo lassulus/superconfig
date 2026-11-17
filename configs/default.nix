@@ -42,25 +42,29 @@ in
     {
       # We need to mount these vars before the users phase, since that is the moment where the hashsed password are put into /etc/shadown
       users.extraUsers.mainUser.hashedPasswordFile =
-        config.clan.core.vars.generators.password.files.passwordHash.path;
-      users.extraUsers.root.hashedPasswordFile =
-        config.clan.core.vars.generators.password.files.passwordHash.path;
+        config.secrets.store.password.files.passwordHash.path;
+      users.extraUsers.root.hashedPasswordFile = config.secrets.store.password.files.passwordHash.path;
       boot.initrd.systemd.emergencyAccess = true;
-      clan.core.vars.generators.password = {
-        prompts.password = {
-          description = "Password for the main user";
-          type = "hidden";
-        };
+      secrets.store.password = {
+        prompts.password.description = "Password for the main user";
         files.password.deploy = false;
-        files.passwordHash.neededFor = "users";
-        runtimeInputs = with pkgs; [
-          coreutils
-          mkpasswd
-        ];
-        script = ''
-          cp $prompts/password $out/password
-          cat $out/password | mkpasswd -s -m sha-512 > $out/passwordHash
-        '';
+        files.passwordHash = { };
+        generate =
+          { pkgs, ... }:
+          lib.getExe (
+            pkgs.writeShellApplication {
+              name = "password";
+              runtimeInputs = [
+                pkgs.coreutils
+                pkgs.mkpasswd
+              ];
+              excludeShellChecks = [ "SC2154" ];
+              text = ''
+                cp "$prompts"/password "$out"/password
+                mkpasswd -s -m sha-512 < "$out"/password > "$out"/passwordHash
+              '';
+            }
+          );
       };
     }
     {
@@ -69,20 +73,27 @@ in
       services.openssh.settings.PasswordAuthentication = false;
       services.openssh.hostKeys = [
         {
-          path = config.clan.core.vars.generators.ssh.files."ssh.id_ed25519".path;
+          path = config.secrets.store.ssh.files."ssh.id_ed25519".path;
           type = "ed25519";
         }
       ];
-      clan.core.vars.generators.ssh = {
+      secrets.store.ssh = {
         files."ssh.id_ed25519" = { };
-        files."ssh.id_ed25519.pub".secret = false;
-        runtimeInputs = with pkgs; [
-          coreutils
-          openssh
-        ];
-        script = ''
-          ssh-keygen -t ed25519 -N "" -f $out/ssh.id_ed25519
-        '';
+        files."ssh.id_ed25519.pub".backend = "in_repo";
+        generate =
+          { pkgs, ... }:
+          lib.getExe (
+            pkgs.writeShellApplication {
+              name = "ssh";
+              runtimeInputs = [
+                pkgs.openssh
+              ];
+              excludeShellChecks = [ "SC2154" ];
+              text = ''
+                ssh-keygen -t ed25519 -N "" -f "$out"/ssh.id_ed25519
+              '';
+            }
+          );
       };
     }
     {
@@ -143,10 +154,10 @@ in
     )
     (
       # binary cache on neoprism, CI pushes there (configs/nix-cache.nix). The key
-      # only exists once `clan vars generate neoprism` has run; until then
-      # the cache is left out.
+      # only exists once neoprism's secrets are generated; until then the
+      # cache is left out.
       let
-        pub = self + "/vars/per-machine/neoprism/nix-cache-signing/key.pub/value";
+        pub = ../vars/per-machine/neoprism/nix-cache-signing/key.pub/value;
       in
       lib.mkIf (builtins.pathExists pub) {
         nix.settings.extra-substituters = [ "https://cache.lassul.us" ];

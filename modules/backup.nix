@@ -7,8 +7,8 @@
 let
   cfg = config.lass.backup;
   states = lib.attrValues cfg.state;
-  key = config.clan.core.vars.generators.borgbackup.files."borgbackup.ssh.id25519".path;
-  passphrase = config.clan.core.vars.generators.borgbackup-repokey.files.passphrase.path;
+  key = config.secrets.store.borgbackup.files."borgbackup.ssh.id25519".path;
+  passphrase = config.secrets.store.borgbackup-repokey.files.passphrase.path;
 
   # Runs every state's hook in its own script, keeps going when one fails
   # and fails at the end if any did.
@@ -114,24 +114,41 @@ in
   };
 
   config = lib.mkIf (cfg.user != null) {
-    clan.core.vars.generators.borgbackup = {
+    secrets.store.borgbackup = {
       files."borgbackup.ssh.id25519" = { };
-      files."borgbackup.ssh.id25519.pub".secret = false;
-      runtimeInputs = with pkgs; [
-        coreutils
-        openssh
-      ];
-      script = ''
-        ssh-keygen -t ed25519 -N "" -f $out/borgbackup.ssh.id25519
-      '';
+      files."borgbackup.ssh.id25519.pub".backend = "in_repo";
+      generate =
+        { pkgs, ... }:
+        lib.getExe (
+          pkgs.writeShellApplication {
+            name = "borgbackup";
+            runtimeInputs = [
+              pkgs.openssh
+            ];
+            excludeShellChecks = [ "SC2154" ];
+            text = ''
+              ssh-keygen -t ed25519 -N "" -f "$out"/borgbackup.ssh.id25519
+            '';
+          }
+        );
     };
 
-    clan.core.vars.generators.borgbackup-repokey = {
+    secrets.store.borgbackup-repokey = {
       files.passphrase = { };
-      runtimeInputs = [ pkgs.openssl ];
-      script = ''
-        openssl rand -hex 32 > "$out"/passphrase
-      '';
+      generate =
+        { pkgs, ... }:
+        lib.getExe (
+          pkgs.writeShellApplication {
+            name = "borgbackup-repokey";
+            runtimeInputs = [
+              pkgs.openssl
+            ];
+            excludeShellChecks = [ "SC2154" ];
+            text = ''
+              openssl rand -hex 32 > "$out"/passphrase
+            '';
+          }
+        );
     };
 
     systemd.tmpfiles.rules = [ "d /var/backup 0700 root root -" ];

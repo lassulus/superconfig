@@ -7,7 +7,7 @@
 #   torify ssh -o HostKeyAlias=<machine>-initrd root@<onion> initrd-unlock <<<"$passphrase"
 #   torify ssh -t -o HostKeyAlias=<machine>-initrd root@<onion> systemd-tty-ask-password-agent
 #
-# <onion> is secret, the clan var initrd-unlock-tor/hostname in the
+# <onion> is secret, the secrets.store file initrd-unlock-tor/hostname in the
 # password store (pass show clan-vars/per-machine/<machine>/initrd-unlock-tor/hostname);
 # the initrd host key is pinned as <machine>-initrd (known-hosts.nix).
 # Both answer the same prompt the console shows
@@ -35,7 +35,7 @@
   ...
 }:
 let
-  generators = config.clan.core.vars.generators;
+  store = config.secrets.store;
   systemd = config.boot.initrd.systemd.package;
 
   # Where initrd-nixos-copy-secrets puts the secrets (boot.initrd.secrets)
@@ -149,7 +149,7 @@ in
       enable = true;
       port = 22;
       authorizedKeys = config.users.users.root.openssh.authorizedKeys.keys;
-      hostKeys = [ generators.initrd-unlock-ssh.files.ssh_host_ed25519_key.path ];
+      hostKeys = [ store.initrd-unlock-ssh.files.ssh_host_ed25519_key.path ];
       # only for tor, nothing on the LAN or the wifi
       extraConfig = ''
         ListenAddress 127.0.0.1
@@ -187,8 +187,8 @@ in
   );
 
   boot.initrd.secrets = {
-    ${wpaConf} = generators.initrd-wifi.files."wpa_supplicant.conf".path;
-    ${onionKey} = generators.initrd-unlock-tor.files.hs_ed25519_secret_key.path;
+    ${wpaConf} = store.initrd-wifi.files."wpa_supplicant.conf".path;
+    ${onionKey} = store.initrd-unlock-tor.files.hs_ed25519_secret_key.path;
   };
 
   boot.initrd.systemd.network.networks = {
@@ -297,65 +297,81 @@ in
   };
 
   # Keys of its own, they lie unencrypted in the initrd on /boot. The
-  # secrets are "activation": a plain file below secretLocation that is
-  # there when the bootloader install appends it to the initrd
-  # (/run/secrets is filled after that), and out of the store.
-  clan.core.vars.generators.initrd-unlock-ssh = {
-    files.ssh_host_ed25519_key.neededFor = "activation";
-    files."ssh_host_ed25519_key.pub".secret = false;
-    runtimeInputs = [ pkgs.openssh ];
-    script = ''
-      ssh-keygen -t ed25519 -N "" -C "" -f "$out"/ssh_host_ed25519_key
-    '';
+  # secrets are activation files: plain files below the pass location that
+  # deploy uploads before the switch, so they are there when the bootloader
+  # install appends them to the initrd (/run/secrets is filled after that),
+  # and out of the store.
+  secrets.store.initrd-unlock-ssh = {
+    files.ssh_host_ed25519_key.activation = true;
+    files."ssh_host_ed25519_key.pub".backend = "in_repo";
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "initrd-unlock-ssh";
+          runtimeInputs = [ pkgs.openssh ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            ssh-keygen -t ed25519 -N "" -C "" -f "$out"/ssh_host_ed25519_key
+          '';
+        }
+      );
   };
 
   # hostname is secret too, it is not needed on the machine: only
   # tools/remote-unlock reads it from the password store
-  clan.core.vars.generators.initrd-unlock-tor = {
-    files.hs_ed25519_secret_key.neededFor = "activation";
+  secrets.store.initrd-unlock-tor = {
+    files.hs_ed25519_secret_key.activation = true;
     files.hostname.deploy = false;
-    runtimeInputs = [
-      pkgs.coreutils
-      pkgs.tor
-    ];
     # tor writes the key and hostname of a new onion service, then exits
     # on the timeout (it never gets a network here)
-    script = ''
-      mkdir -p data
-      printf '%s\n' "DataDirectory ./data" "SocksPort 0" "HiddenServiceDir ./hs" "HiddenServicePort 22 127.0.0.1:22" >torrc
-      timeout 5 tor -f torrc >/dev/null || :
-      mv hs/hs_ed25519_secret_key "$out"/hs_ed25519_secret_key
-      mv hs/hostname "$out"/hostname
-    '';
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "initrd-unlock-tor";
+          runtimeInputs = [
+            pkgs.coreutils
+            pkgs.tor
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            mkdir -p data
+            printf '%s\n' "DataDirectory ./data" "SocksPort 0" "HiddenServiceDir ./hs" "HiddenServicePort 22 127.0.0.1:22" >torrc
+            timeout 5 tor -f torrc >/dev/null || :
+            mv hs/hs_ed25519_secret_key "$out"/hs_ed25519_secret_key
+            mv hs/hostname "$out"/hostname
+          '';
+        }
+      );
   };
 
   # The networks the initrd may join, the same for every machine
-  clan.core.vars.generators.initrd-wifi = {
-    share = true;
-    prompts.ssid = {
-      description = "SSID of the wifi the initrd joins to be unlocked over ssh";
-      type = "line";
-    };
-    prompts.psk = {
-      description = "WPA passphrase of that wifi";
-      type = "hidden";
-    };
-    prompts.extra-networks = {
-      description = "More wifis for the initrd as wpa_supplicant.conf network={...} blocks, empty for none";
-      type = "multiline-hidden";
-    };
-    files."wpa_supplicant.conf".neededFor = "activation";
-    runtimeInputs = [
-      pkgs.coreutils
-      pkgs.gnugrep
-      pkgs.wpa_supplicant
-    ];
-    script = ''
-      set -o pipefail
-      # wpa_passphrase checks the passphrase (8-63 chars) and stores only
-      # the derived key; drop its comments, one of them is the passphrase
-      wpa_passphrase "$(cat "$prompts/ssid")" <"$prompts/psk" | grep -v '^[[:space:]]*#' >"$out/wpa_supplicant.conf"
-      cat "$prompts/extra-networks" >>"$out/wpa_supplicant.conf"
-    '';
+  secrets.store.initrd-wifi = {
+    backend = "pass-shared";
+    prompts.ssid.description = "SSID of the wifi the initrd joins to be unlocked over ssh";
+    prompts.psk.description = "WPA passphrase of that wifi";
+    prompts.extra-networks.description = "More wifis for the initrd as wpa_supplicant.conf network={...} blocks, empty for none";
+    files."wpa_supplicant.conf".activation = true;
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "initrd-wifi";
+          runtimeInputs = [
+            pkgs.coreutils
+            pkgs.gnugrep
+            pkgs.wpa_supplicant
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            set -o pipefail
+            # wpa_passphrase checks the passphrase (8-63 chars) and stores only
+            # the derived key; drop its comments, one of them is the passphrase
+            wpa_passphrase "$(cat "$prompts/ssid")" <"$prompts/psk" | grep -v '^[[:space:]]*#' >"$out/wpa_supplicant.conf"
+            cat "$prompts/extra-networks" >>"$out/wpa_supplicant.conf"
+          '';
+        }
+      );
   };
 }

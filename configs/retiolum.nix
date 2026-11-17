@@ -82,31 +82,39 @@ in
   systemd.services."tinc.retiolum".preStart = lib.mkBefore ''
     rm -f /etc/tinc/retiolum/rsa_key.priv /etc/tinc/retiolum/ed25519_key.priv /etc/tinc/retiolum/tinc-up
     cp ${
-      config.clan.core.vars.generators.retiolum.files."retiolum.rsa_key.priv".path
+      config.secrets.store.retiolum.files."retiolum.rsa_key.priv".path
     } /etc/tinc/retiolum/rsa_key.priv
     cp ${
-      config.clan.core.vars.generators.retiolum.files."retiolum.ed25519_key.priv".path
+      config.secrets.store.retiolum.files."retiolum.ed25519_key.priv".path
     } /etc/tinc/retiolum/ed25519_key.priv
     chown tinc-retiolum /etc/tinc/retiolum/rsa_key.priv /etc/tinc/retiolum/ed25519_key.priv
     chmod 600 /etc/tinc/retiolum/rsa_key.priv /etc/tinc/retiolum/ed25519_key.priv
   '';
 
-  clan.core.vars.generators.retiolum = {
+  secrets.store.retiolum = {
     files."retiolum.rsa_key.priv" = { };
     files."retiolum.ed25519_key.priv" = { };
-    files."retiolum.rsa_key.pub".secret = false;
-    files."retiolum.ed25519_key.pub".secret = false;
-    runtimeInputs = with pkgs; [
-      coreutils
-      tinc_pre
-    ];
-    script = ''
-      tinc --config "$out" generate-keys 4096 >/dev/null
-      mv "$out"/rsa_key.priv "$out"/retiolum.rsa_key.priv
-      mv "$out"/ed25519_key.priv "$out"/retiolum.ed25519_key.priv
-      mv "$out"/rsa_key.pub "$out"/retiolum.rsa_key.pub
-      mv "$out"/ed25519_key.pub "$out"/retiolum.ed25519_key.pub
-    '';
+    files."retiolum.rsa_key.pub".backend = "in_repo";
+    files."retiolum.ed25519_key.pub".backend = "in_repo";
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "retiolum";
+          runtimeInputs = [
+            pkgs.coreutils
+            pkgs.tinc_pre
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            tinc --config "$out" generate-keys 4096 >/dev/null
+            mv "$out"/rsa_key.priv "$out"/retiolum.rsa_key.priv
+            mv "$out"/ed25519_key.priv "$out"/retiolum.ed25519_key.priv
+            mv "$out"/rsa_key.pub "$out"/retiolum.rsa_key.pub
+            mv "$out"/ed25519_key.pub "$out"/retiolum.ed25519_key.pub
+          '';
+        }
+      );
   };
 
   systemd.network.networks.retiolum = {

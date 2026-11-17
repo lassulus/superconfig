@@ -17,15 +17,26 @@ in
     "8778" = "radicle-httpd";
   };
 
-  # Generate Radicle identity keys using clan vars
-  clan.core.vars.generators.radicle = {
+  # Radicle identity keys
+  secrets.store.radicle = {
     files."radicle.key" = { };
-    files."radicle.pub".secret = false;
-    runtimeInputs = [ pkgs.openssh ];
-    script = ''
-      ssh-keygen -t ed25519 -N "" -C "radicle" -f "$out/radicle.key"
-      mv "$out/radicle.key.pub" "$out/radicle.pub"
-    '';
+    files."radicle.pub".backend = "in_repo";
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "radicle";
+          runtimeInputs = [
+            pkgs.coreutils
+            pkgs.openssh
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            ssh-keygen -t ed25519 -N "" -C "radicle" -f "$out/radicle.key"
+            mv "$out/radicle.key.pub" "$out/radicle.pub"
+          '';
+        }
+      );
   };
 
   services.radicle = {
@@ -49,8 +60,8 @@ in
           RAD_HOME=$PWD rad config >/dev/null
         ''
     );
-    privateKey = config.clan.core.vars.generators.radicle.files."radicle.key".path;
-    publicKey = config.clan.core.vars.generators.radicle.files."radicle.pub".path;
+    privateKey = config.secrets.store.radicle.files."radicle.key".path;
+    publicKey = config.secrets.store.radicle.files."radicle.pub".path;
 
     node.openFirewall = true;
 

@@ -76,18 +76,27 @@
             "readwrite zs-companion/#"
             "readwrite homeassistant/+/zs-companion/#"
           ];
-          passwordFile = config.clan.core.vars.generators.mosquitto-car.files.password.path;
+          # read by the module through LoadCredential
+          passwordFile = config.secrets.store.mosquitto-car.files.password.path;
         };
       }
     ];
   };
 
-  clan.core.vars.generators.mosquitto-car = {
+  secrets.store.mosquitto-car = {
     files.password = { };
-    runtimeInputs = [ pkgs.coreutils ];
-    script = ''
-      head -c 24 /dev/urandom | basenc --base64url | tr -d '\n' > "$out/password"
-    '';
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "mosquitto-car";
+          runtimeInputs = [ pkgs.coreutils ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            head -c 24 /dev/urandom | basenc --base64url | tr -d '\n' > "$out/password"
+          '';
+        }
+      );
   };
 
   environment.systemPackages = [ pkgs.mosquitto ];

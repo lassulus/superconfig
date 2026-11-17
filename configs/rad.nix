@@ -1,6 +1,7 @@
 {
   self,
   config,
+  lib,
   pkgs,
   ...
 }:
@@ -8,7 +9,7 @@
 # (rad clone/push/patch), as opposed to the public seed in ./radicle.lassul.us.nix.
 #
 # One radicle-node = one keypair = one Node ID; a node cannot serve several
-# identities. So every machine gets its own key (generator `rad`) and hence
+# identities. So every machine gets its own key (secret `rad`) and hence
 # its own DID, and repos that should accept pushes from all machines list each
 # machine's DID as a delegate (`rad id update --delegate did:key:<nid>`).
 #
@@ -20,8 +21,9 @@
 # below force umask 002 so files one side creates stay writable for the other.
 # RAD_HOME points there for login shells; membership in `rad` is what grants
 # use of the identity (mainUser is a member, add others per machine).
-# Keys and config.json are symlinks into the clan vars secret dir / nix store,
-# maintained by tmpfiles; storage and the control socket are ordinary state.
+# Keys and config.json are symlinks into /run/rad (a group-rad copy of the
+# root-only secret, made by rad-node) / the nix store, maintained by
+# tmpfiles; storage and the control socket are ordinary state.
 #
 # The node only dials out (no listen address): the laptops sit behind NAT and
 # the public seed neoprism relays for them, so nothing needs a port opened.
@@ -30,7 +32,7 @@ let
   # between nodes. Clear the flag on the package we use instead of allowing
   # it globally.
   radicle-node = self.lib.secureify pkgs.radicle-node;
-  generator = config.clan.core.vars.generators.rad;
+  generator = config.secrets.store.rad;
   radHome = "/var/lib/rad";
 
   settings = {
@@ -91,18 +93,25 @@ let
   };
 in
 {
-  clan.core.vars.generators.rad = {
-    files."radicle.key" = {
-      owner = "rad";
-      group = "rad";
-      mode = "0440";
-    };
-    files."radicle.pub".secret = false;
-    runtimeInputs = [ pkgs.openssh ];
-    script = ''
-      ssh-keygen -t ed25519 -N "" -C "radicle ${config.networking.hostName}" -f "$out/radicle.key"
-      mv "$out/radicle.key.pub" "$out/radicle.pub"
-    '';
+  secrets.store.rad = {
+    files."radicle.key" = { };
+    files."radicle.pub".backend = "in_repo";
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "rad";
+          runtimeInputs = [
+            pkgs.coreutils
+            pkgs.openssh
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            ssh-keygen -t ed25519 -N "" -C "radicle ${config.networking.hostName}" -f "$out/radicle.key"
+            mv "$out/radicle.key.pub" "$out/radicle.pub"
+          '';
+        }
+      );
   };
 
   users.users.rad = {
@@ -122,7 +131,7 @@ in
     "d ${radHome}/keys 2770 rad rad -"
     "d ${radHome}/node 2770 rad rad -"
     "d ${radHome}/storage 2770 rad rad -"
-    "L+ ${radHome}/keys/radicle - - - - ${generator.files."radicle.key".path}"
+    "L+ ${radHome}/keys/radicle - - - - /run/rad/radicle"
     "L+ ${radHome}/keys/radicle.pub - - - - ${generator.files."radicle.pub".path}"
     "L+ ${radHome}/config.json - - - - ${configFile}"
     # SQLite creates databases 0644 regardless of umask, which would lock the
@@ -155,6 +164,10 @@ in
       User = "rad";
       Group = "rad";
       UMask = "0002";
+      # radicle-node reads $CREDENTIALS_DIRECTORY/dev.radicle.node.secret;
+      # the CLI signs with keys/radicle, a copy for group rad
+      LoadCredential = "dev.radicle.node.secret:${generator.files."radicle.key".path}";
+      ExecStartPre = "+${pkgs.coreutils}/bin/install -D -m 0440 -g rad %d/dev.radicle.node.secret /run/rad/radicle";
       # --force: reclaim a control socket left behind by an unclean shutdown.
       ExecStart = "${radicle-node}/bin/radicle-node --force";
       Restart = "on-failure";

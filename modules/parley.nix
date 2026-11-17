@@ -7,7 +7,7 @@
 }:
 let
   cfg = config.lass.parley;
-  generators = config.clan.core.vars.generators;
+  generators = config.secrets.store;
 in
 {
   options.lass.parley = {
@@ -32,7 +32,7 @@ in
       default = { };
       description = ''
         Local accounts. Each gets a generated password
-        (`clan vars get <machine> parley-user-<nick>/password`); after every
+        (`pass show clan-vars/per-machine/<machine>/parley-user-<nick>/password`); after every
         start the account is created, or reset to its declared role and
         password. Accounts not listed here are left alone.
       '';
@@ -58,28 +58,48 @@ in
       PARLEY_HTTP_LISTEN = lib.mkDefault "127.0.0.1:8443";
     };
 
-    clan.core.vars.generators = {
+    secrets.store = {
       parley = {
         # The instance key is the domain's identity: peers cache its public
         # half, so regenerating it is a key rotation every peer has to re-learn.
         files."identity.key" = { };
         files."env" = { };
-        runtimeInputs = [ pkgs.openssl ];
-        script = ''
-          # parley's key format: base64 of a 32-byte ed25519 seed
-          openssl rand -base64 32 > "$out/identity.key"
-          echo "PARLEY_ADMIN_TOKEN=$(openssl rand -hex 32)" > "$out/env"
-        '';
+        generate =
+          { pkgs, ... }:
+          lib.getExe (
+            pkgs.writeShellApplication {
+              name = "parley";
+              runtimeInputs = [
+                pkgs.openssl
+              ];
+              excludeShellChecks = [ "SC2154" ];
+              text = ''
+                # parley's key format: base64 of a 32-byte ed25519 seed
+                openssl rand -base64 32 > "$out/identity.key"
+                echo "PARLEY_ADMIN_TOKEN=$(openssl rand -hex 32)" > "$out/env"
+              '';
+            }
+          );
       };
     }
     // lib.mapAttrs' (
       nick: _:
       lib.nameValuePair "parley-user-${nick}" {
         files."password" = { };
-        runtimeInputs = [ pkgs.openssl ];
-        script = ''
-          openssl rand -hex 24 > "$out/password"
-        '';
+        generate =
+          { pkgs, ... }:
+          lib.getExe (
+            pkgs.writeShellApplication {
+              name = "parley-user-${nick}";
+              runtimeInputs = [
+                pkgs.openssl
+              ];
+              excludeShellChecks = [ "SC2154" ];
+              text = ''
+                openssl rand -hex 24 > "$out/password"
+              '';
+            }
+          );
       }
     ) cfg.users;
 
@@ -138,7 +158,7 @@ in
       };
     };
 
-    # identity.key also lives in clan vars; the SQLite databases are dumped
+    # identity.key also lives in secrets.store; the SQLite databases are dumped
     # consistently instead of copied.
     lass.backup.state.parley = {
       folders = [ "/var/lib/parley" ];

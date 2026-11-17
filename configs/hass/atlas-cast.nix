@@ -105,7 +105,7 @@ in
     # the file name is the package name, which has to be a slug
     volumes = [ "${yaml}:/config/packages/atlas_cast.yaml:ro" ];
     environmentFiles = [
-      config.clan.core.vars.generators.atlas-cast-control.files."hass.env".path
+      config.secrets.store.atlas-cast-control.files."hass.env".path
     ];
   };
 }

@@ -2,7 +2,12 @@
 # prometheus integration serves every entity on /api/prometheus, the Vector
 # agent scrapes it with a long-lived access token and writes it to
 # VictoriaMetrics like the host metrics (metric names homeassistant_*).
-{ config, pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 {
   # Mounted as a package; configuration.yaml in the volume loads
   # /config/packages (homeassistant: packages: !include_dir_named packages).
@@ -13,14 +18,27 @@
   ];
 
   # Create in HA: profile -> security -> long-lived access tokens.
-  clan.core.vars.generators.hass-prometheus.prompts.token = {
-    description = "Home Assistant long-lived access token for the Vector scrape of /api/prometheus";
-    type = "hidden";
-    persist = true;
+  secrets.store.hass-prometheus = {
+    prompts.token.description = "Home Assistant long-lived access token for the Vector scrape of /api/prometheus";
+    files.token = { };
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "hass-prometheus";
+          runtimeInputs = [
+            pkgs.coreutils
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            cat "$prompts/token" > "$out/token"
+          '';
+        }
+      );
   };
 
   systemd.services.vector.serviceConfig.LoadCredential = [
-    "hass-token:${config.clan.core.vars.generators.hass-prometheus.files.token.path}"
+    "hass-token:${config.secrets.store.hass-prometheus.files.token.path}"
   ];
 
   monitoring.extraMetrics = [ "hass_metrics" ];

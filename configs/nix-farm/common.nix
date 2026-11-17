@@ -29,7 +29,7 @@
   niks3Url = "https://niks3.lassul.us";
   cacheUrl = "https://cache.lassul.us";
 
-  # Script lines of a clan vars generator that depends on nix-farm-ca
+  # Script lines of a generator that depends on nix-farm-ca
   # (ca.nix): writes $out/<name>.key and $out/<name>.crt, a certificate for
   # the common name `cn` signed by the farm CA.
   issue =

@@ -4,7 +4,7 @@
 # machine does), coaxmetal runs client.nix. The nodes
 # talk over an interface named retiolum with their kartei addresses, so the
 # modules' firewall rules and addresses apply as they are. What the test
-# replaces: clan vars (their generators run at build time), the ACME
+# replaces: secrets.store (its generators run at build time), the ACME
 # certificate of farm.lassul.us and the public certificates of
 # niks3.lassul.us and cache.lassul.us (a CA the nodes trust like Let's
 # Encrypt), and GitHub's OIDC issuer (niks3's mock).
@@ -31,26 +31,26 @@ let
       -days 3650 -extfile server.ext -out server.crt
   '';
 
-  # clan vars without clan: every generator runs at build time in a
-  # derivation, and a file's path is its file in there. The shared CA comes
-  # out the same on every node, its generator is the same derivation.
+  # secrets.store without its backends: every generator runs at build time
+  # in a derivation, and a file's path is its file in there. The shared CA
+  # comes out the same on every node, its generator is the same derivation.
   vars =
     { config, ... }:
     let
-      generators = config.clan.core.vars.generators;
+      store = config.secrets.store;
     in
     {
       options.clan.core.settings.machine.name = lib.mkOption {
         type = lib.types.str;
         default = config.networking.hostName;
       };
-      options.clan.core.vars.generators = lib.mkOption {
+      options.secrets.store = lib.mkOption {
         default = { };
         type = lib.types.attrsOf (
           lib.types.submodule (
             { name, config, ... }:
             let
-              generator = config;
+              secret = config;
             in
             {
               freeformType = lib.types.attrsOf lib.types.anything;
@@ -59,21 +59,15 @@ let
                   type = lib.types.listOf lib.types.str;
                   default = [ ];
                 };
-                runtimeInputs = lib.mkOption {
-                  type = lib.types.listOf lib.types.package;
-                  default = [ ];
-                };
-                script = lib.mkOption { type = lib.types.str; };
+                generate = lib.mkOption { type = lib.types.functionTo lib.types.str; };
                 generated = lib.mkOption {
                   type = lib.types.package;
                   readOnly = true;
-                  default = pkgs.runCommand "vars-${name}" { nativeBuildInputs = generator.runtimeInputs; } ''
+                  default = pkgs.runCommand "secrets-${name}" { } ''
                     mkdir -p $out in
-                    ${lib.concatMapStrings (
-                      dep: "ln -s ${generators.${dep}.generated} in/${dep}\n"
-                    ) generator.dependencies}
-                    in=$PWD/in
-                    ${generator.script}
+                    ${lib.concatMapStrings (dep: "ln -s ${store.${dep}.generated} in/${dep}\n") secret.dependencies}
+                    export in=$PWD/in
+                    ${secret.generate { inherit pkgs; }}
                   '';
                 };
                 files = lib.mkOption {
@@ -85,7 +79,7 @@ let
                         freeformType = lib.types.attrsOf lib.types.anything;
                         options.path = lib.mkOption {
                           type = lib.types.str;
-                          default = "${generator.generated}/${name}";
+                          default = "${secret.generated}/${name}";
                         };
                       }
                     )
@@ -96,6 +90,9 @@ let
           )
         );
       };
+      # modules/secrets' installer, which activation scripts reading
+      # secrets come after
+      config.system.activationScripts.setupSecrets = "";
     };
 
   node =
@@ -200,9 +197,10 @@ pkgs.testers.runNixOSTest {
           })
         ];
         virtualisation.memorySize = lib.mkForce 3072;
-        clan.core.vars.generators.niks3 = {
+        secrets.store.niks3 = {
           files."api-token" = { };
-          script = "printf %s ${apiToken} > $out/api-token";
+          generate =
+            { pkgs, ... }: "${pkgs.writeShellScript "niks3" "printf %s ${apiToken} > $out/api-token"}";
         };
         services.niks3.nginx = {
           enable = true;
@@ -230,9 +228,9 @@ pkgs.testers.runNixOSTest {
         systemd.services.envoy.serviceConfig.LoadCredential = lib.mkForce [
           "fullchain.pem:${public}/server.crt"
           "key.pem:${public}/server.key"
-          "ca.crt:${config.clan.core.vars.generators.nix-farm-node.files."ca.crt".path}"
-          "lb.crt:${config.clan.core.vars.generators.nix-farm-lb.files."lb.crt".path}"
-          "lb.key:${config.clan.core.vars.generators.nix-farm-lb.files."lb.key".path}"
+          "ca.crt:${config.secrets.store.nix-farm-node.files."ca.crt".path}"
+          "lb.crt:${config.secrets.store.nix-farm-lb.files."lb.crt".path}"
+          "lb.key:${config.secrets.store.nix-farm-lb.files."lb.key".path}"
         ];
         systemd.services.mock-oidc = {
           wantedBy = [ "multi-user.target" ];

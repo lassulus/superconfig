@@ -1,7 +1,12 @@
-{ config, pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 {
   lass.sync-containers3.containers.hotdog = {
-    sshKey = config.clan.core.vars.generators.hotdog-container.files."hotdog.sync.key".path;
+    sshKey = config.secrets.store.hotdog-container.files."hotdog.sync.key".path;
     startCommand = ''
       export PATH=$PATH:${pkgs.git}/bin
       ln -sfrT /var/lib/var_src /var/src
@@ -13,16 +18,24 @@
     hostPath = "/var/lib/sync-containers3/hotdog/state";
     isReadOnly = false;
   };
-  clan.core.vars.generators.hotdog-container = {
+  secrets.store.hotdog-container = {
     files."hotdog.sync.key" = { };
-    files."hotdog.sync.pub".secret = false;
-    runtimeInputs = with pkgs; [
-      coreutils
-      openssh
-    ];
-    script = ''
-      ssh-keygen -t ed25519 -N "" -f "$out"/hotdog.sync.key
-      mv "$out"/hotdog.sync.key.pub "$out"/hotdog.sync.pub
-    '';
+    files."hotdog.sync.pub".backend = "in_repo";
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "hotdog-container";
+          runtimeInputs = [
+            pkgs.coreutils
+            pkgs.openssh
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            ssh-keygen -t ed25519 -N "" -f "$out"/hotdog.sync.key
+            mv "$out"/hotdog.sync.key.pub "$out"/hotdog.sync.pub
+          '';
+        }
+      );
   };
 }

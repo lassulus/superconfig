@@ -4,7 +4,7 @@
 # Login on id.lassul.us; who may log in is decided by the grant on the
 # Zitadel project below. Every host is paired declaratively: the client
 # identity below is trusted by each host's Sunshine (configs/sunray.nix),
-# and each host's server cert comes from its sunshine-server var.
+# and each host's server cert comes from its sunshine-server secret.
 let
   domain = "sunshine.lassul.us";
   port = 8777;
@@ -27,9 +27,9 @@ let
   ports = config.lass.servicePorts;
   oauth2Proxy = "127.0.0.1:${toString ports.sunshine-web-oauth2-proxy}";
   package = self.packages.${pkgs.stdenv.hostPlatform.system}.moonlight-web-stream;
-  client = config.clan.core.vars.generators.sunshine-web-client.files;
+  client = config.secrets.store.sunshine-web-client.files;
 
-  # Every machine with a Sunshine server cert (the sunshine-server var of
+  # Every machine with a Sunshine server cert (the sunshine-server secret of
   # configs/sunray.nix), found in the vars dir instead of evaluating every
   # machine's config (that cost neoprism's eval ~1 GB).
   vars = self + "/vars/per-machine";
@@ -113,17 +113,27 @@ in
   # ones Moonlight and Sunshine generate (v3, no CA flag; 20 years, as
   # Sunshine rejects expired client certs). The sunray hosts trust the cert
   # (configs/sunray.nix reads it from this machine's config); the key stays
-  # here. Not a shared generator: clan deploys a shared generator's secrets
-  # to every machine declaring it, and `deploy` can't differ between them.
-  clan.core.vars.generators.sunshine-web-client = {
-    files."cert.pem".secret = false;
-    files."key.pem".owner = "sunshine-web";
-    runtimeInputs = [ pkgs.openssl ];
-    script = ''
-      printf '[req]\ndistinguished_name = dn\n[dn]\n' > req.cnf
-      openssl req -x509 -config req.cnf -newkey rsa:2048 -nodes -sha256 -days 7300 \
-        -subj "/CN=${domain}" -keyout "$out/key.pem" -out "$out/cert.pem"
-    '';
+  # here. Not shared: a shared secret is deployed to every machine declaring
+  # it, and `deploy` can't differ between them.
+  secrets.store.sunshine-web-client = {
+    files."cert.pem".backend = "in_repo";
+    files."key.pem" = { };
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "sunshine-web-client";
+          runtimeInputs = [
+            pkgs.openssl
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            printf '[req]\ndistinguished_name = dn\n[dn]\n' > req.cnf
+            openssl req -x509 -config req.cnf -newkey rsa:2048 -nodes -sha256 -days 7300 \
+              -subj "/CN=${domain}" -keyout "$out/key.pem" -out "$out/cert.pem"
+          '';
+        }
+      );
   };
 
   users.users.sunshine-web = {
@@ -148,7 +158,7 @@ in
       fi
       jq \
         --slurpfile nix ${hosts} \
-        --rawfile key ${client."key.pem".path} \
+        --rawfile key "$CREDENTIALS_DIRECTORY/key.pem" \
         --rawfile cert ${client."cert.pem".path} \
         '.hosts = (
           (.hosts | with_entries(select(.value.owner != null)))
@@ -166,6 +176,8 @@ in
     serviceConfig = {
       ExecStart = "${lib.getExe package} --config-path ${settings}";
       User = "sunshine-web";
+      # the root-only client key for preStart
+      LoadCredential = "key.pem:${client."key.pem".path}";
       Group = "sunshine-web";
       StateDirectory = "sunshine-web";
       UMask = "0077";
@@ -218,21 +230,29 @@ in
       ];
       EnvironmentFile = config.lass.zitadel.projects.sunshine.apps.web.envFile.path;
       LoadCredential = "cookie-secret:${
-        config.clan.core.vars.generators.sunshine-web-oauth2-proxy.files."cookie-secret".path
+        config.secrets.store.sunshine-web-oauth2-proxy.files."cookie-secret".path
       }";
       DynamicUser = true;
       Restart = "on-failure";
     };
   };
-  clan.core.vars.generators.sunshine-web-oauth2-proxy = {
+  secrets.store.sunshine-web-oauth2-proxy = {
     files."cookie-secret" = { };
-    runtimeInputs = [
-      pkgs.coreutils
-      pkgs.openssl
-    ];
-    script = ''
-      openssl rand -hex 16 | tr -d '\n' > "$out/cookie-secret"
-    '';
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "sunshine-web-oauth2-proxy";
+          runtimeInputs = [
+            pkgs.coreutils
+            pkgs.openssl
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            openssl rand -hex 16 | tr -d '\n' > "$out/cookie-secret"
+          '';
+        }
+      );
   };
 
   services.nginx.virtualHosts.${domain} = {

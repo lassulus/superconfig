@@ -1,7 +1,6 @@
 {
   config,
   lib,
-  pkgs,
   self,
   ...
 }:
@@ -11,7 +10,10 @@ let
   region = "eu-central-003";
   endpoint = "s3.${region}.backblazeb2.com";
 
-  vars = config.clan.core.vars.generators;
+  vars = config.secrets.store;
+  cfg = config.services.niks3;
+  # niks3 runs as user niks3, the root-only secrets come as credentials
+  creds = "/run/credentials/niks3.service";
 in
 {
   # "127.0.0.1:5751" -> "5751"
@@ -20,56 +22,68 @@ in
   imports = [ self.inputs.niks3.nixosModules.niks3 ];
 
   # B2 credentials (prompted), the niks3 API token (generated).
-  clan.core.vars.generators.niks3 = {
-    prompts.b2_key_id = {
-      description = "Backblaze B2 keyID with access to the ${bucket} bucket";
-      type = "line";
-    };
-    prompts.b2_application_key = {
-      description = "Backblaze B2 applicationKey for that keyID";
-      type = "hidden";
-    };
-    files."s3-access-key".owner = "niks3";
-    files."s3-secret-key".owner = "niks3";
-    files."api-token".owner = "niks3";
-    runtimeInputs = [
-      pkgs.coreutils
-      pkgs.openssl
-    ];
-    script = ''
-      tr -d '\n' < "$prompts/b2_key_id" > "$out/s3-access-key"
-      tr -d '\n' < "$prompts/b2_application_key" > "$out/s3-secret-key"
-      openssl rand -hex 32 | tr -d '\n' > "$out/api-token"
-    '';
+  secrets.store.niks3 = {
+    prompts.b2_key_id.description = "Backblaze B2 keyID with access to the ${bucket} bucket";
+    prompts.b2_application_key.description = "Backblaze B2 applicationKey for that keyID";
+    files."s3-access-key" = { };
+    files."s3-secret-key" = { };
+    files."api-token" = { };
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "niks3";
+          runtimeInputs = [
+            pkgs.coreutils
+            pkgs.openssl
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            tr -d '\n' < "$prompts/b2_key_id" > "$out/s3-access-key"
+            tr -d '\n' < "$prompts/b2_application_key" > "$out/s3-secret-key"
+            openssl rand -hex 32 | tr -d '\n' > "$out/api-token"
+          '';
+        }
+      );
   };
 
   # Public half is read by configs/default.nix from the vars dir.
-  clan.core.vars.generators.nix-cache-signing = {
-    files."key.sec".owner = "niks3";
-    files."key.pub".secret = false;
-    runtimeInputs = [ pkgs.nix ];
-    script = ''
-      nix --extra-experimental-features nix-command key generate-secret \
-        --key-name cache.lassul.us-1 > "$out/key.sec"
-      nix --extra-experimental-features nix-command key convert-secret-to-public \
-        < "$out/key.sec" > "$out/key.pub"
-    '';
+  secrets.store.nix-cache-signing = {
+    files."key.sec" = { };
+    files."key.pub".backend = "in_repo";
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "nix-cache-signing";
+          runtimeInputs = [
+            pkgs.nix
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            nix --extra-experimental-features nix-command key generate-secret \
+              --key-name cache.lassul.us-1 > "$out/key.sec"
+            nix --extra-experimental-features nix-command key convert-secret-to-public \
+              < "$out/key.sec" > "$out/key.pub"
+          '';
+        }
+      );
   };
 
   services.niks3 = {
     enable = true;
     s3 = {
       inherit endpoint bucket region;
-      accessKeyFile = vars.niks3.files."s3-access-key".path;
-      secretKeyFile = vars.niks3.files."s3-secret-key".path;
+      accessKeyFile = "${creds}/s3-access-key";
+      secretKeyFile = "${creds}/s3-secret-key";
     };
-    apiTokenFile = vars.niks3.files."api-token".path;
+    apiTokenFile = "${creds}/api-token";
     # The watchdog heartbeat waits for a DB ping from the same pgx pool as the
     # requests (default max(4, CPUs) = 12 here). A burst of CI uploads queued
     # the ping for 15 s and systemd killed the busy service; more connections
     # and a longer watchdog limit keep a busy niks3 alive.
     database.connectionString = "postgres:///niks3?user=niks3&pool_max_conns=32";
-    signKeyFiles = [ vars.nix-cache-signing.files."key.sec".path ];
+    signKeyFiles = [ "${creds}/key.sec" ];
     cacheUrl = "https://cache.lassul.us";
     # Behind cache.nixos.org (40): nix asks upstream first, so B2 only sees
     # lookups for our own paths. At niks3's default 30 every closure path of
@@ -91,6 +105,24 @@ in
       enable = true;
       domain = "niks3.lassul.us";
     };
+  };
+
+  systemd.services.niks3.serviceConfig.LoadCredential = [
+    "s3-access-key:${vars.niks3.files."s3-access-key".path}"
+    "s3-secret-key:${vars.niks3.files."s3-secret-key".path}"
+    "api-token:${vars.niks3.files."api-token".path}"
+    "key.sec:${vars.nix-cache-signing.files."key.sec".path}"
+  ];
+  # the module's command with the api token from niks3-gc's own credential
+  systemd.services.niks3-gc.serviceConfig = {
+    LoadCredential = "api-token:${vars.niks3.files."api-token".path}";
+    ExecStart = lib.mkForce ''
+      ${lib.getExe' cfg.package "niks3"} gc \
+        --server-url "http://${cfg.httpAddr}" \
+        --auth-token-path "%d/api-token" \
+        --older-than "${cfg.gc.olderThan}" \
+        --failed-uploads-older-than "${cfg.gc.failedUploadsOlderThan}"
+    '';
   };
 
   # Reads straight from the public bucket. niks3 uploads the metadata

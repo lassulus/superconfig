@@ -80,7 +80,7 @@ in
       ];
       LoadCredential = [
         "caldav-password:${stalwartTokenDir}/lass@lassul.us-book"
-        "busy-token:${config.clan.core.vars.generators.busy-feed.files."token".path}"
+        "busy-token:${config.secrets.store.busy-feed.files."token".path}"
       ];
       DynamicUser = true;
       StateDirectory = "book";
@@ -107,12 +107,22 @@ in
 
   # Secret of the busy-only feed https://cal.lassul.us/busy/<token>.ics, for
   # the availability polls on when.lassul.us (configs/timeful.nix).
-  clan.core.vars.generators.busy-feed = {
+  secrets.store.busy-feed = {
     files."token" = { };
-    runtimeInputs = [ pkgs.coreutils ];
-    script = ''
-      head -c 24 /dev/urandom | basenc --base64url | tr -d '\n' > "$out/token"
-    '';
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "busy-feed";
+          runtimeInputs = [
+            pkgs.coreutils
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            head -c 24 /dev/urandom | basenc --base64url | tr -d '\n' > "$out/token"
+          '';
+        }
+      );
   };
 
   # book answers 404 for every /busy/ path but the one with the token.

@@ -43,10 +43,23 @@ in
     ${toString smokeping.port} = "smokeping-exporter";
   };
 
-  clan.core.vars.generators.fritzbox.prompts.password = {
-    description = "FRITZ!Box (192.168.178.1) web UI password, passage admin/gg23/fritzbox/pass";
-    type = "hidden";
-    persist = true;
+  secrets.store.fritzbox = {
+    prompts.password.description = "FRITZ!Box (192.168.178.1) web UI password, passage admin/gg23/fritzbox/pass";
+    files.password = { };
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "fritzbox";
+          runtimeInputs = [
+            pkgs.coreutils
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            cat "$prompts/password" > "$out/password"
+          '';
+        }
+      );
   };
 
   systemd.services.fritzbox-cable-exporter = {
@@ -63,7 +76,7 @@ in
         "%d/password"
       ];
       LoadCredential = [
-        "password:${config.clan.core.vars.generators.fritzbox.files.password.path}"
+        "password:${config.secrets.store.fritzbox.files.password.path}"
       ];
       DynamicUser = true;
       Restart = "on-failure";

@@ -1,6 +1,7 @@
 {
   self,
   config,
+  lib,
   pkgs,
   ...
 }:
@@ -321,13 +322,13 @@ in
       MATRIX_E2EE_MODE = "optional";
 
       # The OpenAI-compatible API server, on its 127.0.0.1 default: only
-      # slopulus-voice on this host uses it. API_SERVER_KEY comes from clan
-      # vars via environmentFiles.
+      # slopulus-voice on this host uses it. API_SERVER_KEY comes from
+      # secrets.store via environmentFiles.
       API_SERVER_ENABLED = "true";
       API_SERVER_PORT = toString config.lass.servicePorts.hermes-api;
 
       # Mailbox slopulus@lassul.us on neoprism (configs/stalwart).
-      # EMAIL_PASSWORD comes from the slopulus-stalwart var via hermes-env.
+      # EMAIL_PASSWORD comes from the slopulus-stalwart secret via hermes-env.
       # 993 is implicit-TLS IMAP, 465 is implicit-TLS submission (smtps).
       EMAIL_ADDRESS = "slopulus@lassul.us";
       EMAIL_IMAP_HOST = "mail.lassul.us";
@@ -337,12 +338,12 @@ in
     };
 
     # Secrets (MATRIX_ACCESS_TOKEN, API_SERVER_KEY,
-    # EMAIL_PASSWORD, HASS_TOKEN) come from clan vars below,
+    # EMAIL_PASSWORD, HASS_TOKEN) come from secrets.store below,
     # merged into $HERMES_HOME/.env at activation. WEBHOOK_SECRET is the API
     # server key again: slopulus-voice signs its webhook posts with it
     # (slopulus-voice.nix).
     environmentFiles = [
-      config.clan.core.vars.generators.hermes-env.files."hermes.env".path
+      config.secrets.store.hermes-env.files."hermes.env".path
     ];
   };
 
@@ -375,82 +376,130 @@ in
   ];
 
   # Matrix bot access token for @slopulus:lassul.us (minted against the neoprism
-  # Synapse). persist=true so the prompt value is stored once.
-  clan.core.vars.generators.hermes-matrix.prompts.matrix-access-token = {
-    description = "Matrix access token for @slopulus:lassul.us";
-    type = "hidden";
-    persist = true;
+  # Synapse). The prompt value is stored once as a file.
+  secrets.store.hermes-matrix = {
+    prompts.matrix-access-token.description = "Matrix access token for @slopulus:lassul.us";
+    files.matrix-access-token = { };
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "hermes-matrix";
+          runtimeInputs = [ pkgs.coreutils ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            cat "$prompts/matrix-access-token" > "$out/matrix-access-token"
+          '';
+        }
+      );
   };
 
   # Bearer token for the API server. Generated, not prompted, and kept in a
   # separate file as well so it can be read back out for the phone:
-  #   clan vars get coaxmetal hermes-api/api_key
-  clan.core.vars.generators.hermes-api = {
+  #   pass show clan-vars/per-machine/coaxmetal/hermes-api/api_key
+  secrets.store.hermes-api = {
     files."api_key" = { };
-    runtimeInputs = [
-      pkgs.coreutils
-      pkgs.openssl
-    ];
-    script = ''
-      openssl rand -hex 32 | tr -d '\n' > "$out/api_key"
-    '';
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "hermes-api";
+          runtimeInputs = [
+            pkgs.coreutils
+            pkgs.openssl
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            openssl rand -hex 32 | tr -d '\n' > "$out/api_key"
+          '';
+        }
+      );
   };
 
   # slopulus' app passwords `mail` and `caldav` from neoprism's Stalwart
   # (/var/lib/stalwart-tokens/slopulus@lassul.us-{mail,caldav}, made by
   # stalwart-reconcile), entered at the prompts; only hermes-env reads them.
-  clan.core.vars.generators.slopulus-stalwart = {
-    prompts.mail = {
-      description = "neoprism:/var/lib/stalwart-tokens/slopulus@lassul.us-mail";
-      type = "hidden";
-    };
-    prompts.caldav = {
-      description = "neoprism:/var/lib/stalwart-tokens/slopulus@lassul.us-caldav";
-      type = "hidden";
-    };
+  secrets.store.slopulus-stalwart = {
+    prompts.mail.description = "neoprism:/var/lib/stalwart-tokens/slopulus@lassul.us-mail";
+    prompts.caldav.description = "neoprism:/var/lib/stalwart-tokens/slopulus@lassul.us-caldav";
     files."mail".deploy = false;
     files."caldav".deploy = false;
-    runtimeInputs = [ pkgs.coreutils ];
-    script = ''
-      tr -d '\n' < "$prompts/mail" > "$out/mail"
-      tr -d '\n' < "$prompts/caldav" > "$out/caldav"
-    '';
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "slopulus-stalwart";
+          runtimeInputs = [ pkgs.coreutils ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            tr -d '\n' < "$prompts/mail" > "$out/mail"
+            tr -d '\n' < "$prompts/caldav" > "$out/caldav"
+          '';
+        }
+      );
   };
 
   # lass's calendar-only app password `hermes` from neoprism's Stalwart
   # (configs/stalwart), entered at the prompt.
-  clan.core.vars.generators.slopulus-lass-calendar = {
-    prompts.token = {
-      description = "neoprism:/var/lib/stalwart-tokens/lass@lassul.us-hermes";
-      type = "hidden";
-    };
+  secrets.store.slopulus-lass-calendar = {
+    prompts.token.description = "neoprism:/var/lib/stalwart-tokens/lass@lassul.us-hermes";
     files."token".deploy = false;
-    runtimeInputs = [ pkgs.coreutils ];
-    script = ''
-      tr -d '\n' < "$prompts/token" > "$out/token"
-    '';
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "slopulus-lass-calendar";
+          runtimeInputs = [ pkgs.coreutils ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            tr -d '\n' < "$prompts/token" > "$out/token"
+          '';
+        }
+      );
   };
 
   # Claude subscription OAuth token for the anthropic provider: run
   # `claude setup-token` (long-lived, sk-ant-oat…) and paste it at the
-  # prompt. persist=true so it is asked once.
-  clan.core.vars.generators.hermes-anthropic.prompts.oauth-token = {
-    description = "Claude subscription OAuth token from `claude setup-token` (sk-ant-oat…)";
-    type = "hidden";
-    persist = true;
+  # prompt. Stored as a file, so it is asked once.
+  secrets.store.hermes-anthropic = {
+    prompts.oauth-token.description = "Claude subscription OAuth token from `claude setup-token` (sk-ant-oat…)";
+    files.oauth-token = { };
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "hermes-anthropic";
+          runtimeInputs = [ pkgs.coreutils ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            cat "$prompts/oauth-token" > "$out/oauth-token"
+          '';
+        }
+      );
   };
 
   # Home Assistant long-lived access token for the homeassistant plugin
-  # (HA profile -> Security -> Long-lived access tokens). persist=true so the
-  # prompt value is stored once.
-  clan.core.vars.generators.hermes-homeassistant.prompts.token = {
-    description = "Home Assistant long-lived access token for slopulus";
-    type = "hidden";
-    persist = true;
+  # (HA profile -> Security -> Long-lived access tokens). The prompt value is
+  # stored once as a file.
+  secrets.store.hermes-homeassistant = {
+    prompts.token.description = "Home Assistant long-lived access token for slopulus";
+    files.token = { };
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "hermes-homeassistant";
+          runtimeInputs = [ pkgs.coreutils ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            cat "$prompts/token" > "$out/token"
+          '';
+        }
+      );
   };
 
-  # Assemble the .env Hermes reads from the generators above.
-  clan.core.vars.generators.hermes-env = {
+  # Assemble the .env Hermes reads from the secrets above.
+  secrets.store.hermes-env = {
     dependencies = [
       "hermes-matrix"
       "hermes-api"
@@ -464,27 +513,34 @@ in
       "hermes-voice-openai"
     ];
     files."hermes.env" = { };
-    # clan regenerates a var only when its validation changes, not when the
-    # script does: without this a key added below never reaches the .env.
-    validation.script = builtins.hashString "sha256" config.clan.core.vars.generators.hermes-env.script;
-    runtimeInputs = [ pkgs.coreutils ];
-    script = ''
-      cat > "$out/hermes.env" <<EOF
-      MATRIX_ACCESS_TOKEN=$(cat "$in"/hermes-matrix/matrix-access-token)
-      API_SERVER_KEY=$(cat "$in"/hermes-api/api_key)
-      WEBHOOK_SECRET=$(cat "$in"/hermes-api/api_key)
-      CALDAV_PASSWORD=$(cat "$in"/slopulus-stalwart/caldav)
-      CALDAV_LASS_PASSWORD=$(cat "$in"/slopulus-lass-calendar/token)
-      ANTHROPIC_TOKEN=$(cat "$in"/hermes-anthropic/oauth-token)
-      EMAIL_PASSWORD=$(cat "$in"/slopulus-stalwart/mail)
-      HASS_TOKEN=$(cat "$in"/hermes-homeassistant/token)
-      AGENTD_TOKEN=$(cat "$in"/agentd/hermes-token)
-      BROWSER_SESSIONS_URL=https://${(import ../../configs/services/browser-sessions/common.nix).domain}
-      BROWSER_SESSIONS_TOKEN=$(cat "$in"/browser-sessions-api/hermes-token)
-      HERMES_DASHBOARD_OIDC_CLIENT_ID=$(cat "$in"/hermes-webapp-oidc/client-id)
-      VOICE_TOOLS_OPENAI_KEY=$(cat "$in"/hermes-voice-openai/api-key)
-      EOF
-    '';
+    # regenerated when a dependency is; after only editing the script run
+    # nixos-secrets generate -g hermes-env
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "hermes-env";
+          runtimeInputs = [ pkgs.coreutils ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            cat > "$out/hermes.env" <<EOF
+            MATRIX_ACCESS_TOKEN=$(cat "$in"/hermes-matrix/matrix-access-token)
+            API_SERVER_KEY=$(cat "$in"/hermes-api/api_key)
+            WEBHOOK_SECRET=$(cat "$in"/hermes-api/api_key)
+            CALDAV_PASSWORD=$(cat "$in"/slopulus-stalwart/caldav)
+            CALDAV_LASS_PASSWORD=$(cat "$in"/slopulus-lass-calendar/token)
+            ANTHROPIC_TOKEN=$(cat "$in"/hermes-anthropic/oauth-token)
+            EMAIL_PASSWORD=$(cat "$in"/slopulus-stalwart/mail)
+            HASS_TOKEN=$(cat "$in"/hermes-homeassistant/token)
+            AGENTD_TOKEN=$(cat "$in"/agentd/hermes-token)
+            BROWSER_SESSIONS_URL=https://${(import ../../configs/services/browser-sessions/common.nix).domain}
+            BROWSER_SESSIONS_TOKEN=$(cat "$in"/browser-sessions-api/hermes-token)
+            HERMES_DASHBOARD_OIDC_CLIENT_ID=$(cat "$in"/hermes-webapp-oidc/client-id)
+            VOICE_TOOLS_OPENAI_KEY=$(cat "$in"/hermes-voice-openai/api-key)
+            EOF
+          '';
+        }
+      );
   };
 
   # The home without caches, toolchains and git clones; the SQLite databases

@@ -4,7 +4,7 @@ let
 in
 {
   config,
-  pkgs,
+  lib,
   self,
   ...
 }:
@@ -25,17 +25,28 @@ in
     trustForwardedFor = true;
     client = {
       id = "zitadel";
-      secretFile = config.clan.core.vars.generators.byoidc.files."client-secret".path;
+      secretFile = config.secrets.store.byoidc.files."client-secret".path;
       redirectUris = [ "https://id.lassul.us/ui/login/login/externalidp/callback" ];
     };
   };
 
-  clan.core.vars.generators.byoidc = {
+  secrets.store.byoidc = {
     files."client-secret" = { };
-    runtimeInputs = [ pkgs.openssl ];
-    script = ''
-      openssl rand -hex 32 | tr -d '\n' > "$out/client-secret"
-    '';
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "byoidc";
+          runtimeInputs = [
+            pkgs.coreutils
+            pkgs.openssl
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            openssl rand -hex 32 | tr -d '\n' > "$out/client-secret"
+          '';
+        }
+      );
   };
 
   services.nginx.virtualHosts.${domain} = {

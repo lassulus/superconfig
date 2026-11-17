@@ -27,9 +27,9 @@ let
     "plugin.video.jellyfin"
     "inputstream.adaptive"
   ];
-  password = config.clan.core.vars.generators.kodi.files.password.path;
+  password = config.secrets.store.kodi.files.password.path;
   jellyfinServer = "https://flix.lassul.us";
-  jellyfinPassword = config.clan.core.vars.generators.kodi-jellyfin.files.password.path;
+  jellyfinPassword = config.secrets.store.kodi-jellyfin.files.password.path;
   # Sessions and devices in Jellyfin's dashboard show this name
   deviceName = "TV (styx)";
   # The sound reaches the speakers after two ROC hops (styx -> acheron ->
@@ -55,7 +55,7 @@ let
   # is late by the same ROC hops as Kodi's (see above), so the player runs
   # that far ahead of the channel's clock (?latency, tools/tv/static/player.js).
   glotzLatency = 80;
-  glotzUrl = config.clan.core.vars.generators.glotz-url.files.url.path;
+  glotzUrl = config.secrets.store.glotz-url.files.url.path;
   glotzKiosk = pkgs.writeShellApplication {
     name = "glotz-kiosk";
     runtimeInputs = [ pkgs.wlr-randr ];
@@ -220,7 +220,7 @@ in
       setting "$userdata/guisettings.xml" services.webserverport ${toString config.lass.servicePorts.kodi}
       setting "$userdata/guisettings.xml" services.webserverauthentication true
       setting "$userdata/guisettings.xml" services.webserverusername kodi
-      setting "$userdata/guisettings.xml" services.webserverpassword "$(cat ${password})"
+      setting "$userdata/guisettings.xml" services.webserverpassword "$(cat "$CREDENTIALS_DIRECTORY/kodi-password")"
       # WWWWWHHHHHRRR.RRRRR + progressive, see Kodi's DisplaySettings.cpp
       setting "$userdata/guisettings.xml" videoscreen.screenmode 0192001080060.00000pstd
       # JSON-RPC over TCP on all interfaces, not just localhost
@@ -253,7 +253,7 @@ in
       fi
       if [ -z "$token" ] || [ "$status" = 401 ] || [ "$status" = 403 ]; then
         if public=$(curl -sf --max-time 10 ${jellyfinServer}/System/Info/Public) &&
-          login=$(jq -n --rawfile pw ${jellyfinPassword} '{Username: "media", Pw: ($pw | rtrimstr("\n"))}' |
+          login=$(jq -n --rawfile pw "$CREDENTIALS_DIRECTORY/jellyfin-password" '{Username: "media", Pw: ($pw | rtrimstr("\n"))}' |
             curl -sf --max-time 10 -X POST --data-binary @- \
               -H 'Content-Type: application/json' -H "Authorization: $auth" \
               ${jellyfinServer}/Users/AuthenticateByName); then
@@ -280,6 +280,11 @@ in
     # styx; the groups above give it the GPU, input devices and pipewire
     serviceConfig = {
       User = "media";
+      # the root-only secrets for preStart
+      LoadCredential = [
+        "kodi-password:${password}"
+        "jellyfin-password:${jellyfinPassword}"
+      ];
       ExecStart = "${kodi}/bin/kodi --standalone --audio-backend=pipewire";
       TTYPath = "/dev/tty1";
       StandardInput = "tty";
@@ -403,32 +408,61 @@ in
   };
   users.groups.tv-play = { };
 
-  clan.core.vars.generators.kodi = {
-    files.password.owner = "media";
-    runtimeInputs = [
-      pkgs.coreutils
-      pkgs.openssl
-    ];
-    script = ''
-      openssl rand -hex 16 | tr -d '\n' > "$out/password"
-    '';
+  secrets.store.kodi = {
+    files.password = { };
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "kodi";
+          runtimeInputs = [
+            pkgs.coreutils
+            pkgs.openssl
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            openssl rand -hex 16 | tr -d '\n' > "$out/password"
+          '';
+        }
+      );
   };
 
-  clan.core.vars.generators.kodi-jellyfin = {
-    prompts.password = {
-      description = "Password of the Jellyfin user media (flix.lassul.us), which Kodi on styx signs in as";
-      type = "hidden";
-      persist = true;
-    };
-    files.password.owner = "media";
+  secrets.store.kodi-jellyfin = {
+    prompts.password.description = "Password of the Jellyfin user media (flix.lassul.us), which Kodi on styx signs in as";
+    files.password = { };
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "kodi-jellyfin";
+          runtimeInputs = [
+            pkgs.coreutils
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            cat "$prompts/password" > "$out/password"
+          '';
+        }
+      );
   };
 
-  clan.core.vars.generators.glotz-url = {
-    prompts.url = {
-      description = "URL of glotz' player page for the TV on styx: https://glotz.lassul.us/<tv-secret/secret of neoprism>/ (with the trailing slash)";
-      type = "hidden";
-      persist = true;
-    };
+  secrets.store.glotz-url = {
+    prompts.url.description = "URL of glotz' player page for the TV on styx: https://glotz.lassul.us/<tv-secret/secret of neoprism>/ (with the trailing slash)";
+    files.url = { };
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "glotz-url";
+          runtimeInputs = [
+            pkgs.coreutils
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            cat "$prompts/url" > "$out/url"
+          '';
+        }
+      );
   };
 
   networking.firewall.interfaces = {

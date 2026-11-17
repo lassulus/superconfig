@@ -62,10 +62,10 @@ in
         "http://127.0.0.1:${toString webhookPort}/webhooks/voice-task"
       ];
       LoadCredential = [
-        "hermes-key:${config.clan.core.vars.generators.hermes-api.files."api_key".path}"
-        "openai-key:${config.clan.core.vars.generators.hermes-voice-openai.files."api-key".path}"
-        "access-token:${config.clan.core.vars.generators.hermes-voice.files."access-token".path}"
-        "app-token:${config.clan.core.vars.generators.hermes-voice-app.files.token.path}"
+        "hermes-key:${config.secrets.store.hermes-api.files."api_key".path}"
+        "openai-key:${config.secrets.store.hermes-voice-openai.files."api-key".path}"
+        "access-token:${config.secrets.store.hermes-voice.files."access-token".path}"
+        "app-token:${config.secrets.store.hermes-voice-app.files.token.path}"
       ];
       DynamicUser = true;
       Restart = "on-failure";
@@ -140,47 +140,74 @@ in
   };
 
   # OpenAI project key with GPT-Live access; billed per second of open voice
-  # session. persist=true so the prompt value is stored once.
-  clan.core.vars.generators.hermes-voice-openai.prompts.api-key = {
-    description = "OpenAI API key for slopulus-voice (gpt-live-1)";
-    type = "hidden";
-    persist = true;
+  # session. The prompt value is stored once as a file.
+  secrets.store.hermes-voice-openai = {
+    prompts.api-key.description = "OpenAI API key for slopulus-voice (gpt-live-1)";
+    files.api-key = { };
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "hermes-voice-openai";
+          runtimeInputs = [ pkgs.coreutils ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            cat "$prompts/api-key" > "$out/api-key"
+          '';
+        }
+      );
   };
 
   # Bearer token of the old native Assist app (before tools/assist), checked by
   # slopulus-voice next to the page's access token; the proxy passes it through
   # on assist.lassul.us/app/ without the web login (configs/slopulus-proxy.nix).
   # Paste it into the app once:
-  #   clan vars get coaxmetal hermes-voice-app/token
-  clan.core.vars.generators.hermes-voice-app = {
+  #   pass show clan-vars/per-machine/coaxmetal/hermes-voice-app/token
+  secrets.store.hermes-voice-app = {
     files.token = { };
-    runtimeInputs = [
-      pkgs.coreutils
-      pkgs.openssl
-    ];
-    script = ''
-      openssl rand -hex 32 | tr -d '\n' > "$out/token"
-    '';
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "hermes-voice-app";
+          runtimeInputs = [
+            pkgs.coreutils
+            pkgs.openssl
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            openssl rand -hex 32 | tr -d '\n' > "$out/token"
+          '';
+        }
+      );
   };
 
   # Signing key of the Android app Assist (packages.assist-android); only read
   # when signing, so nothing is deployed.
-  clan.core.vars.generators.hermes-voice-android-signing = {
+  secrets.store.hermes-voice-android-signing = {
     files.keystore.deploy = false;
     files.password.deploy = false;
-    files.fingerprint.secret = false;
-    runtimeInputs = [
-      pkgs.coreutils
-      pkgs.jdk17_headless
-      pkgs.openssl
-    ];
-    script = ''
-      openssl rand -hex 32 | tr -d '\n' > "$out/password"
-      keytool -genkeypair -noprompt -storetype PKCS12 -keystore "$out/keystore" \
-        -storepass:file "$out/password" -alias assist -dname CN=Assist \
-        -keyalg RSA -keysize 4096 -validity 36500
-      keytool -exportcert -rfc -keystore "$out/keystore" -storepass:file "$out/password" -alias assist |
-        openssl x509 -noout -fingerprint -sha256 | cut -d= -f2 > "$out/fingerprint"
-    '';
+    files.fingerprint.backend = "in_repo";
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "hermes-voice-android-signing";
+          runtimeInputs = [
+            pkgs.coreutils
+            pkgs.jdk17_headless
+            pkgs.openssl
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            openssl rand -hex 32 | tr -d '\n' > "$out/password"
+            keytool -genkeypair -noprompt -storetype PKCS12 -keystore "$out/keystore" \
+              -storepass:file "$out/password" -alias assist -dname CN=Assist \
+              -keyalg RSA -keysize 4096 -validity 36500
+            keytool -exportcert -rfc -keystore "$out/keystore" -storepass:file "$out/password" -alias assist |
+              openssl x509 -noout -fingerprint -sha256 | cut -d= -f2 > "$out/fingerprint"
+          '';
+        }
+      );
   };
 }

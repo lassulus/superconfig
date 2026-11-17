@@ -1,6 +1,11 @@
 # Login via id.lassul.us (Zitadel project hass, configs/hass/proxy.nix) with
 # the auth_oidc custom component, the only login (auth_providers below).
-{ config, pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 {
   # Loaded from /config/packages like configs/hass/monitoring.nix.
   # automatic_user_linking: the first login reuses the HA user whose username
@@ -24,14 +29,25 @@
       # Long-lived access tokens are not tied to a provider and keep working.
       "${pkgs.writeText "auth_providers.yaml" (builtins.toJSON [ ])}:/config/auth_providers.yaml:ro"
     ];
-    environmentFiles = [ config.clan.core.vars.generators.hass-oidc.files.env.path ];
+    environmentFiles = [ config.secrets.store.hass-oidc.files.env.path ];
   };
 
-  clan.core.vars.generators.hass-oidc = {
+  secrets.store.hass-oidc = {
     files.env = { };
     prompts.client-id.description = "Client id of the Zitadel app hass/web (CLIENT_ID in /var/lib/zitadel-apps/hass-web.env on neoprism)";
-    script = ''
-      printf 'HASS_OIDC_CLIENT_ID=%s\n' "$(cat "$prompts"/client-id)" > "$out/env"
-    '';
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "hass-oidc";
+          runtimeInputs = [
+            pkgs.coreutils
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            printf 'HASS_OIDC_CLIENT_ID=%s\n' "$(cat "$prompts"/client-id)" > "$out/env"
+          '';
+        }
+      );
   };
 }

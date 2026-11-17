@@ -13,23 +13,31 @@ in
 {
   lass.ports.${toString oauth2ProxyPort} = "docs-oauth2-proxy";
 
-  clan.core.vars.generators.docs-oauth2-client = {
+  secrets.store.docs-oauth2-client = {
     files.env = { };
-    prompts.client_id = {
-      description = "OIDC client ID for ${domain} at ${issuer} (callback: https://${domain}/oauth2/callback)";
-      persist = true;
-    };
-    prompts.client_secret = {
-      description = "OIDC client secret for ${domain} at ${issuer}";
-      type = "hidden";
-      persist = true;
-    };
-    script = ''
-      {
-        printf 'OAUTH2_PROXY_CLIENT_ID=%s\n' "$(cat "$prompts"/client_id)"
-        printf 'OAUTH2_PROXY_CLIENT_SECRET=%s\n' "$(cat "$prompts"/client_secret)"
-      } > "$out/env"
-    '';
+    files.client_id = { };
+    files.client_secret = { };
+    prompts.client_id.description = "OIDC client ID for ${domain} at ${issuer} (callback: https://${domain}/oauth2/callback)";
+    prompts.client_secret.description = "OIDC client secret for ${domain} at ${issuer}";
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "docs-oauth2-client";
+          runtimeInputs = [
+            pkgs.coreutils
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            cat "$prompts/client_id" > "$out/client_id"
+            cat "$prompts/client_secret" > "$out/client_secret"
+            {
+              printf 'OAUTH2_PROXY_CLIENT_ID=%s\n' "$(cat "$prompts"/client_id)"
+              printf 'OAUTH2_PROXY_CLIENT_SECRET=%s\n' "$(cat "$prompts"/client_secret)"
+            } > "$out/env"
+          '';
+        }
+      );
   };
 
   systemd.services.docs-oauth2-proxy = {
@@ -50,9 +58,9 @@ in
         "--cookie-secure=true"
         "--skip-provider-button=true"
       ];
-      EnvironmentFile = config.clan.core.vars.generators.docs-oauth2-client.files.env.path;
+      EnvironmentFile = config.secrets.store.docs-oauth2-client.files.env.path;
       LoadCredential = "cookie-secret:${
-        config.clan.core.vars.generators.docs-oauth2-proxy.files."cookie-secret".path
+        config.secrets.store.docs-oauth2-proxy.files."cookie-secret".path
       }";
       DynamicUser = true;
       Restart = "on-failure";
@@ -63,15 +71,23 @@ in
     };
   };
 
-  clan.core.vars.generators.docs-oauth2-proxy = {
+  secrets.store.docs-oauth2-proxy = {
     files."cookie-secret" = { };
-    runtimeInputs = [
-      pkgs.coreutils
-      pkgs.openssl
-    ];
-    script = ''
-      openssl rand -hex 16 | tr -d '\n' > "$out/cookie-secret"
-    '';
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "docs-oauth2-proxy";
+          runtimeInputs = [
+            pkgs.coreutils
+            pkgs.openssl
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            openssl rand -hex 16 | tr -d '\n' > "$out/cookie-secret"
+          '';
+        }
+      );
   };
 
   services.nginx.virtualHosts.${domain} = {

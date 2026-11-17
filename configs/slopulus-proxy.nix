@@ -1,7 +1,6 @@
 {
   config,
   lib,
-  pkgs,
   ...
 }:
 let
@@ -120,22 +119,30 @@ in
     keyFile = config.lass.zitadel.projects.assist.apps.web.envFile.path;
     redirectURL = "https://${assist}/oauth2/callback";
     email.addresses = "lass@lassul.us";
-    cookie.secretFile = config.clan.core.vars.generators.oauth2-proxy.files."cookie-secret".path;
+    cookie.secretFile = config.secrets.store.oauth2-proxy.files."cookie-secret".path;
     extraConfig.skip-provider-button = true;
   };
   systemd.services.oauth2-proxy = {
     wants = [ "zitadel-reconcile.service" ];
     after = [ "zitadel-reconcile.service" ];
   };
-  clan.core.vars.generators.oauth2-proxy = {
+  secrets.store.oauth2-proxy = {
     files."cookie-secret" = { };
-    runtimeInputs = [
-      pkgs.coreutils
-      pkgs.openssl
-    ];
-    script = ''
-      openssl rand -hex 16 | tr -d '\n' > "$out/cookie-secret"
-    '';
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "oauth2-proxy";
+          runtimeInputs = [
+            pkgs.coreutils
+            pkgs.openssl
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            openssl rand -hex 16 | tr -d '\n' > "$out/cookie-secret"
+          '';
+        }
+      );
   };
 
   # The Authorization header with slopulus-voice's access token, as an nginx
@@ -161,7 +168,7 @@ in
       UMask = "0077";
     };
     script = ''
-      token=$(cat ${config.clan.core.vars.generators.hermes-voice.files."access-token".path})
+      token=$(cat ${config.secrets.store.hermes-voice.files."access-token".path})
       printf 'proxy_set_header Authorization "Bearer %s";\n' "$token" > ${voiceAuthHeader}.tmp
       chown ${config.services.nginx.user} ${voiceAuthHeader}.tmp
       mv ${voiceAuthHeader}.tmp ${voiceAuthHeader}

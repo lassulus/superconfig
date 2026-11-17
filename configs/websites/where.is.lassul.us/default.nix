@@ -1,4 +1,9 @@
-{ config, pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 let
   domain = "where.is.lassul.us";
   # home-assistant on acheron, reached over retiolum (same as hass/proxy.nix).
@@ -60,19 +65,28 @@ in
 {
   imports = [ ../default.nix ];
 
-  clan.core.vars.generators.where-lassul-us = {
+  secrets.store.where-lassul-us = {
     files.token = { };
     prompts.token = {
       description = ''
         home-assistant long-lived access token (profile -> security ->
         long-lived access tokens) with read access to ${entity}.
       '';
-      type = "hidden";
-      persist = true;
     };
-    script = ''
-      tr -d '\n' < "$prompts/token" > "$out/token"
-    '';
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "where-lassul-us";
+          runtimeInputs = [
+            pkgs.coreutils
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            tr -d '\n' < "$prompts/token" > "$out/token"
+          '';
+        }
+      );
   };
 
   # Static user rather than DynamicUser: the latter hides StateDirectory under
@@ -95,7 +109,7 @@ in
       StateDirectory = "where-lassul-us";
       StateDirectoryMode = "0755";
       UMask = "0022";
-      LoadCredential = [ "token:${config.clan.core.vars.generators.where-lassul-us.files.token.path}" ];
+      LoadCredential = [ "token:${config.secrets.store.where-lassul-us.files.token.path}" ];
       ExecStart = "${fetch}/bin/where-lassul-us-fetch";
     };
   };

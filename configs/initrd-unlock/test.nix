@@ -12,16 +12,17 @@
 # unlocks from; it reaches the initrd's address only on the wifi.
 #
 # Offline, so Tor cannot bootstrap: the test checks that the initrd's tor
-# runs with the onion key from the vars (the onion name it derives is
+# runs with the onion key from the secrets (the onion name it derives is
 # ./test/onion-hostname, which a stand-in pass hands to remote-unlock as the
-# secret clan var) and serves the initrd sshd, which listens on 127.0.0.1 for
-# it. To reach that sshd from ap the test adds a ListenAddress 0.0.0.0, and
-# a SOCKS5 proxy on ap (TOR_SOCKS) stands in for the Tor client: it
-# resolves the onion name to the initrd's wifi address. remote-unlock's
-# private tor is started and cleaned up (on its bootstrap timeout and on
-# SIGTERM), but never bootstraps. Not tested: Tor bootstrapping and
-# publishing the onion service, connections through the Tor network, real
-# wifi drivers and firmware. The keys in ./test are for this test only.
+# secret initrd-unlock-tor/hostname) and serves the initrd sshd, which
+# listens on 127.0.0.1 for it. To reach that sshd from ap the test adds a
+# ListenAddress 0.0.0.0, and a SOCKS5 proxy on ap (TOR_SOCKS) stands in for
+# the Tor client: it resolves the onion name to the initrd's wifi address.
+# remote-unlock's private tor is started and cleaned up (on its bootstrap
+# timeout and on SIGTERM), but never bootstraps. Not tested: Tor
+# bootstrapping and publishing the onion service, connections through the
+# Tor network, real wifi drivers and firmware. The keys in ./test are for
+# this test only.
 { pkgs }:
 let
   inherit (pkgs) lib;
@@ -137,22 +138,21 @@ pkgs.testers.runNixOSTest {
     }:
     let
       # the initrd-wifi generator, run on the test's prompts
-      wifi = config.clan.core.vars.generators.initrd-wifi;
-      wifiConf = pkgs.runCommand "initrd-wifi-test" { nativeBuildInputs = wifi.runtimeInputs; } ''
+      wifiConf = pkgs.runCommand "initrd-wifi-test" { } ''
         mkdir -p $out prompts
         printf %s ${lib.escapeShellArg ssid} >prompts/ssid
         printf '%s\n' ${lib.escapeShellArg psk} >prompts/psk
         : >prompts/extra-networks
-        prompts=$PWD/prompts
-        ${wifi.script}
+        export prompts=$PWD/prompts
+        ${config.secrets.store.initrd-wifi.generate { inherit pkgs; }}
       '';
       vwifi = pkgs.vwifi;
     in
     {
       imports = [
-        # clan vars without clan: the files are the test keys
+        # secrets.store without its backends: the files are the test keys
         {
-          options.clan.core.vars.generators = lib.mkOption {
+          options.secrets.store = lib.mkOption {
             type = lib.types.attrsOf (
               lib.types.submodule {
                 freeformType = lib.types.attrsOf lib.types.anything;
@@ -271,8 +271,8 @@ pkgs.testers.runNixOSTest {
         mode = "0600";
       };
 
-      # plain files outside the store, like clan's activation secrets below
-      # /etc/secret-vars: the bootloader install appends them to the initrd
+      # plain files outside the store, like the activation secrets below
+      # /etc/secrets: the bootloader install appends them to the initrd
       # (a mode makes them copies, not symlinks into /etc/static)
       environment.etc = {
         "test-secrets/initrd_ssh_host_ed25519_key" = {
@@ -288,7 +288,7 @@ pkgs.testers.runNixOSTest {
           mode = "0400";
         };
       };
-      clan.core.vars.generators = {
+      secrets.store = {
         initrd-unlock-ssh.files.ssh_host_ed25519_key.path = "/etc/test-secrets/initrd_ssh_host_ed25519_key";
         initrd-unlock-tor.files.hs_ed25519_secret_key.path = "/etc/test-secrets/hs_ed25519_secret_key";
         initrd-wifi.files."wpa_supplicant.conf".path = "/etc/test-secrets/wpa_supplicant.conf";

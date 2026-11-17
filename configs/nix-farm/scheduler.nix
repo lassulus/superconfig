@@ -13,7 +13,7 @@
 let
   common = import ./common.nix;
   name = config.networking.hostName;
-  vars = config.clan.core.vars.generators;
+  vars = config.secrets.store;
   acme = config.security.acme.certs.${common.domain}.directory;
   creds = "/run/credentials/envoy.service";
 in
@@ -44,16 +44,24 @@ in
   };
 
   # envoy's client certificate towards the nodes
-  clan.core.vars.generators.nix-farm-lb = {
+  secrets.store.nix-farm-lb = {
     dependencies = [ "nix-farm-ca" ];
     files."lb.key" = { };
-    files."lb.crt".secret = false;
-    runtimeInputs = [ pkgs.openssl ];
-    script = common.issue {
-      name = "lb";
-      cn = "lb-${name}";
-      usage = "clientAuth";
-    };
+    files."lb.crt".backend = "in_repo";
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "nix-farm-lb";
+          runtimeInputs = [ pkgs.openssl ];
+          excludeShellChecks = [ "SC2154" ];
+          text = common.issue {
+            name = "lb";
+            cn = "lb-${name}";
+            usage = "clientAuth";
+          };
+        }
+      );
   };
 
   lass.ports.${toString common.port} = "nix-farm-lb";

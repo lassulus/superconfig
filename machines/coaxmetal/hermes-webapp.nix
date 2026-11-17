@@ -7,7 +7,7 @@
 # the dashboard sign-in although the bind is loopback; the only provider is
 # id.lassul.us (dashboard_auth/self_hosted), and the Zitadel project admits
 # only lass. Hermes has no user allow-list of its own.
-{ config, ... }:
+{ config, lib, ... }:
 let
   domain = "hermes.lassul.us";
   port = config.lass.servicePorts.hermes-webapp;
@@ -29,10 +29,22 @@ in
   services.hermes-agent.environment.HERMES_DASHBOARD_OIDC_ISSUER = "https://id.lassul.us";
 
   # Client id of the public PKCE app hermes/web, which Zitadel creates on
-  # neoprism. persist=true so the prompt value is stored once.
-  clan.core.vars.generators.hermes-webapp-oidc.prompts.client-id = {
-    description = "Client id of the Zitadel app hermes/web (CLIENT_ID in /var/lib/zitadel-apps/hermes-web.env on neoprism)";
-    persist = true;
+  # neoprism. The prompt value is stored once as a file.
+  secrets.store.hermes-webapp-oidc = {
+    prompts.client-id.description = "Client id of the Zitadel app hermes/web (CLIENT_ID in /var/lib/zitadel-apps/hermes-web.env on neoprism)";
+    files.client-id = { };
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "hermes-webapp-oidc";
+          runtimeInputs = [ pkgs.coreutils ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            cat "$prompts/client-id" > "$out/client-id"
+          '';
+        }
+      );
   };
 
   # neoprism's proxy (recommendedProxySettings) sets X-Forwarded-Proto/-For/

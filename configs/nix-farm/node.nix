@@ -25,24 +25,35 @@ in
   # The node's certificate: its server certificate towards envoy and, on the
   # scheduler, towards the builders, which dial its retiolum address; its
   # client certificate towards the scheduler and niks3.
-  clan.core.vars.generators.nix-farm-node = {
+  secrets.store.nix-farm-node = {
     dependencies = [ "nix-farm-ca" ];
     files."node.key" = { };
     # certificates are public: in the store, readable by nginx and every
     # LoadCredential user without any permission setup
-    files."node.crt".secret = false;
-    files."ca.crt".secret = false;
-    runtimeInputs = [ pkgs.openssl ];
-    script =
-      common.issue {
-        name = "node";
-        cn = "worker-${name}";
-        san = "IP:${ip}";
-        usage = "serverAuth,clientAuth";
-      }
-      + ''
-        cp "$in/nix-farm-ca/ca.crt" "$out/ca.crt"
-      '';
+    files."node.crt".backend = "in_repo";
+    files."ca.crt".backend = "in_repo";
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "nix-farm-node";
+          runtimeInputs = [
+            pkgs.coreutils
+            pkgs.openssl
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text =
+            common.issue {
+              name = "node";
+              cn = "worker-${name}";
+              san = "IP:${ip}";
+              usage = "serverAuth,clientAuth";
+            }
+            + ''
+              cp "$in/nix-farm-ca/ca.crt" "$out/ca.crt"
+            '';
+        }
+      );
   };
 
   lass.ports.${port} = "nix-grpc-daemon";
@@ -57,7 +68,7 @@ in
     # a farm node keeps its connections open, it is never idle
     idleTimeout = null;
     # gRPC's certificate file watcher takes mtime 0 for a failed stat and
-    # never loads the key pair, and clan unpacks /run/secrets with mtime 0.
+    # never loads the key pair, and /run/secrets is unpacked with mtime 0.
     # systemd credentials are copies with a real mtime.
     tls = {
       certFile = "${creds}/node.crt";
@@ -108,7 +119,7 @@ in
   };
 
   systemd.services.nix-grpc-daemon.serviceConfig.LoadCredential =
-    map (f: "${f}:${config.clan.core.vars.generators.nix-farm-node.files.${f}.path}")
+    map (f: "${f}:${config.secrets.store.nix-farm-node.files.${f}.path}")
       [
         "node.crt"
         "node.key"
