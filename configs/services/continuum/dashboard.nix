@@ -98,19 +98,27 @@ in
       ];
       EnvironmentFile = config.lass.zitadel.projects.continuum.apps.web.envFile.path;
       LoadCredential = "cookie-secret:${
-        config.clan.core.vars.generators.continuum-oauth2-proxy.files."cookie-secret".path
+        config.secrets.store.continuum-oauth2-proxy.files."cookie-secret".path
       }";
     };
   };
-  clan.core.vars.generators.continuum-oauth2-proxy = {
+  secrets.store.continuum-oauth2-proxy = {
     files."cookie-secret" = { };
-    runtimeInputs = [
-      pkgs.coreutils
-      pkgs.openssl
-    ];
-    script = ''
-      openssl rand -hex 16 | tr -d '\n' > "$out/cookie-secret"
-    '';
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "continuum-oauth2-proxy";
+          runtimeInputs = [
+            pkgs.coreutils
+            pkgs.openssl
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            openssl rand -hex 16 | tr -d '\n' > "$out/cookie-secret"
+          '';
+        }
+      );
   };
 
   services.nginx.virtualHosts.${domain} = {

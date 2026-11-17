@@ -83,12 +83,20 @@ in
   # ssh stays on 22 via retiolum/wiregrill and on public 45621
   # (ssh-redirect.nix).
 
-  clan.core.vars.generators.tangled-knot = {
+  secrets.store.tangled-knot = {
     files."knot.env" = { };
-    runtimeInputs = [ pkgs.openssl ];
-    script = ''
-      echo "KNOT_MASTER_KEY=$(openssl rand -base64 32)" > "$out/knot.env"
-    '';
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "tangled-knot";
+          runtimeInputs = [ pkgs.openssl ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            echo "KNOT_MASTER_KEY=$(openssl rand -base64 32)" > "$out/knot.env"
+          '';
+        }
+      );
   };
 
   environment.systemPackages = [ package ];
@@ -132,7 +140,7 @@ in
       Group = user;
       UMask = "0077";
       WorkingDirectory = stateDir;
-      EnvironmentFile = config.clan.core.vars.generators.tangled-knot.files."knot.env".path;
+      EnvironmentFile = config.secrets.store.tangled-knot.files."knot.env".path;
       ExecStart = "${lib.getExe package} --config /etc/knot/config.toml";
       Restart = "on-failure";
       RestartSec = 5;

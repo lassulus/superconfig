@@ -1,7 +1,7 @@
 # The gomuks backend (common.nix), reachable only from the proxy over
 # retiolum. Other users run on this host, so the web password is the real
-# protection: the vars generator below makes it; the password is not
-# deployed, read it with `clan vars get styx gomuks/password`.
+# protection: the generator below makes it; the password is not deployed,
+# read it with `pass show clan-vars/per-machine/styx/gomuks/password`.
 {
   config,
   lib,
@@ -36,19 +36,27 @@ in
 {
   lass.ports.${toString common.port} = "gomuks";
 
-  clan.core.vars.generators.gomuks = {
+  secrets.store.gomuks = {
     files.password.deploy = false;
     files.password-hash = { };
-    runtimeInputs = [
-      pkgs.coreutils
-      pkgs.mkpasswd
-      pkgs.openssl
-    ];
     # Go's x/crypto/bcrypt takes the $2b$ prefix; cost as gomuks' own prompt
-    script = ''
-      openssl rand -hex 16 | tr -d '\n' > "$out/password"
-      mkpasswd -m bcrypt -R 12 -s < "$out/password" | tr -d '\n' > "$out/password-hash"
-    '';
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "gomuks";
+          runtimeInputs = [
+            pkgs.coreutils
+            pkgs.mkpasswd
+            pkgs.openssl
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            openssl rand -hex 16 | tr -d '\n' > "$out/password"
+            mkpasswd -m bcrypt -R 12 -s < "$out/password" | tr -d '\n' > "$out/password-hash"
+          '';
+        }
+      );
   };
 
   systemd.services.gomuks = {
@@ -93,7 +101,7 @@ in
       StateDirectory = "gomuks";
       StateDirectoryMode = "0700";
       LoadCredential = [
-        "password-hash:${config.clan.core.vars.generators.gomuks.files.password-hash.path}"
+        "password-hash:${config.secrets.store.gomuks.files.password-hash.path}"
       ];
       Restart = "always";
       RestartSec = 5;

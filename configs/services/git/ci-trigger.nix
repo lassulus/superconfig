@@ -18,11 +18,22 @@ in
   # A fine-grained personal access token of lassulus: repository access
   # only lassulus/superconfig, permission Actions: read and write (nothing
   # else). It can start and cancel workflow runs of master, it cannot change
-  # code or workflows.
-  clan.core.vars.generators.tangled-ci-trigger.prompts.github-token = {
-    description = "GitHub fine-grained token, lassulus/superconfig only, Actions: read and write";
-    type = "hidden";
-    persist = true;
+  # code or workflows. The prompt value is stored once as a file.
+  secrets.store.tangled-ci-trigger = {
+    prompts.github-token.description = "GitHub fine-grained token, lassulus/superconfig only, Actions: read and write";
+    files.github-token = { };
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "tangled-ci-trigger";
+          runtimeInputs = [ pkgs.coreutils ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            cat "$prompts/github-token" > "$out/github-token"
+          '';
+        }
+      );
   };
 
   systemd.services.tangled-ci-trigger = {
@@ -35,7 +46,7 @@ in
     wants = [ "network-online.target" ];
     serviceConfig = {
       ExecStart = "${lib.getExe trigger} --knot ${knot}";
-      LoadCredential = "github-token:${config.clan.core.vars.generators.tangled-ci-trigger.files.github-token.path}";
+      LoadCredential = "github-token:${config.secrets.store.tangled-ci-trigger.files.github-token.path}";
       Restart = "always";
       RestartSec = 30;
       DynamicUser = true;

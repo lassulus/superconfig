@@ -1,6 +1,7 @@
 {
   self,
   config,
+  lib,
   pkgs,
   ...
 }:
@@ -94,22 +95,27 @@
     "+${pkgs.writeScript "copy_registration_shared_secret" ''
       #!/bin/sh
       cp ${
-        config.clan.core.vars.generators.matrix-synapse.files."synapse-registration_shared_secret".path
+        config.secrets.store.matrix-synapse.files."synapse-registration_shared_secret".path
       } /var/lib/matrix-synapse/registration_shared_secret.yaml
       chown matrix-synapse:matrix-synapse /var/lib/matrix-synapse/registration_shared_secret.yaml
       chmod 600 /var/lib/matrix-synapse/registration_shared_secret.yaml
     ''}"
   ];
 
-  clan.core.vars.generators.matrix-synapse = {
+  secrets.store.matrix-synapse = {
     files."synapse-registration_shared_secret" = { };
-    runtimeInputs = with pkgs; [
-      coreutils
-      pwgen
-    ];
-    script = ''
-      echo "registration_shared_secret: $(pwgen -s 32 1)" > "$out"/synapse-registration_shared_secret
-    '';
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "matrix-synapse";
+          runtimeInputs = [ pkgs.pwgen ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            echo "registration_shared_secret: $(pwgen -s 32 1)" > "$out"/synapse-registration_shared_secret
+          '';
+        }
+      );
   };
 
   # TODO add other VPNs here as well

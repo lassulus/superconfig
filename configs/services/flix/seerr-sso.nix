@@ -17,7 +17,7 @@
 }:
 let
   cfg = config.services.seerr;
-  vars = config.clan.core.vars.generators.flox-oidc.files;
+  vars = config.secrets.store.flox-oidc.files;
   settingsFile = "${cfg.configDir}/settings.json";
   provider = {
     # stored with every linked account; never change it
@@ -70,19 +70,25 @@ in
     }
   );
 
-  clan.core.vars.generators.flox-oidc = {
-    # root-owned; systemd hands them to the DynamicUser via LoadCredential
+  secrets.store.flox-oidc = {
+    # root-only; systemd hands them to the DynamicUser via LoadCredential
     files.client-id = { };
     files.client-secret = { };
     prompts.client-id.description = "Client id of the Zitadel app flix/seerr (CLIENT_ID in /var/lib/zitadel-apps/flix-seerr.env on neoprism)";
-    prompts.client-secret = {
-      description = "Client secret of the Zitadel app flix/seerr (CLIENT_SECRET in the same file)";
-      type = "hidden";
-    };
-    script = ''
-      cat "$prompts"/client-id > "$out"/client-id
-      cat "$prompts"/client-secret > "$out"/client-secret
-    '';
+    prompts.client-secret.description = "Client secret of the Zitadel app flix/seerr (CLIENT_SECRET in the same file)";
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "flox-oidc";
+          runtimeInputs = [ pkgs.coreutils ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            cat "$prompts"/client-id > "$out"/client-id
+            cat "$prompts"/client-secret > "$out"/client-secret
+          '';
+        }
+      );
   };
 
   systemd.services.seerr = {

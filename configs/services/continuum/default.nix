@@ -7,7 +7,7 @@
 }:
 let
   continuum = self.packages.${pkgs.stdenv.hostPlatform.system}.continuum;
-  vars = config.clan.core.vars.generators;
+  vars = config.secrets.store;
   stateDirectory = "continuum";
   stateDir = "/var/lib/${stateDirectory}";
 
@@ -51,37 +51,53 @@ in
 {
   lass.ports."3030" = "continuum";
 
-  clan.core.vars.generators.continuum = {
+  secrets.store.continuum = {
     files."node.key" = { };
-    files."node-id".secret = false;
-    runtimeInputs = [
-      pkgs.coreutils
-      pkgs.openssl
-    ];
+    files."node-id".backend = "in_repo";
     # node.key is the raw Ed25519 seed, node-id the hex of its public key
-    script = ''
-      head -c 32 /dev/urandom > "$out/node.key"
-      pub=$(
-        { printf '\x30\x2e\x02\x01\x00\x30\x05\x06\x03\x2b\x65\x70\x04\x22\x04\x20'; cat "$out/node.key"; } |
-          openssl pkey -inform DER -pubout -outform DER | tail -c 32 | od -An -v -tx1 | tr -d ' \n'
-      )
-      printf 'continuum:%s' "$pub" > "$out/node-id"
-    '';
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "continuum";
+          runtimeInputs = [
+            pkgs.coreutils
+            pkgs.openssl
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            head -c 32 /dev/urandom > "$out/node.key"
+            pub=$(
+              { printf '\x30\x2e\x02\x01\x00\x30\x05\x06\x03\x2b\x65\x70\x04\x22\x04\x20'; cat "$out/node.key"; } |
+                openssl pkey -inform DER -pubout -outform DER | tail -c 32 | od -An -v -tx1 | tr -d ' \n'
+            )
+            printf 'continuum:%s' "$pub" > "$out/node-id"
+          '';
+        }
+      );
   };
 
-  clan.core.vars.generators.continuum-api = {
+  secrets.store.continuum-api = {
     files.password = { };
     files.htpasswd = { };
-    runtimeInputs = [
-      pkgs.coreutils
-      pkgs.gnused
-      pkgs.libargon2
-      pkgs.openssl
-    ];
-    script = ''
-      openssl rand -hex 32 | tr -d '\n' > "$out/password"
-      argon2 "$(openssl rand -hex 16)" -id -e < "$out/password" | sed 's/^/lass:/' > "$out/htpasswd"
-    '';
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "continuum-api";
+          runtimeInputs = [
+            pkgs.coreutils
+            pkgs.gnused
+            pkgs.libargon2
+            pkgs.openssl
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            openssl rand -hex 32 | tr -d '\n' > "$out/password"
+            argon2 "$(openssl rand -hex 16)" -id -e < "$out/password" | sed 's/^/lass:/' > "$out/htpasswd"
+          '';
+        }
+      );
   };
 
   systemd.services.continuum = {

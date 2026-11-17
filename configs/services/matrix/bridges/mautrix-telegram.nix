@@ -131,7 +131,7 @@ in
       LoadCredential = [
         "appservice:${appservice.tokens}"
         "doublepuppet:${appservices.doublepuppet.tokens}"
-        "telegram:${config.clan.core.vars.generators.mautrix-telegram.files.env.path}"
+        "telegram:${config.secrets.store.mautrix-telegram.files.env.path}"
       ];
       # --no-update: the config is regenerated on every start anyway
       ExecStart = "${lib.getExe package} --no-update --config ${dataDir}/config.json";
@@ -179,15 +179,24 @@ in
   '';
 
   # the variable names are the Python bridge's, the preStart above maps them
-  clan.core.vars.generators.mautrix-telegram = {
+  secrets.store.mautrix-telegram = {
     files.env = { };
     prompts.api_id.description = "Telegram api_id from https://my.telegram.org/apps";
     prompts.api_hash.description = "Telegram api_hash from https://my.telegram.org/apps";
-    script = ''
-      {
-        printf 'MAUTRIX_TELEGRAM_TELEGRAM_API_ID=%s\n' "$(cat "$prompts/api_id")"
-        printf 'MAUTRIX_TELEGRAM_TELEGRAM_API_HASH=%s\n' "$(cat "$prompts/api_hash")"
-      } > "$out/env"
-    '';
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "mautrix-telegram";
+          runtimeInputs = [ pkgs.coreutils ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            {
+              printf 'MAUTRIX_TELEGRAM_TELEGRAM_API_ID=%s\n' "$(cat "$prompts/api_id")"
+              printf 'MAUTRIX_TELEGRAM_TELEGRAM_API_HASH=%s\n' "$(cat "$prompts/api_hash")"
+            } > "$out/env"
+          '';
+        }
+      );
   };
 }

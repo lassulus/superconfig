@@ -21,21 +21,29 @@ in
 {
   lass.ports.${toString cfg.port} = "paperless";
 
-  clan.core.vars.generators.paperless-admin = {
+  secrets.store.paperless-admin = {
     files."password" = { };
-    runtimeInputs = with pkgs; [
-      coreutils
-      pwgen
-    ];
-    script = ''
-      pwgen -s 32 1 | tr -d '\n' > "$out/password"
-    '';
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "paperless-admin";
+          runtimeInputs = [
+            pkgs.coreutils
+            pkgs.pwgen
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            pwgen -s 32 1 | tr -d '\n' > "$out/password"
+          '';
+        }
+      );
   };
 
   services.paperless = {
     enable = true;
     inherit domain;
-    passwordFile = config.clan.core.vars.generators.paperless-admin.files."password".path;
+    passwordFile = config.secrets.store.paperless-admin.files."password".path;
     environmentFile = oidcEnv;
     settings = {
       PAPERLESS_OCR_LANGUAGE = "deu+eng";

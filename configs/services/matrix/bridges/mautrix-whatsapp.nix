@@ -13,7 +13,7 @@ in
     enable = true;
     # use pure-Go olm implementation to avoid the insecure libolm dependency
     package = pkgs.mautrix-whatsapp.override { withGoolm = true; };
-    environmentFile = config.clan.core.vars.generators.mautrix-whatsapp.files.env.path;
+    environmentFile = config.secrets.store.mautrix-whatsapp.files.env.path;
     settings = {
       homeserver = {
         address = appservices.homeserver;
@@ -80,12 +80,20 @@ in
 
   # pickle_key encrypts the bridge's olm account in its database: it has to
   # stay the same for the life of that crypto store
-  clan.core.vars.generators.mautrix-whatsapp = {
+  secrets.store.mautrix-whatsapp = {
     files.env = { };
-    runtimeInputs = [ pkgs.pwgen ];
-    script = ''
-      printf 'ENCRYPTION_PICKLE_KEY=%s\n' "$(pwgen -s 64 1)" > "$out"/env
-    '';
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "mautrix-whatsapp";
+          runtimeInputs = [ pkgs.pwgen ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            printf 'ENCRYPTION_PICKLE_KEY=%s\n' "$(pwgen -s 64 1)" > "$out"/env
+          '';
+        }
+      );
   };
 
   services.postgresql = {

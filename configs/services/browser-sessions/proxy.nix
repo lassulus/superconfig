@@ -56,7 +56,7 @@ in
     enable = true;
     url = "https://${common.domain}";
     listen = "127.0.0.1:${toString config.lass.servicePorts.browser-sessions-gateway}";
-    tokenFile = config.clan.core.vars.generators.browser-sessions-backend.files.token.path;
+    tokenFile = config.secrets.store.browser-sessions-backend.files.token.path;
     oidc = {
       issuer = "https://id.lassul.us";
       inherit (app) clientIdFile;
@@ -75,10 +75,10 @@ in
           # only HTTPS out
           "turns:${host}:${toString config.lass.servicePorts.nginx-https}?transport=tcp"
         ];
-      secretFile = config.clan.core.vars.generators.coturn.files.secret.path;
+      secretFile = config.secrets.store.coturn.files.secret.path;
     };
     api = {
-      tokensFile = config.clan.core.vars.generators.browser-sessions-api.files.tokens.path;
+      tokensFile = config.secrets.store.browser-sessions-api.files.tokens.path;
       owner = common.apiOwner;
     };
     backends = lib.listToAttrs (

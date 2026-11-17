@@ -1,10 +1,10 @@
-{ config, ... }:
+{ config, lib, ... }:
 {
   imports = [ ./module.nix ];
   clan.hedgedoc.domain = "pad.lassul.us";
 
   # GitHub login (https://github.com/settings/applications/2352617)
-  clan.core.vars.generators.hedgedoc-github-auth = {
+  secrets.store.hedgedoc-github-auth = {
     files."hedgedoc.env" = { };
     prompts."hedgedoc.env" = {
       description = ''
@@ -12,8 +12,19 @@
         GITHUB_CLIENT_ID=...
         GITHUB_CLIENT_SECRET=...
       '';
-      type = "multiline";
     };
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "hedgedoc-github-auth";
+          runtimeInputs = [ pkgs.coreutils ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            cat "$prompts/hedgedoc.env" > "$out/hedgedoc.env"
+          '';
+        }
+      );
   };
 
   # Zitadel (id.lassul.us) OIDC login, offered alongside GitHub, open to every
@@ -51,7 +62,7 @@
     wants = [ "zitadel-reconcile.service" ];
     after = [ "zitadel-reconcile.service" ];
     serviceConfig.EnvironmentFile = [
-      config.clan.core.vars.generators.hedgedoc-github-auth.files."hedgedoc.env".path
+      config.secrets.store.hedgedoc-github-auth.files."hedgedoc.env".path
       config.lass.zitadel.projects.pad.apps.hedgedoc.envFile.path
     ];
   };

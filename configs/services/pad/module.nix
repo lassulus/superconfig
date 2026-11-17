@@ -94,17 +94,28 @@
     };
 
     systemd.services.hedgedoc.serviceConfig.EnvironmentFile = [
-      config.clan.core.vars.generators.hedgedoc.files."hedgedoc.env".path
+      config.secrets.store.hedgedoc.files."hedgedoc.env".path
     ];
-    clan.core.vars.generators.hedgedoc = {
+    secrets.store.hedgedoc = {
       files."hedgedoc.env" = { };
-      runtimeInputs = [ pkgs.pwgen ];
-      script = ''
-        pwgen -s 64 1 > session_secret
-        cat >>  "$out/hedgedoc.env" <<EOF
-        CMD_SESSION_SECRET=$(cat session_secret)
-        EOF
-      '';
+      generate =
+        { pkgs, ... }:
+        lib.getExe (
+          pkgs.writeShellApplication {
+            name = "hedgedoc";
+            runtimeInputs = [
+              pkgs.coreutils
+              pkgs.pwgen
+            ];
+            excludeShellChecks = [ "SC2154" ];
+            text = ''
+              pwgen -s 64 1 > session_secret
+              cat >>  "$out/hedgedoc.env" <<EOF
+              CMD_SESSION_SECRET=$(cat session_secret)
+              EOF
+            '';
+          }
+        );
     };
 
     services.nginx.virtualHosts.${config.clan.hedgedoc.domain} = {

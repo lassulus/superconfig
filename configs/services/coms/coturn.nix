@@ -1,7 +1,6 @@
 {
   config,
   lib,
-  pkgs,
   ...
 }:
 let
@@ -23,21 +22,35 @@ in
   # and short-lived credentials (TURN REST, HMAC over the shared secret)
   # from Prosody's mod_external_services (XEP-0215), see the prosody block
   # below, and from the browser-sessions gateway.
-  clan.core.vars.generators.coturn = {
-    # coturn's preStart reads it as turnserver; prosody and the
-    # browser-sessions gateway get it via LoadCredential as root.
-    files.secret.owner = "turnserver";
-    runtimeInputs = [ pkgs.pwgen ];
-    script = ''
-      pwgen -s 64 1 | tr -d '\n' > $out/secret
-    '';
+  secrets.store.coturn = {
+    # coturn's preStart (as turnserver), prosody and the browser-sessions
+    # gateway get it via LoadCredential.
+    files.secret = { };
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "coturn";
+          runtimeInputs = [
+            pkgs.coreutils
+            pkgs.pwgen
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            pwgen -s 64 1 | tr -d '\n' > "$out"/secret
+          '';
+        }
+      );
   };
+  systemd.services.coturn.serviceConfig.LoadCredential = [
+    "secret:${config.secrets.store.coturn.files.secret.path}"
+  ];
 
   services.coturn = {
     enable = true;
     realm = domain;
     use-auth-secret = true;
-    static-auth-secret-file = config.clan.core.vars.generators.coturn.files.secret.path;
+    static-auth-secret-file = "/run/credentials/coturn.service/secret";
     cert = "/var/lib/acme/${domain}/fullchain.pem";
     pkey = "/var/lib/acme/${domain}/key.pem";
     min-port = minPort;
@@ -164,7 +177,7 @@ in
     }
   '';
   systemd.services.prosody.serviceConfig.LoadCredential = [
-    "coturn-secret:${config.clan.core.vars.generators.coturn.files.secret.path}"
+    "coturn-secret:${config.secrets.store.coturn.files.secret.path}"
   ];
 
   networking.firewall.allowedTCPPorts = [

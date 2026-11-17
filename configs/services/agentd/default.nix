@@ -4,7 +4,7 @@
 # /var/lib/agentd. omp needs a one-time login per host:
 # `runuser -u agentd -- omp`, then /login.
 # Reachable only over retiolum and locally. slopulus is a client with the API
-# token from the shared `agentd` vars generator below, agentd-web (web.nix)
+# token from the shared `agentd` secret below, agentd-web (web.nix)
 # with the user's id.lassul.us login (oidc.nix).
 #
 # Clones are in ~/src, and every agent works in its own git worktree in
@@ -16,6 +16,7 @@
 # back to the pinned one (omp/skills/agentd-dev).
 {
   config,
+  lib,
   options,
   pkgs,
   self,
@@ -25,10 +26,11 @@ let
   port = config.lass.servicePorts.agentd;
   home = "/var/lib/agentd";
   # pushes to the slopulus account's forks on knot.lassul.us; each host's
-  # public key is published on that account (tangled.org settings -> keys)
+  # public key is published on that account (tangled.org settings -> keys).
+  # The root-only key is the agents' as a credential of agentd.service.
   sshConfig = pkgs.writeText "agentd-ssh-config" ''
     Host knot.lassul.us
-      IdentityFile ${config.clan.core.vars.generators.agentd-ssh.files.id_ed25519.path}
+      IdentityFile /run/credentials/agentd.service/ssh-key
       IdentitiesOnly yes
   '';
   pinned = self.inputs.agentd.packages.${pkgs.stdenv.hostPlatform.system}.default;
@@ -61,7 +63,7 @@ in
       # unless yolo is set explicitly
       "--yolo"
     ];
-    auth.tokensFile = config.clan.core.vars.generators.agentd.files.tokens.path;
+    auth.tokensFile = config.secrets.store.agentd.files.tokens.path;
   };
 
   networking.firewall.interfaces.retiolum.allowedTCPPorts = [ port ];
@@ -116,32 +118,48 @@ in
   # slopulus' .env (hermes-env generator in machines/coaxmetal/slopulus.nix) is
   # the one each agentd checks. agentd only gets its sha256; the raw token is
   # only read at generation time.
-  clan.core.vars.generators.agentd = {
-    share = true;
+  secrets.store.agentd = {
+    backend = "pass-shared";
     files.hermes-token.deploy = false;
     files.tokens = { };
-    runtimeInputs = [
-      pkgs.coreutils
-      pkgs.openssl
-    ];
-    script = ''
-      openssl rand -hex 32 | tr -d '\n' > "$out/hermes-token"
-      printf 'hermes %s\n' "$(sha256sum < "$out/hermes-token" | cut -d' ' -f1)" > "$out/tokens"
-    '';
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "agentd";
+          runtimeInputs = [
+            pkgs.coreutils
+            pkgs.openssl
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            openssl rand -hex 32 | tr -d '\n' > "$out/hermes-token"
+            printf 'hermes %s\n' "$(sha256sum < "$out/hermes-token" | cut -d' ' -f1)" > "$out/tokens"
+          '';
+        }
+      );
   };
 
   # Per host: every host has its own key on the slopulus account.
-  clan.core.vars.generators.agentd-ssh = {
-    files.id_ed25519 = {
-      owner = "agentd";
-      mode = "0400";
-    };
-    files."id_ed25519.pub".secret = false;
-    runtimeInputs = [ pkgs.openssh ];
-    script = ''
-      ssh-keygen -t ed25519 -N "" -C "agentd@${config.networking.hostName}" -f "$out/id_ed25519"
-    '';
+  secrets.store.agentd-ssh = {
+    files.id_ed25519 = { };
+    files."id_ed25519.pub".backend = "in_repo";
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "agentd-ssh";
+          runtimeInputs = [ pkgs.openssh ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            ssh-keygen -t ed25519 -N "" -C "agentd@${config.networking.hostName}" -f "$out/id_ed25519"
+          '';
+        }
+      );
   };
+  systemd.services.agentd.serviceConfig.LoadCredential = [
+    "ssh-key:${config.secrets.store.agentd-ssh.files.id_ed25519.path}"
+  ];
 
   # knot2's own host key (configs/services/git/knot.nix)
   programs.ssh.knownHosts."knot.lassul.us".publicKey =

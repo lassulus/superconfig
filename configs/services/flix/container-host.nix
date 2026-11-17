@@ -1,4 +1,9 @@
-{ config, pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 {
   # jellyfin in the yellow container, forwarded below
   lass.ports = {
@@ -9,7 +14,7 @@
   };
 
   lass.sync-containers3.containers.yellow = {
-    sshKey = config.clan.core.vars.generators.yellow-container.files."yellow.sync.key".path;
+    sshKey = config.secrets.store.yellow-container.files."yellow.sync.key".path;
     startCommand = ''
       export PATH=$PATH:${pkgs.git}/bin
       until ${pkgs.dig.host}/bin/host github.com; do sleep 1; done
@@ -56,13 +61,22 @@
     }
   ];
 
-  clan.core.vars.generators.yellow-container = {
+  secrets.store.yellow-container = {
     files."yellow.sync.key" = { };
     prompts.key.description = ''
       copy or reference the secret key from the container into here, so we can actually start/sync the container
     '';
-    script = ''
-      cat "$prompts"/key > "$out"/yellow.sync.key
-    '';
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "yellow-container";
+          runtimeInputs = [ pkgs.coreutils ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            cat "$prompts"/key > "$out"/yellow.sync.key
+          '';
+        }
+      );
   };
 }

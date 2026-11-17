@@ -1,14 +1,22 @@
 # The token the gateway (proxy.nix) sends to the backends (host.nix).
-# Shared, so the definition must be the same on every machine: both import
-# this file.
-{ pkgs, ... }:
+# Shared (pass-shared), so the definition must be the same on every machine:
+# both import this file.
+{ lib, ... }:
 {
-  clan.core.vars.generators.browser-sessions-backend = {
-    share = true;
+  secrets.store.browser-sessions-backend = {
+    backend = "pass-shared";
     files.token = { };
-    runtimeInputs = [ pkgs.openssl ];
-    script = ''
-      openssl rand -hex 32 > "$out"/token
-    '';
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "browser-sessions-backend";
+          runtimeInputs = [ pkgs.openssl ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            openssl rand -hex 32 > "$out"/token
+          '';
+        }
+      );
   };
 }

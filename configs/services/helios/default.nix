@@ -7,6 +7,7 @@
 # local Stalwart.
 {
   config,
+  lib,
   pkgs,
   self,
   ...
@@ -16,7 +17,7 @@ let
   # `helios-voters eligible`'s default, read when run; only the githubId
   # column is used
   votersUrl = "https://raw.githubusercontent.com/NixOS/SC-election-2026/main/eligible.csv";
-  vars = config.clan.core.vars.generators;
+  vars = config.secrets.store;
   port = toString config.lass.servicePorts.helios;
   voters = pkgs.writers.writePython3Bin "helios-voters-csv" {
     libraries = with pkgs.python3Packages; [
@@ -52,44 +53,67 @@ in
 
   lass.ports."9132" = "helios";
 
-  clan.core.vars.generators.helios-secret = {
+  secrets.store.helios-secret = {
     files.env = { };
-    runtimeInputs = [ pkgs.openssl ];
-    script = ''
-      {
-        echo "SECRET_KEY=$(openssl rand -hex 32)"
-        echo "EMAIL_OPTOUT_SECRET=$(openssl rand -hex 32)"
-      } > "$out"/env
-    '';
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "helios-secret";
+          runtimeInputs = [ pkgs.openssl ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            {
+              echo "SECRET_KEY=$(openssl rand -hex 32)"
+              echo "EMAIL_OPTOUT_SECRET=$(openssl rand -hex 32)"
+            } > "$out"/env
+          '';
+        }
+      );
   };
   # The GitHub App, registered by hand with the callback
   # https://<domain>/auth/after/: Helios' login.
-  clan.core.vars.generators.helios-github = {
+  secrets.store.helios-github = {
     prompts.client-id.description = "Client ID of the GitHub App of Helios";
-    prompts.client-secret = {
-      description = "Client secret of the GitHub App of Helios";
-      type = "hidden";
-    };
+    prompts.client-secret.description = "Client secret of the GitHub App of Helios";
     files.env = { };
-    script = ''
-      {
-        echo "GH_CLIENT_ID=$(cat "$prompts"/client-id)"
-        echo "GH_CLIENT_SECRET=$(cat "$prompts"/client-secret)"
-      } > "$out"/env
-    '';
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "helios-github";
+          runtimeInputs = [ pkgs.coreutils ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            {
+              echo "GH_CLIENT_ID=$(cat "$prompts"/client-id)"
+              echo "GH_CLIENT_SECRET=$(cat "$prompts"/client-secret)"
+            } > "$out"/env
+          '';
+        }
+      );
   };
   # its id and private key: helios-voters' lookups, as the app's
-  # installation on lass's account
-  clan.core.vars.generators.helios-github-app.prompts = {
-    app-id = {
-      description = "App ID of the GitHub App of Helios";
-      persist = true;
-    };
-    private-key = {
-      description = "Private key (PEM) of the GitHub App of Helios";
-      type = "multiline-hidden";
-      persist = true;
-    };
+  # installation on lass's account. The prompt values are stored once as
+  # files.
+  secrets.store.helios-github-app = {
+    prompts.app-id.description = "App ID of the GitHub App of Helios";
+    prompts.private-key.description = "Private key (PEM) of the GitHub App of Helios";
+    files.app-id = { };
+    files.private-key = { };
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "helios-github-app";
+          runtimeInputs = [ pkgs.coreutils ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            cat "$prompts/app-id" > "$out/app-id"
+            cat "$prompts/private-key" > "$out/private-key"
+          '';
+        }
+      );
   };
 
   # `helios-voters SOURCE > voters.csv` (as root, for the app's key;

@@ -16,7 +16,8 @@ let
       inherit provider;
       pluginConfig = "${pluginsDir}/configurations/SSO-Auth.xml";
       brandingConfig = "${config.services.jellyfin.configDir}/branding.xml";
-      clientIdFile = config.clan.core.vars.generators.flix-oidc.files.client-id.path;
+      # the root-only secret, a credential of jellyfin.service (below)
+      clientIdFile = "/run/credentials/jellyfin.service/flix-oidc-client-id";
       # Public client with PKCE, so no OidSecret. The first login of an
       # unlinked identity takes over the account whose username equals the
       # preferred_username claim, else creates a new one.
@@ -49,13 +50,25 @@ in
     }
   ];
 
-  clan.core.vars.generators.flix-oidc = {
-    files.client-id.owner = "jellyfin";
+  secrets.store.flix-oidc = {
+    files.client-id = { };
     prompts.client-id.description = "Client id of the Zitadel app flix/jellyfin (CLIENT_ID in /var/lib/zitadel-apps/flix-jellyfin.env on neoprism)";
-    script = ''
-      cat "$prompts"/client-id > "$out"/client-id
-    '';
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "flix-oidc";
+          runtimeInputs = [ pkgs.coreutils ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            cat "$prompts"/client-id > "$out"/client-id
+          '';
+        }
+      );
   };
+  systemd.services.jellyfin.serviceConfig.LoadCredential = [
+    "flix-oidc-client-id:${config.secrets.store.flix-oidc.files.client-id.path}"
+  ];
 
   # Copied rather than linked: Jellyfin writes meta.json in the plugin dir.
   systemd.services.jellyfin.preStart = ''

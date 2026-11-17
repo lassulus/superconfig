@@ -13,7 +13,7 @@ in
   security.acme.certs.${cert} = {
     domain = "*.review.lassul.us";
     dnsProvider = "rfc2136";
-    environmentFile = config.clan.core.vars.generators.knot-acme-review.files."lego.env".path;
+    environmentFile = config.secrets.store.knot-acme-review.files."lego.env".path;
     group = config.services.nginx.group;
   };
 

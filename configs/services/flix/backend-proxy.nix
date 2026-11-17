@@ -158,21 +158,29 @@ in
       ];
       EnvironmentFile = config.lass.zitadel.projects.flix.apps.backends.envFile.path;
       LoadCredential = "cookie-secret:${
-        config.clan.core.vars.generators.flix-oauth2-proxy.files."cookie-secret".path
+        config.secrets.store.flix-oauth2-proxy.files."cookie-secret".path
       }";
       DynamicUser = true;
       Restart = "on-failure";
     };
   };
-  clan.core.vars.generators.flix-oauth2-proxy = {
+  secrets.store.flix-oauth2-proxy = {
     files."cookie-secret" = { };
-    runtimeInputs = [
-      pkgs.coreutils
-      pkgs.openssl
-    ];
-    script = ''
-      openssl rand -hex 16 | tr -d '\n' > "$out/cookie-secret"
-    '';
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "flix-oauth2-proxy";
+          runtimeInputs = [
+            pkgs.coreutils
+            pkgs.openssl
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            openssl rand -hex 16 | tr -d '\n' > "$out/cookie-secret"
+          '';
+        }
+      );
   };
 
   services.nginx.virtualHosts = lib.mapAttrs (_: vhost) backends;

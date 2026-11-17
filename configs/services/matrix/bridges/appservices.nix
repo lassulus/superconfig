@@ -4,9 +4,9 @@
 # bridges run at home and encrypt the Matrix side; the Hetzner box only
 # stores ciphertext.
 #
-# Imported on both machines: the appservice tokens are shared clan vars (a
-# shared generator has to be declared identically everywhere) and both sides
-# render the same registration from them.
+# Imported on both machines: the appservice tokens are shared secrets
+# (pass-shared, declared identically everywhere) and both sides render the
+# same registration from them.
 {
   self,
   lib,
@@ -73,7 +73,7 @@ let
 
   appservice = name: registration: {
     # env file with AS_TOKEN and HS_TOKEN
-    tokens = config.clan.core.vars.generators.${generator name}.files.env.path;
+    tokens = config.secrets.store.${generator name}.files.env.path;
     # writeRegistration <tokens env file> <destination>
     writeRegistration =
       let
@@ -147,15 +147,23 @@ in
       inherit doublepuppet;
     };
 
-    clan.core.vars.generators = lib.genAttrs' (lib.attrNames registrations ++ [ "doublepuppet" ]) (
+    secrets.store = lib.genAttrs' (lib.attrNames registrations ++ [ "doublepuppet" ]) (
       name:
       lib.nameValuePair (generator name) {
-        share = true;
+        backend = "pass-shared";
         files.env = { };
-        runtimeInputs = [ pkgs.pwgen ];
-        script = ''
-          printf 'AS_TOKEN=%s\nHS_TOKEN=%s\n' "$(pwgen -s 64 1)" "$(pwgen -s 64 1)" > "$out"/env
-        '';
+        generate =
+          { pkgs, ... }:
+          lib.getExe (
+            pkgs.writeShellApplication {
+              name = generator name;
+              runtimeInputs = [ pkgs.pwgen ];
+              excludeShellChecks = [ "SC2154" ];
+              text = ''
+                printf 'AS_TOKEN=%s\nHS_TOKEN=%s\n' "$(pwgen -s 64 1)" "$(pwgen -s 64 1)" > "$out"/env
+              '';
+            }
+          );
       }
     );
   };

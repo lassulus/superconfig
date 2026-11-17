@@ -36,12 +36,23 @@ in
         envFile.clientSecretVariable = "SECRET";
       };
     };
-    clan.core.vars.generators.jitsi-jwt = {
+    secrets.store.jitsi-jwt = {
       files.secret = { };
-      runtimeInputs = [ pkgs.pwgen ];
-      script = ''
-        pwgen -s 64 1 | tr -d '\n' > $out/secret
-      '';
+      generate =
+        { pkgs, ... }:
+        lib.getExe (
+          pkgs.writeShellApplication {
+            name = "jitsi-jwt";
+            runtimeInputs = [
+              pkgs.coreutils
+              pkgs.pwgen
+            ];
+            excludeShellChecks = [ "SC2154" ];
+            text = ''
+              pwgen -s 64 1 | tr -d '\n' > "$out"/secret
+            '';
+          }
+        );
     };
     systemd.services.jitsi-go-openid = {
       description = "${hostName} moderator login (id.lassul.us)";
@@ -66,7 +77,7 @@ in
       serviceConfig = {
         DynamicUser = true;
         EnvironmentFile = config.lass.zitadel.projects.jitsi-moderators.apps.web.envFile.path;
-        LoadCredential = "jwt-secret:${config.clan.core.vars.generators.jitsi-jwt.files.secret.path}";
+        LoadCredential = "jwt-secret:${config.secrets.store.jitsi-jwt.files.secret.path}";
         Restart = "on-failure";
       };
     };
@@ -84,7 +95,7 @@ in
       app_secret = Credential("jitsi-jwt-secret")
     '';
     systemd.services.prosody.serviceConfig.LoadCredential = [
-      "jitsi-jwt-secret:${config.clan.core.vars.generators.jitsi-jwt.files.secret.path}"
+      "jitsi-jwt-secret:${config.secrets.store.jitsi-jwt.files.secret.path}"
     ];
     services.prosody.package = pkgs.prosody.override {
       withExtraLuaPackages =

@@ -1,11 +1,12 @@
 {
   config,
+  lib,
   pkgs,
   ...
 }:
 {
   lass.sync-containers3.containers.radio = {
-    sshKey = config.clan.core.vars.generators.radio-container.files."radio.sync.key".path;
+    sshKey = config.secrets.store.radio-container.files."radio.sync.key".path;
     startCommand = ''
       export PATH=$PATH:${pkgs.git}/bin
       until ${pkgs.dig.host}/bin/host github.com; do sleep 1; done
@@ -18,13 +19,22 @@
       isReadOnly = false;
     };
   };
-  clan.core.vars.generators.radio-container = {
+  secrets.store.radio-container = {
     files."radio.sync.key" = { };
     prompts.key.description = ''
       copy or reference the secret key from the container into here, so we can actually start/sync the container
     '';
-    script = ''
-      cat "$prompts"/key > "$out"/radio.sync.key
-    '';
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "radio-container";
+          runtimeInputs = [ pkgs.coreutils ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            cat "$prompts"/key > "$out"/radio.sync.key
+          '';
+        }
+      );
   };
 }

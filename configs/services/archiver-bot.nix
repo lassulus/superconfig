@@ -1,24 +1,42 @@
 {
   config,
+  lib,
   pkgs,
   ...
 }:
 {
-  clan.core.vars.generators.archiver-jellyfin = {
-    prompts.jellyfin-api-key = {
-      description = "Jellyfin API key - create one in Jellyfin Dashboard -> API Keys";
-      type = "hidden";
-      persist = true;
-    };
+  secrets.store.archiver-jellyfin = {
+    files.jellyfin-api-key = { };
+    prompts.jellyfin-api-key.description = "Jellyfin API key - create one in Jellyfin Dashboard -> API Keys";
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "archiver-jellyfin";
+          runtimeInputs = [ pkgs.coreutils ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            cat "$prompts/jellyfin-api-key" > "$out/jellyfin-api-key"
+          '';
+        }
+      );
   };
 
-  clan.core.vars.generators.archiver-matrix = {
-    prompts.matrix-access-token = {
-      description = "Matrix access token for @archiver:lassul.us - register the user on synapse, then get a token via: curl -XPOST 'https://matrix.lassul.us/_matrix/client/r0/login' -d '{\"type\":\"m.login.password\",\"user\":\"archiver\",\"password\":\"...\"}' -H 'Content-Type: application/json'";
-      type = "hidden";
-      persist = true;
-    };
-
+  secrets.store.archiver-matrix = {
+    files.matrix-access-token = { };
+    prompts.matrix-access-token.description = "Matrix access token for @archiver:lassul.us - register the user on synapse, then get a token via: curl -XPOST 'https://matrix.lassul.us/_matrix/client/r0/login' -d '{\"type\":\"m.login.password\",\"user\":\"archiver\",\"password\":\"...\"}' -H 'Content-Type: application/json'";
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "archiver-matrix";
+          runtimeInputs = [ pkgs.coreutils ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            cat "$prompts/matrix-access-token" > "$out/matrix-access-token"
+          '';
+        }
+      );
   };
 
   systemd.services.archiver-bot = {
@@ -61,15 +79,11 @@
       DynamicUser = true;
       StateDirectory = "archiver-bot";
       LoadCredential = [
-        "matrix-access-token:${
-          config.clan.core.vars.generators.archiver-matrix.files."matrix-access-token".path
-        }"
+        "matrix-access-token:${config.secrets.store.archiver-matrix.files."matrix-access-token".path}"
         "jellyseerr-settings:/var/lib/private/jellyseerr/config/settings.json"
         "radarr-config:/var/lib/radarr/.config/Radarr/config.xml"
         "sonarr-config:/var/lib/sonarr/.config/NzbDrone/config.xml"
-        "jellyfin-api-key:${
-          config.clan.core.vars.generators.archiver-jellyfin.files."jellyfin-api-key".path
-        }"
+        "jellyfin-api-key:${config.secrets.store.archiver-jellyfin.files."jellyfin-api-key".path}"
       ];
     };
   };

@@ -75,14 +75,22 @@ in
   # log in via id.lassul.us. Accounts are created by pds-reconcile (see
   # accounts above) or by the SSO signup (no invite code), nginx rejects all
   # other account-creation routes.
-  clan.core.vars.generators.tranquil-pds = {
+  secrets.store.tranquil-pds = {
     files."secrets.env" = { };
-    runtimeInputs = [ pkgs.openssl ];
-    script = ''
-      for var in JWT_SECRET DPOP_SECRET MASTER_KEY; do
-        echo "$var=$(openssl rand -hex 32)"
-      done > "$out/secrets.env"
-    '';
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "tranquil-pds";
+          runtimeInputs = [ pkgs.openssl ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            for var in JWT_SECRET DPOP_SECRET MASTER_KEY; do
+              echo "$var=$(openssl rand -hex 32)"
+            done > "$out/secrets.env"
+          '';
+        }
+      );
   };
 
   services.tranquil-pds = {
@@ -90,7 +98,7 @@ in
     inherit package;
     database.createLocally = true;
     environmentFiles = [
-      config.clan.core.vars.generators.tranquil-pds.files."secrets.env".path
+      config.secrets.store.tranquil-pds.files."secrets.env".path
       # MAIL_SMARTHOST_PASSWORD: the app password `smtp` of pds@lassul.us
       # (configs/stalwart)
       "${stalwartTokenDir}/pds@lassul.us-smtp"
@@ -203,7 +211,7 @@ in
     # recursive resolvers may have cached the *.lassul.us wildcard for
     # _acme-challenge.pds, which makes lego pick the lassul.us zone
     dnsResolver = "ns1.lassul.us:53";
-    environmentFile = config.clan.core.vars.generators.knot-acme-review.files."lego.env".path;
+    environmentFile = config.secrets.store.knot-acme-review.files."lego.env".path;
     group = config.services.nginx.group;
   };
 

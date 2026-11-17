@@ -35,24 +35,32 @@ in
   lass.ports."53" = "knot";
 
   # TSIG key for the acme-review updates, for knot and for lego
-  clan.core.vars.generators.knot-acme-review = {
-    files."knot-key.conf".owner = "knot";
-    files."lego.env".owner = "acme";
-    runtimeInputs = [ pkgs.openssl ];
-    script = ''
-      secret=$(openssl rand -base64 32)
-      printf 'key:\n  - id: acme-review\n    algorithm: hmac-sha256\n    secret: %s\n' "$secret" \
-        > "$out/knot-key.conf"
-      printf 'RFC2136_NAMESERVER=%s\nRFC2136_TSIG_ALGORITHM=hmac-sha256.\nRFC2136_TSIG_KEY=acme-review\nRFC2136_TSIG_SECRET=%s\n' \
-        ${ip4} "$secret" > "$out/lego.env"
-    '';
+  # lego.env is the acme units' EnvironmentFile, read by systemd as root
+  secrets.store.knot-acme-review = {
+    files."knot-key.conf" = { };
+    files."lego.env" = { };
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "knot-acme-review";
+          runtimeInputs = [ pkgs.openssl ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            secret=$(openssl rand -base64 32)
+            printf 'key:\n  - id: acme-review\n    algorithm: hmac-sha256\n    secret: %s\n' "$secret" \
+              > "$out/knot-key.conf"
+            printf 'RFC2136_NAMESERVER=%s\nRFC2136_TSIG_ALGORITHM=hmac-sha256.\nRFC2136_TSIG_KEY=acme-review\nRFC2136_TSIG_SECRET=%s\n' \
+              ${ip4} "$secret" > "$out/lego.env"
+          '';
+        }
+      );
   };
 
   services.knot = {
     enable = true;
-    keyFiles = [
-      config.clan.core.vars.generators.knot-acme-review.files."knot-key.conf".path
-    ];
+    # included by knotd, which runs as user knot
+    keyFiles = [ "/run/credentials/knot.service/knot-key.conf" ];
     settings = {
       server = {
         listen = [
@@ -221,8 +229,13 @@ in
     };
   };
 
-  # disable to enable auto key generation
-  systemd.services.knot.serviceConfig.SystemCallFilter = lib.mkForce [ ];
+  systemd.services.knot.serviceConfig = {
+    LoadCredential = "knot-key.conf:${
+      config.secrets.store.knot-acme-review.files."knot-key.conf".path
+    }";
+    # disable to enable auto key generation
+    SystemCallFilter = lib.mkForce [ ];
+  };
 
   networking.firewall.allowedTCPPorts = [ config.lass.servicePorts.knot ];
   networking.firewall.allowedUDPPorts = [ config.lass.servicePorts.knot ];

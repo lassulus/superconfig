@@ -9,7 +9,8 @@
   ...
 }:
 let
-  vars = config.clan.core.vars.generators.audible-oidc.files;
+  # the root-only secrets, credentials of audiobookshelf.service (below)
+  credentials = "/run/credentials/audiobookshelf.service";
   db = "/var/lib/${config.services.audiobookshelf.dataDir}/config/absdatabase.sqlite";
   issuer = "https://id.lassul.us";
   # local stays for the root account, which only exists for the API
@@ -35,25 +36,35 @@ let
   };
   sql = pkgs.writeText "audiobookshelf-sso.sql" ''
     UPDATE settings SET value = json_set(json_patch(value, json('${builtins.toJSON settings}')),
-      '$.authOpenIDClientID', rtrim(readfile('${vars.client-id.path}'), char(10)),
-      '$.authOpenIDClientSecret', rtrim(readfile('${vars.client-secret.path}'), char(10)))
+      '$.authOpenIDClientID', rtrim(readfile('${credentials}/audible-oidc-client-id'), char(10)),
+      '$.authOpenIDClientSecret', rtrim(readfile('${credentials}/audible-oidc-client-secret'), char(10)))
     WHERE key = 'server-settings';
   '';
 in
 {
-  clan.core.vars.generators.audible-oidc = {
-    files.client-id.owner = config.services.audiobookshelf.user;
-    files.client-secret.owner = config.services.audiobookshelf.user;
+  secrets.store.audible-oidc = {
+    files.client-id = { };
+    files.client-secret = { };
     prompts.client-id.description = "Client id of the Zitadel app flix/audiobookshelf (CLIENT_ID in /var/lib/zitadel-apps/flix-audiobookshelf.env on neoprism)";
-    prompts.client-secret = {
-      description = "Client secret of the Zitadel app flix/audiobookshelf (CLIENT_SECRET in the same file)";
-      type = "hidden";
-    };
-    script = ''
-      cat "$prompts"/client-id > "$out"/client-id
-      cat "$prompts"/client-secret > "$out"/client-secret
-    '';
+    prompts.client-secret.description = "Client secret of the Zitadel app flix/audiobookshelf (CLIENT_SECRET in the same file)";
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "audible-oidc";
+          runtimeInputs = [ pkgs.coreutils ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            cat "$prompts"/client-id > "$out"/client-id
+            cat "$prompts"/client-secret > "$out"/client-secret
+          '';
+        }
+      );
   };
+  systemd.services.audiobookshelf.serviceConfig.LoadCredential = [
+    "audible-oidc-client-id:${config.secrets.store.audible-oidc.files.client-id.path}"
+    "audible-oidc-client-secret:${config.secrets.store.audible-oidc.files.client-secret.path}"
+  ];
 
   # The database only exists after the first start (setup page); from the
   # next start on the settings are applied.

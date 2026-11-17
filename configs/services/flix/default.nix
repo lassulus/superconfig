@@ -258,7 +258,7 @@
       User = "root";
       StateDirectory = "download-space-guard";
       LoadCredential = [
-        "matrix-token:${config.clan.core.vars.generators.archiver-matrix.files."matrix-access-token".path}"
+        "matrix-token:${config.secrets.store.archiver-matrix.files."matrix-access-token".path}"
       ];
     };
   };

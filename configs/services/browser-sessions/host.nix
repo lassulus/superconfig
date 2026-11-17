@@ -47,7 +47,7 @@ in
   services.browser-sessions = {
     enable = true;
     listen = "0.0.0.0:${toString config.lass.servicePorts.browser-sessions}";
-    tokenFile = config.clan.core.vars.generators.browser-sessions-backend.files.token.path;
+    tokenFile = config.secrets.store.browser-sessions-backend.files.token.path;
     # both families, so clients on IPv6-only networks reach them as well
     publicAddresses = bothFamilies (nets common.proxy).internet;
     # proxy.nix forwards the UDP and TCP ports to these addresses
