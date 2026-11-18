@@ -1,0 +1,12 @@
+bin "secrets-prompts"
+about "List the secrets.store prompts nixos-secrets generate would ask, marked missing or answered, or store a prompt's answer (a successful generate removes the machine's answers)"
+
+flag "--flake" help="Path to the flake (default: .)" {
+  arg "<path>"
+}
+flag "--json" help="The secrets JSON of the one machine given, as tools/deploy evaluates it, instead of evaluating the flake" {
+  arg "<file>"
+}
+arg "[machine]" help="Machine to list the prompts of (default: all nixosConfigurations); with <secret>/<prompt>, the machine the answer is for"
+arg "[secret/prompt]" help="Store an answer for this prompt instead of listing"
+arg "[value]" help="The answer, exactly (default: stdin, verbatim)"
