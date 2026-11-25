@@ -121,7 +121,7 @@
       <button>Use admin key</button>
     </form>
     <section id="editor" hidden>
-      <h2>Add a slot</h2>
+      <h2>Play or add a slot</h2>
       <form id="search">
         <input id="q" type="search" placeholder="Search Jellyfin" required />
         <button>Search</button>
@@ -129,7 +129,9 @@
       <ul id="results"></ul>
       <form id="add">
         <input id="item" placeholder="YouTube URL or Jellyfin id" required />
-        <input id="at" type="datetime-local" required />
+        <button type="button" id="playnow">Play now</button>
+        <button type="button" id="playnext">Play next</button>
+        <input id="at" type="datetime-local" />
         <button>Add slot</button>
       </form>
       <div id="added"></div>

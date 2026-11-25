@@ -264,8 +264,27 @@ $("search").addEventListener("submit", async (ev) => {
   } catch {}
 });
 
+// play the picked item now (cuts what runs once it is prepared) or after the current one
+async function play(path, how) {
+  if (!$("add").reportValidity()) return;
+  try {
+    const r = await send($("add"), path, { url: $("item").value });
+    $("added").textContent = `${how}: ${r.title} (as soon as it is prepared)`;
+    $("item").value = "";
+    loadSchedule();
+  } catch {}
+}
+$("playnow").addEventListener("click", () => play("api/skip", "Playing now"));
+$("playnext").addEventListener("click", () =>
+  play("api/queue", "Playing next"),
+);
+
 $("add").addEventListener("submit", async (ev) => {
   ev.preventDefault();
+  if (!$("at").value) {
+    $("added").textContent = "Pick a time for the slot";
+    return;
+  }
   try {
     const slot = await send($("add"), "api/slots/add", {
       url: $("item").value,
