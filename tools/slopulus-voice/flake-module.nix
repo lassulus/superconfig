@@ -41,7 +41,7 @@
           { passthru.usage = builtins.readFile ./usage.kdl; };
 
       # Tasks of a call against a fake Hermes API server: parallel runs,
-      # stopping one task, the task list, Matrix threads, hang-up.
+      # stopping one task, the task list, Matrix threads, hang-up, list mode.
       checks.slopulus-voice =
         pkgs.runCommand "slopulus-voice-test" { nativeBuildInputs = [ pkgs.python3 ]; }
           ''

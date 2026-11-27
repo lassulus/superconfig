@@ -28,6 +28,7 @@ class FakeRun:
         self.instructions = body["instructions"]
         self.model = body.get("model")
         self.output = None
+        self.error = None
         self.approval = None
         self.answer = None
         self.stopped = False
@@ -125,6 +126,8 @@ class FakeHermes:
                     fake.cond.notify_all()
                 if run.stopped:
                     event({"event": "run.cancelled"})
+                elif run.error:
+                    event({"event": "run.failed", "error": run.error})
                 else:
                     event({"event": "run.completed", "output": run.output})
 
@@ -142,6 +145,12 @@ class FakeHermes:
     def finish(self, run, output):
         with self.cond:
             run.output = output
+            self.cond.notify_all()
+
+    def fail(self, run, error):
+        with self.cond:
+            run.error = error
+            run.output = ""
             self.cond.notify_all()
 
     def ask_approval(self, run, command):
@@ -384,6 +393,101 @@ class TasksTest(unittest.TestCase):
         self.assertIn("t1: deploy coaxmetal (running)", transcript["text"])
         self.hermes.finish(running, "Deployed.")
         self.assertEqual(stream.answer(), "Deployed.")
+
+    def start_list(self):
+        """A walk-through task that hands the call LIST and speaks its first item."""
+        walk = Stream(self.url, self.call, "go through my mails")
+        walk.wait_items(1)
+        run = self.hermes.wait_runs(1)[0]
+        self.assertEqual(self.post("/list", {"session": run.session, **LIST})["items"], 3)
+        self.post("/tasks/thread", {"session": run.session, "thread_id": "$walk"})
+        self.hermes.finish(run, "Here come your mails.")
+        self.assertEqual(walk.answer(), f"Here come your mails.\n\n{MAILS[0]['text']}")
+
+    def test_list_answers_come_at_once_and_run_in_the_background(self):
+        self.start_list()
+        read = Stream(self.url, self.call, "Read.")
+        # Answered without waiting for any run: the step below never finishes here.
+        self.assertEqual(read.answer(), MAILS[1]["text"])
+        self.assertEqual([item["type"] for item in read.items], ["delta", "done"])
+        step = self.hermes.wait_runs(2)[1]
+        self.assertEqual(step.input, "Run bulk read 1")
+        self.assertIn("nobody waits for or hears your reply", step.instructions)
+
+        # Synonym and filler.
+        keep = Stream(self.url, self.call, "Okay, uh, keep it please.")
+        self.assertEqual(keep.answer(), MAILS[2]["text"])
+        self.assertEqual(self.hermes.wait_runs(3)[2].input, "Run bulk unread 2")
+
+        # Anything else is a task as before.
+        question = Stream(self.url, self.call, "What does it say?")
+        asked = self.hermes.wait_runs(4)[3]
+        self.assertIn("User: What does it say?", asked.input)
+        self.assertIn("Your reply will be spoken aloud", asked.instructions)
+        question.wait_items(1)
+        self.assertFalse(question.done.is_set())
+        self.hermes.finish(asked, "It is about lunch.")
+        self.assertEqual(question.answer(), "It is about lunch.")
+
+        repeat = Stream(self.url, self.call, "repeat")
+        self.assertEqual(repeat.answer(), MAILS[2]["text"])
+        self.assertEqual(len(self.hermes.runs), 4)
+
+        # The end of the list: no action for "next", the list's more step.
+        last = Stream(self.url, self.call, "Next one.")
+        self.assertEqual(last.answer(), voice.LIST_END)
+        more = self.hermes.wait_runs(5)[4]
+        self.assertEqual(more.input, "Fetch more mails")
+        self.assertEqual(Stream(self.url, self.call, "next").answer(), voice.LIST_EMPTY)
+        self.assertEqual(len(self.hermes.runs), 5)
+
+        # More items from the background task: nobody heard the first one yet,
+        # so the next answer reads it without deciding anything.
+        more_mail = {"id": "4", "text": "Mail 4: from Dora, subject Invoice."}
+        self.post("/list", {"session": more.session, **LIST, "items": [more_mail]})
+        self.hermes.finish(more, "Fetched.")
+        self.assertEqual(Stream(self.url, self.call, "read").answer(), more_mail["text"])
+        self.assertEqual(len(self.hermes.runs), 5)
+
+        # An empty list ends list mode.
+        self.assertEqual(self.post("/list", {"session": more.session, "items": []})["items"], 0)
+        Stream(self.url, self.call, "read")
+        self.assertIn("User: read", self.hermes.wait_runs(6)[5].input)
+
+    def test_list_steps_post_only_failures_into_the_walk_through_thread(self):
+        self.start_list()
+        self.assertEqual(Stream(self.url, self.call, "gelesen").answer(), MAILS[1]["text"])
+        self.assertEqual(Stream(self.url, self.call, "keep").answer(), MAILS[2]["text"])
+        _, done, failed = self.hermes.wait_runs(3)
+        # The plugin opens no thread for a -list session.
+        self.assertTrue(done.session.endswith("-t2-list"), done.session)
+        self.hermes.finish(done, "Marked read.")
+        self.wait_state("t2", "done")
+        self.hermes.fail(failed, "notmuch is locked")
+        [(route, posted)] = self.hermes.wait_post(lambda route, body: "notmuch is locked" in body["text"])
+        self.assertEqual((route, posted["thread_id"]), ("voice-task", "$walk"))
+        # A success is posted nowhere: the walk-through's result and the
+        # failure are all there is.
+        self.assertEqual(
+            [body["text"] for _, body in self.hermes.posts],
+            [f"Here come your mails.\n\n{MAILS[0]['text']}", posted["text"]],
+        )
+        answer = Stream(self.url, self.call, "skip").answer()
+        self.assertIn("failed: notmuch is locked", answer)
+        self.assertTrue(answer.endswith(voice.LIST_END))
+
+
+MAILS = [
+    {"id": "1", "text": 'Mail 1: from Ann, 9:12, subject "Lunch on Friday".'},
+    {"id": "2", "text": 'Mail 2: from Bob, 10:40, subject "CI failed".'},
+    {"id": 3, "text": 'Mail 3: from Carl, yesterday, subject "Invoice".'},
+]
+LIST = {
+    "items": MAILS,
+    "answers": {"read": "Run bulk read {id}", "unread": "Run bulk unread {id}"},
+    "synonyms": {"keep": "unread", "gelesen": "read"},
+    "more": "Fetch more mails",
+}
 
 
 if __name__ == "__main__":

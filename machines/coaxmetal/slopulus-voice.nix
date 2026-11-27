@@ -93,8 +93,8 @@ in
   networking.firewall.interfaces.retiolum.allowedTCPPorts = [ port ];
 
   # slopulus-voice's side in the gateway (tools/slopulus-voice/hermes-plugin): the
-  # matrix_dm_send, end_call, voice_tasks and voice_task_stop tools, on for
-  # every platform like any plugin toolset (the voice ones refuse outside voice
+  # matrix_dm_send, end_call, voice_tasks, voice_task_stop and voice_list tools,
+  # on for every platform like any plugin toolset (the voice ones refuse outside voice
   # sessions), /assist, which answers approvals asked in Matrix through
   # slopulus-voice (authenticated with API_SERVER_KEY), and the hooks that
   # give every task of a call its own thread in the "Voice calls" room, bound

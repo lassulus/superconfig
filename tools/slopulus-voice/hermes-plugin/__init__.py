@@ -29,6 +29,15 @@ stops one (slopulus-voice's /tasks routes): the task that hears a correction
 stops the task it corrects, and the user can ask what runs or stop one, by
 voice or in a task's thread.
 
+voice_list hands the call a list the user goes through by voice, from a
+JSON file this plugin reads (slopulus-voice's POST /list): slopulus-voice
+then speaks one item at a time and answers the user's one-word decisions
+itself, each decision's instruction running as a background list step in a
+session `<call session>-t<n>-list`. A list step is no task here: it gets no
+Matrix thread and is not appended to the call session (one per decision
+would be noise); slopulus-voice posts only its failures, into the thread of
+the task that started the list.
+
 /assist approve|deny [code] answers an approval that slopulus-voice asked in
 Matrix because no call could hear it. The gateway only dispatches commands of
 allowed users (MATRIX_ALLOWED_USERS), so the answer is the user's own; the
@@ -103,10 +112,33 @@ STOP_SCHEMA = {
     },
 }
 
-# slopulus-voice names the Hermes session of a call voice-<date>-<random>, and
-# the session of each of its tasks <call session>-t<n>.
+LIST_SCHEMA = {
+    "name": "voice_list",
+    "description": (
+        "Go through a list with the user in the current voice call, one item at a time: the "
+        "voice reads the items itself and answers the user's one-word decisions at once, each "
+        "decision's instruction runs as a background task. `file` is a JSON file: {\"items\": "
+        "[{\"id\": \"23\", \"text\": \"what the voice says about the item\"}], \"answers\": "
+        "{\"<answer word>\": \"<instruction for a background task, {id} is the item's id>\"}, "
+        "\"synonyms\": {\"<word>\": \"<answer word, next, skip or repeat>\"}, \"more\": "
+        "\"<instruction that fetches more items once the list ends>\"}. A new list replaces "
+        "the old one; an empty items list ends list mode. Only works in a voice call's task."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "file": {"type": "string", "description": "Absolute path of the list's JSON file."}
+        },
+        "required": ["file"],
+    },
+}
+
+# slopulus-voice names the Hermes session of a call voice-<date>-<random>, the
+# session of each of its tasks <call session>-t<n> and that of a list step
+# <call session>-t<n>-list, which TASK_SESSION_RE leaves out on purpose.
 VOICE_SESSION_PREFIX = "voice-"
 TASK_SESSION_RE = re.compile(r"^(voice-[A-Za-z0-9_-]+)-(t[0-9]+)$")
+LIST_STEP_SUFFIX = "-list"
 # The room the task threads go to (slopulus-voice.nix).
 TASK_ROOM_ENV = "SLOPULUS_VOICE_TASK_ROOM"
 # slopulus-voice's request header, left out of the thread root.
@@ -317,6 +349,40 @@ def record_task(session_id=None, user_message=None, assistant_response=None, pla
     )
 
 
+def voice_list(args, session_id=None, **_kw):
+    """Hand the call the list in `file` (slopulus-voice's POST /list); the
+    file is read here, so the model never copies the items."""
+    from tools.registry import tool_error
+
+    session = current_session(session_id)
+    # A list step that fetched more items may hand them over too.
+    if voice_task(session.removesuffix(LIST_STEP_SUFFIX)) is None:
+        return tool_error("voice_list only works in a voice call's task.")
+    path = str(args.get("file", "")).strip()
+    if not os.path.isabs(path):
+        return tool_error("file must be an absolute path.")
+    try:
+        with open(path) as file:
+            data = json.load(file)
+    except (OSError, ValueError) as error:
+        return tool_error(f"cannot read the list: {error}")
+    if not isinstance(data, dict):
+        return tool_error("the list file must hold a JSON object.")
+    payload = {key: data.get(key) for key in ("items", "answers", "synonyms", "more")}
+    try:
+        result = voice_api("POST", "/list", {"session": session, **payload})
+    except (urllib.error.URLError, OSError) as error:
+        return tool_error(voice_api_error(error))
+    if not result["items"]:
+        return json.dumps({"status": "List mode ended."})
+    return json.dumps(
+        {
+            "status": f"The voice reads the {result['items']} items to the user itself, one at a "
+            "time. Reply with one short sentence only; do not list or read out any item."
+        }
+    )
+
+
 def end_call(args, session_id=None, **_kw):
     from tools.registry import tool_error
 
@@ -383,6 +449,13 @@ def register(ctx):
         schema=STOP_SCHEMA,
         handler=stop_task,
         emoji="⏹️",
+    )
+    ctx.register_tool(
+        name="voice_list",
+        toolset="voice_call",
+        schema=LIST_SCHEMA,
+        handler=voice_list,
+        emoji="📜",
     )
     ctx.register_hook("pre_llm_call", open_task_thread)
     ctx.register_hook("post_llm_call", record_task)

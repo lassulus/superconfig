@@ -18,6 +18,19 @@ instructions list the call's other tasks; one that hears a correction stops
 the task it corrects (the plugin's voice_task_stop, POST /tasks/stop), never
 any other one. GET /tasks lists a call's tasks.
 
+List mode makes going through a list (mails, say) as fast as speaking: a
+task hands the call a list with the plugin's voice_list (POST /list): items
+to read one at a time, answer words with an instruction each and synonyms.
+The task's spoken result carries the first item. While the list runs, a
+delegation whose user words are only an answer word (plus filler) is no
+Hermes run: this server answers it at once with the next item and starts the
+answer's instruction for the item just decided as a background task that
+nobody waits for (LIST_NOTE), in a session `<call session>-t<n>-list`: the
+plugin opens no Matrix thread for it and keeps it out of the call session.
+Its success is posted nowhere; a failure is told in the voice's next list
+answer and posted in the thread of the task that started the list. Anything
+else is a task as usual.
+
 A task lives independently of any HTTP connection, and this server follows
 every task to its end, whether or not a page is still listening. Hanging up
 just ends the call, and the tasks finish whatever the user asked for. On
@@ -178,7 +191,7 @@ Do not delegate to the backend when:
 
 Delegate before giving an answer that depends on backend work. Emit the delegation first; only together with it may you say briefly and cheerfully that you are on it, then wait for the result. Never say you are on it, promise an action ("I'll switch", "I'll set that up"), say it is done or describe the action without delegating it in the same turn. Never say slopulus is working on, looking into or waiting for something you have not delegated. Do not guess the result while waiting, and never report something as done until the backend result says so. While waiting you get notes on what slopulus is doing right now (its own words, its current tool and command); when the user asks what is taking so long or what is happening, describe only those notes in plain words, and if there is none yet, say slopulus is still working on it. Never invent what slopulus is doing. Every result also lands in the user's Matrix chat, so a result that comes in after the call still reaches them.
 
-Going through a list: when slopulus gives you a list of items to go through with the user (for example mails, each with its number, sender and subject), read them out yourself, one at a time and short: the number, who it is from and the subject in your own words, then wait for the user's decision. Delegate each decision (read, keep, skip, a tag, a to-do) together with the item's number, and in the same turn go straight on to the next item from the list, without waiting for the result. Do not say the decision was applied; mention a result only if slopulus reports a failure. When the user asks what an item says or for more detail, delegate that and wait as usual. When the list ends, or says it ends, delegate a request for the next items and wait for them.
+Going through a list: sometimes slopulus's result is one item of a list the user goes through with you (for example one mail with its number, sender, time and subject). Read out that one item exactly as given, then wait for the user's decision. Delegate every decision as usual, also a single word such as read, keep or next, and speak what comes back: slopulus answers these at once with the next item. Never read several items at once, never summarize or announce items ahead, and do not comment on the order of the items or their dates unless the user asks.
 
 Approval policy:
 slopulus sometimes needs the user's approval before it runs a command. When you are told so, explain in plain words what slopulus wants to do and ask whether to approve or deny it. When the user answers, delegate to the backend so the answer reaches slopulus. Never decide an approval yourself."""
@@ -190,6 +203,23 @@ BACKEND_NOTE = """This turn is a delegation from a live spoken conversation. The
 # Instead of BACKEND_NOTE for what the user said right before hanging up, when
 # the voice model had not delegated it yet.
 HUNG_UP_NOTE = """This turn comes from a live spoken conversation the user has already hung up. The user message is a speech transcript of what they said since the last request: it may contain mis-hearings, phonetic spellings of technical terms, hesitations and later corrections; use the latest intent. Nobody hears your reply; it is posted in this request's own thread in the user's Matrix room for voice calls, where they can answer you. If the transcript asks for something, do it with your tools; when the user asked for a result somewhere else, such as their Matrix chat (matrix_dm_send), send it there, and if you need something from them, ask in your reply. If it only says goodbye or thanks, or repeats a request already handled or still running in this conversation, do nothing and reply with a short note saying so. The call is over already: do not call end_call."""
+
+# Instead of BACKEND_NOTE for a step of a list the user goes through (the
+# instruction of an answer, or fetching more items): see list_answer.
+LIST_NOTE = """This turn is one step of a list the user goes through in a live voice call. The voice has already moved on, so nobody waits for or hears your reply. The user message is the instruction for this step: do exactly that with your tools, then reply with one short sentence, or the error if it failed. Do not call end_call."""
+# The session suffix of a list step: the plugin's task pattern does not match
+# it, so the step gets no Matrix thread and is not recorded in the call session.
+LIST_STEP_SUFFIX = "-list"
+
+# List mode (POST /list, list_answer): words a list answer may carry
+# around the answer itself, and the answers every list knows.
+LIST_FILLER = {
+    "okay", "ok", "uh", "um", "uhm", "hm", "hmm", "please", "mark", "as", "it", "this",
+    "that", "one", "just", "then", "now", "so", "well", "bitte", "äh", "ähm",
+}
+LIST_BUILT_IN = {"next": "next", "skip": "next", "repeat": "repeat"}
+LIST_END = "That was the last one."
+LIST_EMPTY = "There are no more items yet."
 
 # Closes the task list in a task's instructions (tasks_note).
 TASKS_POLICY = """When the newest request corrects, changes or cancels one of the running tasks above, stop that task with voice_task_stop (only that one, never a task the user did not mean) and do the corrected request yourself; when it only asks to stop one, stop it and confirm. When the user asks what is running or how a task is doing, answer from this list; voice_tasks gives the current state."""
@@ -246,8 +276,8 @@ class Config:
             parts.append(self.extra_instructions)
         return "\n\n".join(parts)
 
-    def backend_note(self, hung_up=False):
-        parts = [HUNG_UP_NOTE if hung_up else BACKEND_NOTE]
+    def backend_note(self, note=BACKEND_NOTE):
+        parts = [note]
         if self.glossary:
             parts.append(
                 "Terms the transcript may contain as phonetic misspellings:\n"
@@ -397,12 +427,12 @@ def hermes_fork(config, source, session, title):
     )
 
 
-def hermes_start_run(config, session, lines, instructions):
+def hermes_start_run(config, session, message, instructions):
     """Start one Hermes turn as a run; return its run id. Hermes runs the turns
     of one session one after the other, so every task has its own session."""
     # A plain string input: Hermes then loads the history of session_id itself.
     body = {
-        "input": transcript_message(lines),
+        "input": message,
         "instructions": instructions,
         "session_id": session,
     }
@@ -532,6 +562,95 @@ class Call:
         self.next_number = 1
         self.session_ready = False
         self.touched = time.monotonic()
+        # List mode (POST /list): the list the user goes through, and failed
+        # steps of it the voice has not told yet.
+        self.list = None
+        self.list_failures = []
+
+
+def normalize_answer(text):
+    """Spoken words as a list answer: lowercase, without punctuation and filler."""
+    words = re.sub(r"[^\w\s]", " ", text.lower()).split()
+    return " ".join(word for word in words if word not in LIST_FILLER)
+
+
+class VoiceList:
+    """A list the user goes through by voice (the plugin's voice_list). The
+    voice hears one item at a time; a list answer (an answer word, a synonym
+    of one, next, skip or repeat) gets the next item from this server at
+    once, and the answer's instruction for the item it decided runs as a
+    background task. Under CALLS_LOCK."""
+
+    def __init__(self, items, answers, synonyms, more, origin):
+        self.items = items
+        self.answers = {normalize_answer(word): step for word, step in answers.items()}
+        self.answers.pop("", None)
+        self.words = dict(LIST_BUILT_IN)
+        self.words.update((word, word) for word in self.answers)
+        for word, target in synonyms.items():
+            canonical = self.words.get(normalize_answer(target))
+            if normalize_answer(word) and canonical:
+                self.words[normalize_answer(word)] = canonical
+        self.more = more
+        self.more_started = False
+        # The task whose spoken result carries the first item (Task.add).
+        self.origin = origin
+        # The item the voice spoke last: -1 none yet, len(items) past the end.
+        self.index = -1
+
+    def answer(self, word):
+        """Apply the canonical answer `word`; return the text the voice
+        speaks and the background steps to start, (instruction, title) pairs."""
+        if word == "repeat" and 0 <= self.index < len(self.items):
+            return self.items[self.index]["text"], []
+        steps = []
+        if 0 <= self.index < len(self.items):
+            item = self.items[self.index]
+            if word in self.answers:
+                steps.append((self.answers[word].replace("{id}", item["id"]), f"{word}: {item['text']}"))
+            self.index += 1
+        elif self.index == -1:
+            # Nothing heard yet (a list from a background task): no decision.
+            self.index = 0
+        elif self.index >= len(self.items):
+            return LIST_EMPTY, []
+        if self.index < len(self.items):
+            return self.items[self.index]["text"], steps
+        if self.more and not self.more_started:
+            self.more_started = True
+            steps.append((self.more, "more items"))
+        return LIST_END, steps
+
+
+def list_answer(config, call_session, lines):
+    """The text that answers a delegation of a call in list mode whose user
+    words are a list answer, after starting its background steps; None for
+    anything else, which becomes a task as usual."""
+    said = " ".join(str(line.get("text", "")) for line in lines if line.get("speaker") == "user")
+    with CALLS_LOCK:
+        call = CALLS.get(call_session)
+        voice_list = call and call.list
+        word = voice_list and voice_list.words.get(normalize_answer(said))
+        if not word:
+            return None
+        text, steps = voice_list.answer(word)
+        if voice_list.index >= len(voice_list.items) and not voice_list.more:
+            call.list = None
+        notes, call.list_failures = call.list_failures, []
+    for message, title in steps:
+        try:
+            start_task(
+                config,
+                call_session,
+                message,
+                task_title([{"speaker": "user", "text": title}]),
+                LIST_NOTE,
+                voice_list.origin,
+            )
+        except (urllib.error.URLError, OSError, ValueError, KeyError) as error:
+            notes.append(f"{title} could not start: {error}.")
+    log.info("list answer %r in %s: %d steps", word, call_session, len(steps))
+    return " ".join(notes + [text])
 
 
 def get_call(session):
@@ -574,20 +693,21 @@ def tasks_note(call, own):
     return "\n".join(lines)
 
 
-def start_task(config, call_session, lines, hung_up=False):
-    """Fork the call's session into a new task session, start the request
-    there as a Hermes run and follow it; return the Task."""
+def start_task(config, call_session, message, title, note=BACKEND_NOTE, list_origin=None):
+    """Fork the call's session into a new task session, start `message` there
+    as a Hermes run with `note` on top of the instructions and follow it;
+    return the Task. Only a BACKEND_NOTE task has a listener. A step of a list
+    (`list_origin`: the task that started it) has a -list session."""
     call = get_call(call_session)
     if not call.session_ready:
         hermes_ensure_session(config, call_session)
         call.session_ready = True
-    title = task_title(lines)
     for _ in range(FORK_ATTEMPTS):
         with CALLS_LOCK:
             number = call.next_number
             call.next_number += 1
         task_id = f"t{number}"
-        session = f"{call_session}-{task_id}"
+        session = f"{call_session}-{task_id}" + (LIST_STEP_SUFFIX if list_origin else "")
         # Hermes titles are unique and at most 100 characters.
         try:
             hermes_fork(config, call_session, session, f"{title[: 97 - len(session)]} · {session}")
@@ -598,9 +718,9 @@ def start_task(config, call_session, lines, hung_up=False):
                 raise
     else:
         raise ValueError(f"no free task session for {call_session}")
-    instructions = config.backend_note(hung_up) + "\n\n" + tasks_note(call, task_id)
-    run_id = hermes_start_run(config, session, lines, instructions)
-    task = Task(config, call, task_id, session, title, run_id, hung_up)
+    instructions = config.backend_note(note) + "\n\n" + tasks_note(call, task_id)
+    run_id = hermes_start_run(config, session, message, instructions)
+    task = Task(config, call, task_id, session, title, run_id, note is not BACKEND_NOTE, list_origin)
     log.info("task %s started as run %s: %s", session, run_id, title)
     return task
 
@@ -611,7 +731,7 @@ class Task:
     the result and any approval nobody can hear go to the task's Matrix
     thread."""
 
-    def __init__(self, config, call, task_id, session, title, run_id, hung_up=False):
+    def __init__(self, config, call, task_id, session, title, run_id, hung_up=False, list_origin=None):
         self.config = config
         self.call = call
         self.id = task_id
@@ -628,6 +748,10 @@ class Task:
         self.finished = False
         self.pages = 0
         self.hung_up = hung_up
+        # A background step of the call's list: no thread of its own; its
+        # failure is told in the voice's next list answer and posted in the
+        # thread of list_origin, the task that started the list.
+        self.list_origin = list_origin
         self.cond = threading.Condition()
         with CALLS_LOCK:
             call.tasks[task_id] = self
@@ -693,6 +817,8 @@ class Task:
         settle_approvals(self)
         if item["type"] == "approval":
             item["code"] = open_approval(self, item)
+        if item["type"] == "delta":
+            item = self.with_first_list_item(item)
         with self.cond:
             self.items.append(item)
             self.track(item)
@@ -702,6 +828,17 @@ class Task:
             # Without a page the call has ended already.
             log.info("task %s ends the call%s", self.session, " (no call)" if unheard else "")
         self.ask_unheard()
+
+    def with_first_list_item(self, item):
+        """The result `item` of a heard task that started a list (voice_list),
+        with the list's first item appended: the voice speaks it right away."""
+        with CALLS_LOCK:
+            voice_list = self.call.list
+            if not voice_list or voice_list.origin is not self or voice_list.index != -1 or self.hung_up:
+                return item
+            voice_list.index = 0
+            first = voice_list.items[0]["text"]
+        return {**item, "text": f"{item['text'].strip()}\n\n{first}".strip()}
 
     def track(self, item):
         """Keep the state the task list shows (under self.cond)."""
@@ -758,20 +895,28 @@ class Task:
 
     def post_matrix(self, text):
         """Post into the task's Matrix thread (the top level of the task room
-        while the gateway has not reported the thread yet); False without a
-        task route or when posting failed."""
-        if not self.config.task_webhook:
+        while the gateway has not reported the thread yet; for a list step the
+        thread of the task that started the list, if it has one); False
+        without a task route or thread, or when posting failed."""
+        thread_id = self.list_origin.thread_id if self.list_origin else self.thread_id
+        if not self.config.task_webhook or (self.list_origin and not thread_id):
             return False
         try:
-            notify_matrix(
-                self.config, text, self.config.task_webhook, {"thread_id": self.thread_id or ""}
-            )
+            notify_matrix(self.config, text, self.config.task_webhook, {"thread_id": thread_id or ""})
             return True
         except (urllib.error.URLError, OSError) as error:
             log.warning("posting to the thread of task %s failed: %s", self.session, error)
             return False
 
     def post_result(self):
+        failure = (self.result.strip() or self.state)[:TASK_NOTE_RESULT_CHARS]
+        if self.list_origin:
+            # Nobody wants a message per decision: only failures are told.
+            if self.state not in ("done", "stopped"):
+                with CALLS_LOCK:
+                    self.call.list_failures.append(f"Note: {self.title} failed: {failure}.")
+                self.post_matrix(f"❌ {self.title} failed: {failure}")
+            return
         if self.state == "done":
             text = self.result.strip() or "slopulus finished without an answer."
         elif self.state == "stopped":
@@ -917,9 +1062,9 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self):
-        # /approve, /tasks/stop and /tasks/thread also serve the slopulus-voice
-        # plugin in the gateway.
-        plugin_routes = ("/approve", "/tasks/stop", "/tasks/thread")
+        # /approve, /list, /tasks/stop and /tasks/thread also serve the
+        # slopulus-voice plugin in the gateway.
+        plugin_routes = ("/approve", "/list", "/tasks/stop", "/tasks/thread")
         if not self.authorized(also_hermes_key=self.path in plugin_routes):
             return
         try:
@@ -937,6 +1082,8 @@ class Handler(BaseHTTPRequestHandler):
             self.handle_approve(request)
         elif self.path == "/tasks/stop":
             self.handle_task_stop(request)
+        elif self.path == "/list":
+            self.handle_list(request)
         elif self.path == "/tasks/thread":
             self.handle_task_thread(request)
         else:
@@ -983,8 +1130,18 @@ class Handler(BaseHTTPRequestHandler):
         # running, not that this one corrects it: every delegation is a task of
         # its own, and the task that hears a correction stops the task it
         # corrects itself (voice_task_stop, from the task list it is given).
+        answer = list_answer(self.config, hermes_session, lines)
+        if answer is not None:
+            # A list answer: the next item, at once, without a run.
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "application/x-ndjson")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.write_line({"type": "delta", "text": answer})
+            self.write_line({"type": "done", "finish_reason": "stop"})
+            return
         try:
-            task = start_task(self.config, hermes_session, lines)
+            task = start_task(self.config, hermes_session, transcript_message(lines), task_title(lines))
         except urllib.error.HTTPError as error:
             detail = error.read().decode("utf-8", "replace")[:400]
             self.send_json(HTTPStatus.BAD_GATEWAY, {"error": f"slopulus {error.code}: {detail}"})
@@ -1042,7 +1199,13 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(HTTPStatus.OK, {"run_id": None})
             return
         try:
-            task = start_task(self.config, hermes_session, lines, hung_up=True)
+            task = start_task(
+                self.config,
+                hermes_session,
+                transcript_message(lines),
+                task_title(lines),
+                HUNG_UP_NOTE,
+            )
         except urllib.error.HTTPError as error:
             detail = error.read().decode("utf-8", "replace")[:400]
             self.send_json(HTTPStatus.BAD_GATEWAY, {"error": f"slopulus {error.code}: {detail}"})
@@ -1094,6 +1257,41 @@ class Handler(BaseHTTPRequestHandler):
             return
         stop_run(self.config, task.run_id)
         self.send_json(HTTPStatus.OK, {"task": task.id, "title": task.title, "state": "stopping"})
+
+    def handle_list(self, request):
+        """POST /list {session, items, answers, synonyms, more}: the plugin's
+        voice_list in task `session` starts list mode for the task's call (an
+        empty items list ends it). items: [{id, text}]; answers: answer word
+        -> instruction for a background task, {id} the item's id; synonyms:
+        word -> answer word, next, skip or repeat; more: instruction that
+        fetches more items once the list ends."""
+        task = find_task(request.get("session"))
+        if task is None:
+            self.send_json(HTTPStatus.NOT_FOUND, {"error": "no such voice task"})
+            return
+        items = request.get("items")
+        answers = request.get("answers") or {}
+        synonyms = request.get("synonyms") or {}
+        more = request.get("more") or None
+        if not (
+            isinstance(items, list)
+            and all(isinstance(item, dict) and "id" in item and item.get("text") for item in items)
+            and isinstance(answers, dict)
+            and all(isinstance(step, str) for step in answers.values())
+            and isinstance(synonyms, dict)
+            and all(isinstance(target, str) for target in synonyms.values())
+            and (more is None or isinstance(more, str))
+        ):
+            self.send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid list"})
+            return
+        items = [{"id": str(item["id"]), "text": str(item["text"]).strip()} for item in items]
+        with CALLS_LOCK:
+            # A list from a list step (more items) keeps the thread of the
+            # task that started the walk-through.
+            origin = task.list_origin or task
+            task.call.list = VoiceList(items, answers, synonyms, more, origin) if items else None
+        log.info("task %s: list of %d items for %s", task.session, len(items), task.call.session)
+        self.send_json(HTTPStatus.OK, {"call": task.call.session, "items": len(items)})
 
     def handle_task_thread(self, request):
         """POST /tasks/thread {session, thread_id}: the gateway opened the
