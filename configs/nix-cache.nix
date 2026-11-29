@@ -64,6 +64,11 @@ in
       secretKeyFile = vars.niks3.files."s3-secret-key".path;
     };
     apiTokenFile = vars.niks3.files."api-token".path;
+    # The watchdog heartbeat waits for a DB ping from the same pgx pool as the
+    # requests (default max(4, CPUs) = 12 here). A burst of CI uploads queued
+    # the ping for 15 s and systemd killed the busy service; more connections
+    # and a longer watchdog limit keep a busy niks3 alive.
+    database.connectionString = "postgres:///niks3?user=niks3&pool_max_conns=32";
     signKeyFiles = [ vars.nix-cache-signing.files."key.sec".path ];
     cacheUrl = "https://cache.lassul.us";
     # Behind cache.nixos.org (40): nix asks upstream first, so B2 only sees
@@ -149,4 +154,6 @@ in
     '';
     locations."@notfound".return = "404";
   };
+
+  systemd.services.niks3.serviceConfig.WatchdogSec = lib.mkForce "120s";
 }
