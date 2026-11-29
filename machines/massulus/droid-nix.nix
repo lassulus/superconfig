@@ -20,6 +20,8 @@
     findutils
     procps
     mpv-phone
+    # terminal of sway's default config, for the desktop
+    foot
     (writeShellScriptBin "update" ''
       exec droid-nix switch --flake github:lassulus/superconfig#massulus --refresh "$@"
     '')
@@ -32,6 +34,10 @@
     package = pkgs.pipewire-phone;
     wireplumber.package = pkgs.wireplumber-phone;
   };
+
+  # `droid-nix-desktop [cmd...]` (headless sway) for the app's
+  # "droid-nix desktop" icon
+  desktop.enable = true;
 
   services.sshd.enable = true;
   services.sshd.authorizedKeys = with self.keys.ssh; [
