@@ -20,6 +20,8 @@
     findutils
     procps
     mpv-phone
+    # unprivileged ICMP sockets work in the app, no setuid needed
+    iputils
     # terminal of sway's default config, for the desktop
     foot
     (writeShellScriptBin "update" ''
