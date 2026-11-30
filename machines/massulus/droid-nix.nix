@@ -22,6 +22,26 @@
     mpv-phone
     # unprivileged ICMP sockets work in the app, no setuid needed
     iputils
+    # debugging; no raw sockets or netlink in an app, so no tcpdump, ip,
+    # ss, mtr (nmap does connect scans)
+    nmap
+    traceroute
+    strace
+    dnsutils
+    lsof
+    netcat-openbsd
+    curl
+    openssl
+    socat
+    whois
+    iperf3
+    jq
+    htop
+    # web pentesting
+    # testssl needs awk
+    gawk
+    testssl
+    nikto
     # terminal of sway's default config, for the desktop
     foot
     (writeShellScriptBin "update" ''
