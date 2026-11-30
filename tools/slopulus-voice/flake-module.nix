@@ -2,6 +2,8 @@
   perSystem =
     { pkgs, ... }:
     let
+      # websockets: the sideband into a call's Live session.
+      python = pkgs.python3.withPackages (ps: [ ps.websockets ]);
       icon = pkgs.runCommand "slopulus-voice-icon" { nativeBuildInputs = [ pkgs.imagemagick ]; } ''
         mkdir $out
         for size in 192 512; do
@@ -35,21 +37,20 @@
           # A later --config on the command line overrides the packaged one.
           text = ''
             export SLOPULUS_VOICE_STATIC=${static}
-            exec ${pkgs.python3}/bin/python3 ${./slopulus_voice.py} --config ${./config.json} "$@"
+            exec ${python}/bin/python3 ${./slopulus_voice.py} --config ${./config.json} "$@"
           '';
         }).overrideAttrs
           { passthru.usage = builtins.readFile ./usage.kdl; };
 
-      # Tasks of a call against a fake Hermes API server: parallel runs,
-      # stopping one task, the task list, Matrix threads, hang-up, list mode.
-      checks.slopulus-voice =
-        pkgs.runCommand "slopulus-voice-test" { nativeBuildInputs = [ pkgs.python3 ]; }
-          ''
-            cp ${./slopulus_voice.py} slopulus_voice.py
-            cp ${./test_slopulus_voice.py} test_slopulus_voice.py
-            python3 -m unittest test_slopulus_voice 2>&1
-            touch $out
-          '';
+      # Tasks of a call against a fake Hermes API server and a fake sideband:
+      # parallel runs, stopping one task, the task list, Matrix threads,
+      # hang-up, list mode, background results spoken in the call.
+      checks.slopulus-voice = pkgs.runCommand "slopulus-voice-test" { nativeBuildInputs = [ python ]; } ''
+        cp ${./slopulus_voice.py} slopulus_voice.py
+        cp ${./test_slopulus_voice.py} test_slopulus_voice.py
+        python3 -m unittest test_slopulus_voice 2>&1
+        touch $out
+      '';
 
       # The Android app: holds calls itself (WebRTC) and answers the headset's
       # voice button, unsigned.

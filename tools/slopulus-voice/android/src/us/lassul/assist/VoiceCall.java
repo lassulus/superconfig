@@ -260,6 +260,8 @@ final class VoiceCall {
             body = new JSONObject()
                     .put("sdp", pc.getLocalDescription().description)
                     .put("history", Conversation.toJson(conversation.lines))
+                    // The server speaks this conversation's background results into the session.
+                    .put("hermes_session", conversation.hermesSession)
                     .putOpt("voice", voice);
         } catch (JSONException error) {
             fail(error.toString());

@@ -237,6 +237,9 @@ class Call {
       body: JSON.stringify({
         sdp: pc.localDescription.sdp,
         history: state.lines,
+        // The server speaks this conversation's background results into the
+        // session (its sideband).
+        hermes_session: state.hermesSession,
         // Fixed per session: a new pick applies from the next call on.
         voice: voiceSelect.value,
       }),

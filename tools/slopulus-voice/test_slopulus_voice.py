@@ -15,6 +15,9 @@ import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from websockets.exceptions import ConnectionClosed
+from websockets.sync.server import serve
+
 import slopulus_voice as voice
 
 TIMEOUT = 5
@@ -36,7 +39,9 @@ class FakeRun:
 
 
 class FakeHermes:
-    """Sessions, forks, runs (one at a time per session) and webhook routes."""
+    """Sessions, forks, runs (one at a time per session), webhook routes and
+    OpenAI's Decisions API under /openai/v1 (decisions: the user's words ->
+    (choice, confidence); other words fail with 500)."""
 
     def __init__(self):
         self.cond = threading.Condition()
@@ -45,6 +50,8 @@ class FakeHermes:
         self.runs = []
         self.stops = []
         self.posts = []
+        self.decisions = {}
+        self.decision_requests = []
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -67,6 +74,17 @@ class FakeHermes:
                 body = self.body()
                 parts = self.path.strip("/").split("/")
                 with fake.cond:
+                    if self.path == "/openai/v1/live/sessions":
+                        live = {"session": {"id": "live_u1_test"}, "transport": {"sdp": "answer"}}
+                        return self.reply(200, live)
+                    if self.path == "/openai/v1/decisions":
+                        fake.decision_requests.append((self.headers["Authorization"], body))
+                        said = body["input"].split('The user then said: "', 1)[1][:-1]
+                        if said not in fake.decisions:
+                            return self.reply(500, {"error": "server error"})
+                        choice, confidence = fake.decisions[said]
+                        answer = {"name": "answer", "choice": choice, "confidence": confidence}
+                        return self.reply(200, {"answers": [answer]})
                     if self.path.startswith("/webhooks/"):
                         fake.posts.append((parts[1], body))
                         fake.cond.notify_all()
@@ -177,13 +195,14 @@ class Stream:
     comes after the registration, so tests wait for it (wait_items) before
     they look the task up."""
 
-    def __init__(self, url, session, said, replace=False):
+    def __init__(self, url, session, said, replace=False, voice=None):
         self.items = []
         self.cond = threading.Condition()
         self.done = threading.Event()
         body = {
             "hermes_session": session,
-            "lines": [{"speaker": "user", "text": said}],
+            "lines": ([{"speaker": "assistant", "text": voice}] if voice else [])
+            + [{"speaker": "user", "text": said}],
             "replace": replace,
         }
         request = urllib.request.Request(
@@ -220,6 +239,44 @@ class Stream:
         return self.items[-1] if self.items else None
 
 
+class FakeSideband:
+    """OpenAI's sideband WebSocket: records each attach (path, Authorization),
+    the events the server sends and how many connections closed."""
+
+    def __init__(self):
+        self.cond = threading.Condition()
+        self.attaches = []
+        self.events = []
+        self.closes = 0
+        fake = self
+
+        def handler(connection):
+            with fake.cond:
+                fake.attaches.append((connection.request.path, connection.request.headers["Authorization"]))
+                fake.cond.notify_all()
+            connection.send(json.dumps({"type": "session.started", "event_id": "event_1"}))
+            try:
+                for message in connection:
+                    with fake.cond:
+                        fake.events.append(json.loads(message))
+                        fake.cond.notify_all()
+            except ConnectionClosed:
+                pass
+            with fake.cond:
+                fake.closes += 1
+                fake.cond.notify_all()
+
+        self.server = serve(handler, "127.0.0.1", 0)
+        port = self.server.socket.getsockname()[1]
+        self.url = f"ws://127.0.0.1:{port}/v1/live/sessions/{{}}/attach"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def wait(self, predicate):
+        with self.cond:
+            if not self.cond.wait_for(predicate, TIMEOUT):
+                raise AssertionError(f"sideband: {self.attaches} {self.events} {self.closes} closes")
+
+
 class TasksTest(unittest.TestCase):
     def setUp(self):
         self.hermes = FakeHermes()
@@ -237,9 +294,17 @@ class TasksTest(unittest.TestCase):
         self.server.daemon_threads = True
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.openai_base_url = voice.OPENAI_BASE_URL
+        voice.OPENAI_BASE_URL = f"{self.hermes.url}/openai/v1"
         self.call = f"voice-test-{id(self)}"
+        self.sideband = FakeSideband()
+        self.sideband_url = voice.SIDEBAND_URL
+        voice.SIDEBAND_URL = self.sideband.url
 
     def tearDown(self):
+        call = voice.CALLS.get(self.call)
+        if call and call.sideband:
+            call.sideband.close()
         # Let the tasks' followers end before the fake goes away.
         for run in self.hermes.runs:
             if not run.finished:
@@ -248,6 +313,9 @@ class TasksTest(unittest.TestCase):
         self.server.server_close()
         self.hermes.server.shutdown()
         self.hermes.server.server_close()
+        self.sideband.server.shutdown()
+        voice.OPENAI_BASE_URL = self.openai_base_url
+        voice.SIDEBAND_URL = self.sideband_url
 
     def get(self, path):
         with urllib.request.urlopen(f"{self.url}{path}", timeout=TIMEOUT) as response:
@@ -400,81 +468,173 @@ class TasksTest(unittest.TestCase):
         walk.wait_items(1)
         run = self.hermes.wait_runs(1)[0]
         self.assertEqual(self.post("/list", {"session": run.session, **LIST})["items"], 3)
-        self.post("/tasks/thread", {"session": run.session, "thread_id": "$walk"})
         self.hermes.finish(run, "Here come your mails.")
         self.assertEqual(walk.answer(), f"Here come your mails.\n\n{MAILS[0]['text']}")
 
-    def test_list_answers_come_at_once_and_run_in_the_background(self):
+    def test_list_decisions_are_answered_at_once_and_run_in_the_background(self):
         self.start_list()
-        read = Stream(self.url, self.call, "Read.")
+        self.hermes.decisions = {
+            "Okay, mark it read.": ("read", 0.9),
+            "Yes.": ("unread", 1.0),
+            "Say that again.": ("repeat", 1.0),
+            "Next one.": ("next", 1.0),
+        }
+        read = Stream(self.url, self.call, "Okay, mark it read.")
         # Answered without waiting for any run: the step below never finishes here.
         self.assertEqual(read.answer(), MAILS[1]["text"])
         self.assertEqual([item["type"] for item in read.items], ["delta", "done"])
         step = self.hermes.wait_runs(2)[1]
         self.assertEqual(step.input, "Run bulk read 1")
+        self.assertTrue(step.session.endswith("-t2-list"), step.session)
         self.assertIn("nobody waits for or hears your reply", step.instructions)
+        [(auth, request)] = self.hermes.decision_requests
+        self.assertEqual((auth, request["model"]), ("Bearer openai", "gpt-6-luna"))
+        self.assertEqual(
+            request["input"],
+            f"The voice assistant just read out: {MAILS[0]['text']}. "
+            'The user then said: "Okay, mark it read."',
+        )
+        [question] = request["questions"]
+        self.assertEqual(
+            [choice["value"] for choice in question["choices"]],
+            ["read", "unread", "next", "repeat", "task", "other"],
+        )
 
-        # Synonym and filler.
-        keep = Stream(self.url, self.call, "Okay, uh, keep it please.")
-        self.assertEqual(keep.answer(), MAILS[2]["text"])
+        # A bare "yes" answers the voice's own question, so that is context too.
+        yes = Stream(self.url, self.call, "Yes.", voice="Shall I keep it?")
+        self.assertEqual(yes.answer(), MAILS[2]["text"])
         self.assertEqual(self.hermes.wait_runs(3)[2].input, "Run bulk unread 2")
+        self.assertIn(
+            'Then it said: "Shall I keep it?". The user then said: "Yes."',
+            self.hermes.decision_requests[-1][1]["input"],
+        )
+        self.assertEqual(Stream(self.url, self.call, "Say that again.").answer(), MAILS[2]["text"])
 
-        # Anything else is a task as before.
-        question = Stream(self.url, self.call, "What does it say?")
-        asked = self.hermes.wait_runs(4)[3]
-        self.assertIn("User: What does it say?", asked.input)
-        self.assertIn("Your reply will be spoken aloud", asked.instructions)
-        question.wait_items(1)
-        self.assertFalse(question.done.is_set())
-        self.hermes.finish(asked, "It is about lunch.")
-        self.assertEqual(question.answer(), "It is about lunch.")
-
-        repeat = Stream(self.url, self.call, "repeat")
-        self.assertEqual(repeat.answer(), MAILS[2]["text"])
-        self.assertEqual(len(self.hermes.runs), 4)
-
-        # The end of the list: no action for "next", the list's more step.
-        last = Stream(self.url, self.call, "Next one.")
-        self.assertEqual(last.answer(), voice.LIST_END)
-        more = self.hermes.wait_runs(5)[4]
+        # The end of the list: no step for "next", the list's more step.
+        self.assertEqual(Stream(self.url, self.call, "Next one.").answer(), voice.LIST_END)
+        more = self.hermes.wait_runs(4)[3]
         self.assertEqual(more.input, "Fetch more mails")
-        self.assertEqual(Stream(self.url, self.call, "next").answer(), voice.LIST_EMPTY)
-        self.assertEqual(len(self.hermes.runs), 5)
-
-        # More items from the background task: nobody heard the first one yet,
-        # so the next answer reads it without deciding anything.
+        # More items from that step: nobody heard the first one yet, so the
+        # next decision reads it without a step.
         more_mail = {"id": "4", "text": "Mail 4: from Dora, subject Invoice."}
         self.post("/list", {"session": more.session, **LIST, "items": [more_mail]})
-        self.hermes.finish(more, "Fetched.")
-        self.assertEqual(Stream(self.url, self.call, "read").answer(), more_mail["text"])
-        self.assertEqual(len(self.hermes.runs), 5)
+        self.assertEqual(Stream(self.url, self.call, "Next one.").answer(), more_mail["text"])
+        self.assertEqual(len(self.hermes.runs), 4)
 
         # An empty list ends list mode.
         self.assertEqual(self.post("/list", {"session": more.session, "items": []})["items"], 0)
-        Stream(self.url, self.call, "read")
-        self.assertIn("User: read", self.hermes.wait_runs(6)[5].input)
+        Stream(self.url, self.call, "Next one.")
+        self.assertIn("User: Next one.", self.hermes.wait_runs(5)[4].input)
+        self.assertEqual(len(self.hermes.decision_requests), 5)
 
-    def test_list_steps_post_only_failures_into_the_walk_through_thread(self):
+    def test_list_questions_are_tasks_and_other_requests_run_in_the_background(self):
         self.start_list()
-        self.assertEqual(Stream(self.url, self.call, "gelesen").answer(), MAILS[1]["text"])
-        self.assertEqual(Stream(self.url, self.call, "keep").answer(), MAILS[2]["text"])
-        _, done, failed = self.hermes.wait_runs(3)
-        # The plugin opens no thread for a -list session.
-        self.assertTrue(done.session.endswith("-t2-list"), done.session)
-        self.hermes.finish(done, "Marked read.")
-        self.wait_state("t2", "done")
-        self.hermes.fail(failed, "notmuch is locked")
-        [(route, posted)] = self.hermes.wait_post(lambda route, body: "notmuch is locked" in body["text"])
-        self.assertEqual((route, posted["thread_id"]), ("voice-task", "$walk"))
-        # A success is posted nowhere: the walk-through's result and the
-        # failure are all there is.
+        self.hermes.decisions = {"What does it say?": ("other", 1.0), "Maybe later.": ("read", 0.5)}
+        # The fake fails unknown words with 500.
+        for said in ["What does it say?", "Maybe later.", "Hm, and what else?"]:
+            stream = Stream(self.url, self.call, said)
+            stream.wait_items(1)
+            run = self.hermes.runs[-1]
+            self.assertIn(f"User: {said}", run.input)
+            self.assertIn("Your reply will be spoken aloud", run.instructions)
+            self.hermes.finish(run, "Something.")
+            self.assertEqual(stream.answer(), "Something.")
+        # Anything else to be done with the item: a background task with a
+        # thread of its own, and the next item at once.
+        self.hermes.decisions["Unsubscribe"] = ("task", 0.94)
+        self.assertEqual(Stream(self.url, self.call, "Unsubscribe").answer(), MAILS[1]["text"])
+        task = self.hermes.wait_runs(5)[4]
         self.assertEqual(
-            [body["text"] for _, body in self.hermes.posts],
-            [f"Here come your mails.\n\n{MAILS[0]['text']}", posted["text"]],
+            task.input, f'About item 1 of the list ("{MAILS[0]["text"]}") the user said: Unsubscribe'
         )
-        answer = Stream(self.url, self.call, "skip").answer()
-        self.assertIn("failed: notmuch is locked", answer)
-        self.assertTrue(answer.endswith(voice.LIST_END))
+        self.assertFalse(task.session.endswith("-list"), task.session)
+        self.hermes.finish(task, "Unsubscribed.")
+        [(route, _)] = self.hermes.wait_post(lambda route, body: body["text"] == "Unsubscribed.")
+        self.assertEqual(route, "voice-task")
+
+    def start_call(self):
+        """The page's POST /session: the server attaches its sideband."""
+        answer = self.post("/session", {"sdp": "offer", "hermes_session": self.call})
+        self.assertEqual(answer, {"session_id": "live_u1_test", "sdp": "answer"})
+        self.sideband.wait(lambda: self.sideband.attaches)
+        self.assertEqual(
+            self.sideband.attaches, [("/v1/live/sessions/live_u1_test/attach", "Bearer openai")]
+        )
+        # The server's end of the attach is ready a moment after the fake's.
+        deadline = time.monotonic() + TIMEOUT
+        while voice.CALLS[self.call].sideband.connection is None:
+            self.assertLess(time.monotonic(), deadline, "the sideband never attached")
+            time.sleep(0.01)
+
+    def unsubscribe_in_the_background(self):
+        """A list's "task" decision about the item just read: its run and title."""
+        self.hermes.decisions["Unsubscribe"] = ("task", 0.9)
+        Stream(self.url, self.call, "Unsubscribe").answer()
+        run = self.hermes.runs[-1]
+        self.assertIn("the user said: Unsubscribe", run.input)
+        return run, self.tasks()[run.session.rsplit("-", 1)[1]]["title"]
+
+    def test_background_result_is_spoken_once_in_the_live_call(self):
+        self.start_list()
+        self.start_call()
+        self.hermes.decisions = {"Next.": ("next", 1.0)}
+        self.assertEqual(Stream(self.url, self.call, "Next.").answer(), MAILS[1]["text"])
+        run, title = self.unsubscribe_in_the_background()
+        self.assertEqual(title, f"Unsubscribe: {MAILS[1]['text']}")
+        self.hermes.finish(run, "Unsubscribed from Bob's CI mails.")
+        # Spoken before the Matrix post, which stays.
+        self.hermes.wait_post(lambda route, body: body["text"] == "Unsubscribed from Bob's CI mails.")
+        [event] = self.sideband.events
+        self.assertEqual(event["type"], "session.commentary.append")
+        self.assertIsNone(event["delegation_id"])
+        self.assertEqual(
+            event["content"], f'Background task "{title}" finished: Unsubscribed from Bob\'s CI mails.'
+        )
+        self.assertTrue(event["event_id"])
+
+    def test_successful_list_step_is_silent_and_a_failed_one_spoken(self):
+        self.start_list()
+        self.start_call()
+        self.hermes.decisions = {"Mark it read.": ("read", 0.9), "Keep it unread.": ("unread", 0.9)}
+        self.assertEqual(Stream(self.url, self.call, "Mark it read.").answer(), MAILS[1]["text"])
+        read = self.hermes.wait_runs(2)[1]
+        self.hermes.finish(read, "Marked as read.")
+        self.wait_state("t2", "done")
+        self.assertEqual(Stream(self.url, self.call, "Keep it unread.").answer(), MAILS[2]["text"])
+        unread = self.hermes.wait_runs(3)[2]
+        self.hermes.fail(unread, "IMAP is down")
+        self.hermes.wait_post(lambda route, body: "IMAP is down" in body["text"])
+        [event] = self.sideband.events
+        self.assertEqual(
+            event["content"], f'Background task "unread: {MAILS[1]["text"]}" failed: IMAP is down'
+        )
+
+    def test_no_sideband_traffic_after_hang_up(self):
+        self.start_list()
+        self.start_call()
+        run, _ = self.unsubscribe_in_the_background()
+        self.post("/hangup", {"hermes_session": self.call, "lines": [], "call": []})
+        self.sideband.wait(lambda: self.sideband.closes == 1)
+        self.hermes.finish(run, "Unsubscribed.")
+        self.hermes.wait_post(lambda route, body: body["text"] == "Unsubscribed.")
+        self.assertEqual(self.sideband.events, [])
+        self.assertEqual(len(self.sideband.attaches), 1, "reattached after the hang-up")
+
+    def test_answer_to_a_background_question_reaches_the_next_task(self):
+        self.start_list()
+        self.start_call()
+        run, title = self.unsubscribe_in_the_background()
+        question = "Bob's mail has two unsubscribe links: only CI mails, or everything from Bob?"
+        self.hermes.finish(run, question)
+        self.sideband.wait(lambda: self.sideband.events)
+        self.assertIn(question, self.sideband.events[0]["content"])
+        # The answer is no list decision (the fake fails it): a task of its own.
+        answer = Stream(self.url, self.call, "Only the CI mails.")
+        answer.wait_items(1)
+        task = self.hermes.runs[-1]
+        self.assertIn("User: Only the CI mails.", task.input)
+        self.assertIn("when the newest request answers a question in one of them", task.instructions)
+        self.assertIn(f'- {run.session.rsplit("-", 1)[1]} "{title}": {question}', task.instructions)
 
 
 MAILS = [
@@ -485,7 +645,6 @@ MAILS = [
 LIST = {
     "items": MAILS,
     "answers": {"read": "Run bulk read {id}", "unread": "Run bulk unread {id}"},
-    "synonyms": {"keep": "unread", "gelesen": "read"},
     "more": "Fetch more mails",
 }
 
