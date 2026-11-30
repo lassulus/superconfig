@@ -468,11 +468,11 @@
         "treefmt-nix": "treefmt-nix_2"
       },
       "locked": {
-        "lastModified": 1795790458,
-        "narHash": "sha256-0jzImVxu5+LtIpM5AiMyZbDZ/DBu16oJq2vQQtAI444=",
+        "lastModified": 1796038708,
+        "narHash": "sha256-69Cb2HDBnR7KXV7QYRO0PYQf+VAnQdhjud6Kd99NgTY=",
         "owner": "krebs",
         "repo": "kartei",
-        "rev": "de56ffcf05bee99624a4790ebf0867c05630d5c2",
+        "rev": "a8403f970390012e508282502522e819a346466e",
         "type": "github"
       },
       "original": {
