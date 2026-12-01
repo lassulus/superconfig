@@ -215,7 +215,23 @@ in
         key_env = "LLAMA_API_TOKEN";
         api_mode = "chat_completions";
       }
+      # The local LLM on atlas (machines/atlas/llm.nix), llama-swap over
+      # retiolum without a key. The first request after an idle unload waits
+      # for the model to load, hence the long timeout.
+      {
+        name = "atlas";
+        base_url = "http://atlas.r:8080/v1";
+        api_mode = "chat_completions";
+        context_length = 131072;
+        request_timeout_seconds = 600;
+      }
     ];
+    # `/model local` switches the session to atlas' model.
+    settings.model_aliases.local = {
+      model = "bonsai-2.5-27b-uncensored";
+      provider = "custom:atlas";
+      base_url = "http://atlas.r:8080/v1";
+    };
 
     # Voice in. Element voice notes arrive flagged MSC3245; the Matrix adapter
     # recognizes that flag and routes the audio to STT before the agent sees
