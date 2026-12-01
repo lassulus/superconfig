@@ -44,6 +44,17 @@
     nikto
     # terminal of sway's default config, for the desktop
     foot
+    android-tools
+    (writeShellApplication {
+      name = "adb-up";
+      runtimeInputs = [
+        android-tools
+        nmap
+        gnugrep
+        coreutils
+      ];
+      text = builtins.readFile ./adb-up.sh;
+    })
     (writeShellScriptBin "update" ''
       exec droid-nix switch --flake github:lassulus/superconfig#massulus --refresh "$@"
     '')
