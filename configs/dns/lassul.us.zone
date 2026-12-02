@@ -65,6 +65,7 @@ hass IN CNAME neoprism
 grafana IN CNAME neoprism
 health IN CNAME neoprism
 assist IN CNAME neoprism
+hermes IN CNAME neoprism
 vault IN CNAME neoprism
 cal IN CNAME neoprism
 kanban IN CNAME neoprism

@@ -33,6 +33,7 @@
     ../../configs/monitoring/grafana-proxy.nix
     ../../configs/health-dav-proxy.nix
     ../../configs/slopulus-proxy.nix
+    ../../configs/hermes-webapp-proxy.nix
     ../../configs/crit-proxy.nix
 
     # sync-containers

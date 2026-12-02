@@ -159,8 +159,15 @@ in
       base_url = "http://atlas.r:8080/v1";
     };
 
-    # No spoken replies; live voice is slopulus-voice (assist.lassul.us,
-    # slopulus-voice.nix).
+    # Live voice is GPT-Live in the Webapp (hermes-webapp.nix): pressing the
+    # voice button opens a WebRTC session from the browser to OpenAI's
+    # gpt-live-1, which hands real work to slopulus as normal turns. The key
+    # (VOICE_TOOLS_OPENAI_KEY in hermes-env) stays here; the gateway creates
+    # the session. slopulus-voice (assist.lassul.us, slopulus-voice.nix) runs
+    # beside it for now.
+    settings.voice.voice_chat_mode = "gpt-live";
+    settings.voice.gpt_live.voice = "marin";
+    # No spoken replies otherwise.
     # Without a tts section hermes falls back to its default provider "edge",
     # whose edge-tts ships in the venv and would send the text to Microsoft,
     # so the text_to_speech tool is off and the gateway never speaks on its
@@ -359,6 +366,8 @@ in
       "hermes-homeassistant"
       "agentd"
       "browser-sessions-api"
+      "hermes-webapp-oidc"
+      "hermes-voice-openai"
     ];
     files."hermes.env" = { };
     # clan regenerates a var only when its validation changes, not when the
@@ -377,6 +386,8 @@ in
       AGENTD_TOKEN=$(cat "$in"/agentd/hermes-token)
       BROWSER_SESSIONS_URL=https://${(import ../../configs/services/browser-sessions/common.nix).domain}
       BROWSER_SESSIONS_TOKEN=$(cat "$in"/browser-sessions-api/hermes-token)
+      HERMES_DASHBOARD_OIDC_CLIENT_ID=$(cat "$in"/hermes-webapp-oidc/client-id)
+      VOICE_TOOLS_OPENAI_KEY=$(cat "$in"/hermes-voice-openai/api-key)
       EOF
     '';
   };

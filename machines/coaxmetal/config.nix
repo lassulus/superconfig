@@ -25,6 +25,7 @@
     ./strom.nix
     ./slopulus.nix
     ./slopulus-voice.nix
+    ./hermes-webapp.nix
     ./backup.nix
   ];
 
