@@ -447,23 +447,7 @@ in
   # %U is the hermes uid, so this is the user manager's %t/phonetpm/agent.sock.
   systemd.services.hermes-agent.environment.SSH_AUTH_SOCK = "/run/user/%U/phonetpm/agent.sock";
 
-  # Boot-race guard. matrix.lassul.us is IPv6-only; on this desktop
-  # network-online.target can fire before v6 DNS is ready, so the gateway's
-  # first Matrix connect fails ("Name or service not known") and it does not
-  # retry — leaving the bot silent until a manual restart. Block startup until
-  # the homeserver resolves (best-effort, ~60s cap) so reboots come up
-  # connected.
   systemd.services.hermes-agent.serviceConfig.ExecStartPre = [
-    "${pkgs.writeShellScript "hermes-wait-matrix-dns" ''
-      i=0
-      while [ "$i" -lt 30 ]; do
-        ${pkgs.getent}/bin/getent ahosts matrix.lassul.us >/dev/null 2>&1 && exit 0
-        ${pkgs.coreutils}/bin/sleep 2
-        i=$((i + 1))
-      done
-      echo "matrix.lassul.us did not resolve within 60s; starting anyway" >&2
-      exit 0
-    ''}"
     # Bundled skills are copied out of the Nix store with shutil.copytree,
     # which keeps the store's r-x/r-- modes, so skill_manage could not patch
     # them ("Permission denied: skills/productivity/maps/.tmp_…"). Seed them
