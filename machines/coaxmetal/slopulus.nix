@@ -65,10 +65,7 @@ in
   ];
 
   # slopulus: Hermes Agent (Nous Research), an autonomous agent run as a
-  # native systemd gateway, reachable over Matrix (@slopulus:lassul.us). Model
-  # backend is our shared llama cluster: one vLLM instance behind an
-  # OpenAI-compatible endpoint, so the model is whatever the cluster currently
-  # serves and a swap is a one-line settings.model.default change.
+  # native systemd gateway, reachable over Matrix (@slopulus:lassul.us).
   services.hermes-agent = {
     enable = true;
 
@@ -146,8 +143,8 @@ in
       default = "claude-opus-5-5";
     };
 
-    # The shared llama cluster stays configured as a named provider, so
-    # `/model Qwen3.6-27B-FP8 --provider custom:llama` switches back. Its key
+    # The shared llama cluster, a named provider:
+    # `/model Qwen3.6-27B-FP8 --provider custom:llama` switches to it. Its key
     # comes from hermes-env (key_env), never the nix store. It MUST be a
     # *named* custom provider ("custom:<name>" + this entry), not bare
     # "custom": bare custom resolves its credential from a host-gated list
@@ -415,8 +412,6 @@ in
       # written here 0600 and never overwritten. Move it into pass afterwards;
       # it is needed only to cross-sign a new device id (MATRIX_RECOVERY_KEY).
       MATRIX_RECOVERY_KEY_OUTPUT_FILE = "/var/lib/hermes/.hermes/matrix-recovery-key";
-      # Optional defense-in-depth (confine to specific rooms; DMs are exempt):
-      # MATRIX_ALLOWED_ROOMS = "!yourRoomId:lassul.us";
 
       # The OpenAI-compatible API server: the assistant-button lane, reached
       # both directly from massulus.r and through the public
