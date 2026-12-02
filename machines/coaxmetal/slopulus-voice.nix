@@ -45,7 +45,7 @@ in
         # The API server binds the retiolum address (slopulus.nix), not
         # loopback; traffic to the host's own address goes through lo.
         "--hermes-url"
-        "http://${config.networking.hostName}.r:${toString config.lass.servicePorts.hermes-api}"
+        "http://127.0.0.1:${toString config.lass.servicePorts.hermes-api}"
         "--hermes-key-file"
         "%d/hermes-key"
         "--openai-key-file"

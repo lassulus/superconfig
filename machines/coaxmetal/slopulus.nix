@@ -413,12 +413,9 @@ in
       # it is needed only to cross-sign a new device id (MATRIX_RECOVERY_KEY).
       MATRIX_RECOVERY_KEY_OUTPUT_FILE = "/var/lib/hermes/.hermes/matrix-recovery-key";
 
-      # The OpenAI-compatible API server: the assistant-button lane, reached
-      # both directly from massulus.r and through the public
-      # slopulus.lassul.us proxy on neoprism. API_SERVER_KEY comes from clan
-      # vars via environmentFiles; API_SERVER_HOST is written at start by the
-      # ExecStartPre below (the retiolum address). Unlike Matrix there is no
-      # per-user allowlist here — the bearer token is the whole gate.
+      # The OpenAI-compatible API server, on its 127.0.0.1 default: only
+      # slopulus-voice on this host uses it. API_SERVER_KEY comes from clan
+      # vars via environmentFiles.
       API_SERVER_ENABLED = "true";
       API_SERVER_PORT = toString config.lass.servicePorts.hermes-api;
 
@@ -456,21 +453,6 @@ in
   # retry — leaving the bot silent until a manual restart. Block startup until
   # the homeserver resolves (best-effort, ~60s cap) so reboots come up
   # connected.
-  #
-  # The second entry resolves the API server's bind address (see the
-  # API_SERVER_* environment above). Retiolum, because both consumers live
-  # there: massulus.r talks to it directly, and neoprism reverse-proxies it
-  # to slopulus.lassul.us. This host joins untrusted networks, so binding the
-  # mesh address rather than "::" keeps the listener off café wifi even
-  # before the packet filter sees it; the public door is nginx on neoprism,
-  # which we control.
-  #
-  # It is resolved at start rather than hardcoded because the address derives
-  # from the retiolum key in clan vars, so a regenerated key would otherwise
-  # leave the unit bound to a stale literal. It waits because the interface
-  # gets its address after network-online, and aiohttp cannot bind an address
-  # that does not exist yet. "+" runs it as root: /run is not writable by
-  # hermes.
   systemd.services.hermes-agent.serviceConfig.ExecStartPre = [
     "${pkgs.writeShellScript "hermes-wait-matrix-dns" ''
       i=0
@@ -480,29 +462,6 @@ in
         i=$((i + 1))
       done
       echo "matrix.lassul.us did not resolve within 60s; starting anyway" >&2
-      exit 0
-    ''}"
-    "+${pkgs.writeShellScript "hermes-api-bind-retiolum" ''
-      set -eu
-      i=0
-      while [ "$i" -lt 30 ]; do
-        addr=$(${pkgs.iproute2}/bin/ip -6 -o addr show dev retiolum scope global \
-          | ${pkgs.gawk}/bin/awk '{print $4}' | ${pkgs.coreutils}/bin/cut -d/ -f1 \
-          | ${pkgs.coreutils}/bin/head -n1)
-        if [ -n "$addr" ]; then
-          ${pkgs.coreutils}/bin/mkdir -p /run/hermes-api
-          echo "API_SERVER_HOST=$addr" > /run/hermes-api/host.env
-          ${pkgs.coreutils}/bin/chmod 0444 /run/hermes-api/host.env
-          exit 0
-        fi
-        ${pkgs.coreutils}/bin/sleep 2
-        i=$((i + 1))
-      done
-      # No retiolum address: leave the file absent so the API server falls
-      # back to its 127.0.0.1 default rather than silently listening on every
-      # interface. The Matrix lane keeps working either way.
-      ${pkgs.coreutils}/bin/rm -f /run/hermes-api/host.env
-      echo "retiolum has no global address after 60s; API server stays on localhost" >&2
       exit 0
     ''}"
     # Bundled skills are copied out of the Nix store with shutil.copytree,
@@ -518,20 +477,6 @@ in
       ${pkgs.findutils}/bin/find ${config.services.hermes-agent.stateDir}/.hermes/skills \
         ! -perm -u+w -exec ${pkgs.coreutils}/bin/chmod u+w {} +
     ''}"
-  ];
-
-  # The packet filter drops INPUT by default here (configs/default.nix sets
-  # filter.INPUT.policy = "DROP"), so the API server's port has to be opened
-  # for the interface it binds. Without this neoprism's proxy_pass times out
-  # and slopulus.lassul.us answers 504, while a local curl to the same
-  # address:port returns 200 — traffic to the host's own address goes through
-  # lo, which is accepted.
-  networking.firewall.interfaces.retiolum.allowedTCPPorts = [ config.lass.servicePorts.hermes-api ];
-
-  # "-" because the file is absent until the ExecStartPre above finds an
-  # address, and a missing bind override must not fail the unit.
-  systemd.services.hermes-agent.serviceConfig.EnvironmentFile = [
-    "-/run/hermes-api/host.env"
   ];
 
   # Matrix bot access token for @slopulus:lassul.us (minted against the neoprism
