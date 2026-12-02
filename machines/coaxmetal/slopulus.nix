@@ -75,10 +75,7 @@ in
     # user's profile. Auth is separate (run `claude` once as the hermes user).
     extraPackages = [
       self.legacyPackages.${pkgs.system}.llm.claude-code
-      # Voice notes: STT transcodes them with ffmpeg
-      # (tools/transcription_audio.py in hermes-agent).
-      pkgs.ffmpeg
-      # CalDAV (calendar skill below) is plain HTTP; curl is not otherwise on
+      # CalDAV (calendar skill) is plain HTTP; curl is not otherwise on
       # the gateway PATH.
       pkgs.curl
       # ssh through the phonetpm agent (SSH_AUTH_SOCK below).
@@ -143,22 +140,7 @@ in
       default = "claude-opus-5-5";
     };
 
-    # The shared llama cluster, a named provider:
-    # `/model Qwen3.6-27B-FP8 --provider custom:llama` switches to it. Its key
-    # comes from hermes-env (key_env), never the nix store. It MUST be a
-    # *named* custom provider ("custom:<name>" + this entry), not bare
-    # "custom": bare custom resolves its credential from a host-gated list
-    # (hermes_cli/runtime_provider.py:1244) that only forwards OPENAI_API_KEY
-    # to openai.com and otherwise sends "no-key-required" (upstream #28660 /
-    # GHSA-76xc-57q6-vm5m). api_mode is pinned because auto-detection only
-    # runs as a fallback.
     settings.custom_providers = [
-      {
-        name = "llama";
-        base_url = "https://inference.p0.contact/v1";
-        key_env = "LLAMA_API_TOKEN";
-        api_mode = "chat_completions";
-      }
       # The local LLM on atlas (machines/atlas/llm.nix), llama-swap over
       # retiolum without a key. The first request after an idle unload waits
       # for the model to load, hence the long timeout.
@@ -177,34 +159,8 @@ in
       base_url = "http://atlas.r:8080/v1";
     };
 
-    # Voice in. Element voice notes arrive flagged MSC3245; the Matrix adapter
-    # recognizes that flag and routes the audio to STT before the agent sees
-    # the turn, so a held-down mic button is just another prompt.
-    #
-    # "local" = faster-whisper in-process (from the "voice" dep group). An
-    # explicit provider is honored strictly: if it cannot run, transcription
-    # errors out loud instead of silently falling back to a cloud key.
-    settings.stt = {
-      provider = "local";
-      # "" = auto-detect per clip, instead of upstream's "en" hint — commands
-      # here switch between English and German mid-conversation.
-      language = "";
-      # Vocabulary bias (faster-whisper initial_prompt). Every name here is one
-      # the agent has to route on — a misheard host or tool name is a failed
-      # command, not a typo.
-      prompt = "Jargon: omp, nix, clan, retiolum, coaxmetal, neoprism, ignavia, lassulus.";
-      local = {
-        # small is the first size whose transcripts survive our jargon; a 4s
-        # clip takes ~3s warm on this CPU (int8), ~6s from cold weights.
-        model = "small";
-        # Release the weights after five idle minutes; this is a laptop, and
-        # the next voice note pays the reload instead of holding the RAM.
-        unload_after_idle_seconds = 300;
-      };
-    };
-
     # No spoken replies; live voice is slopulus-voice (assist.lassul.us,
-    # slopulus-voice.nix), voice notes still reach the agent through STT.
+    # slopulus-voice.nix).
     # Without a tts section hermes falls back to its default provider "edge",
     # whose edge-tts ships in the venv and would send the text to Microsoft,
     # so the text_to_speech tool is off and the gateway never speaks on its
@@ -262,120 +218,6 @@ in
       };
     };
 
-    # The one shared calendar (configs/radicale.nix): lass's own events, the
-    # book.lassul.us requests and bookings, and anything slopulus adds. It
-    # authenticates as its own radicale user (hermes), which may only touch this
-    # collection. Booking events are read back by book, so deleting, moving
-    # or confirming them in CalDAV manages the booking (tools/book).
-    hermesHomeFiles."skills/calendar/SKILL.md" = ''
-      ---
-      name: calendar
-      description: Read and manage lass's calendar (CalDAV) and approve, decline or cancel book.lassul.us booking requests.
-      version: 1.0.0
-      license: MIT
-      platforms: [linux]
-      required_environment_variables:
-        - name: CALDAV_PASSWORD
-          prompt: Radicale password of the hermes user
-          help: Provisioned by clan vars (radicale-hermes) on coaxmetal.
-          required_for: any calendar access
-      prerequisites:
-        commands: [curl]
-      metadata:
-        hermes:
-          tags: [calendar, caldav, schedule, booking, appointments]
-          requires_toolsets: [terminal]
-      ---
-
-      # calendar
-
-      lass has exactly one calendar, at `$CALDAV_CALENDAR_URL`
-      (CalDAV on radicale). It holds his own events, booking requests and
-      bookings from https://book.lassul.us, and events you add. The booking
-      page treats every event in it as busy time.
-
-      Use it when the user asks what is on his schedule, whether he is free,
-      to add, move or remove an appointment, or about booking requests.
-
-      Authenticate every request with
-      `curl -sS -u "$CALDAV_USER:$CALDAV_PASSWORD"`. Never print, echo or
-      repeat the password. Times are Europe/Berlin unless the user says
-      otherwise; write DTSTART/DTEND with `;TZID=Europe/Berlin` or in UTC (`Z`).
-
-      ## Reading
-
-      Events overlapping a range (UTC, `YYYYMMDDTHHMMSSZ`):
-
-      ```sh
-      curl -sS -u "$CALDAV_USER:$CALDAV_PASSWORD" -X REPORT -H 'Depth: 1' \
-        -H 'Content-Type: application/xml; charset=utf-8' "$CALDAV_CALENDAR_URL" --data '
-      <C:calendar-query xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
-        <D:prop><D:getetag/><C:calendar-data/></D:prop>
-        <C:filter><C:comp-filter name="VCALENDAR"><C:comp-filter name="VEVENT">
-          <C:time-range start="20261010T000000Z" end="20261017T000000Z"/>
-        </C:comp-filter></C:comp-filter></C:filter>
-      </C:calendar-query>'
-      ```
-
-      Each `<D:response>` has the event's `href` (its URL path), `getetag` and
-      the iCalendar text. Recurring events (RRULE) come back once with their
-      rule; expand them yourself when answering "what is on Tuesday".
-
-      ## Adding, changing, removing your own events
-
-      - Add: pick a UID (`uuidgen`-style, suffix `@slopulus`), then
-        `PUT "$CALDAV_CALENDAR_URL<uid>.ics"` with
-        `-H 'Content-Type: text/calendar; charset=utf-8' -H 'If-None-Match: *'`
-        and a body of one `VCALENDAR` (VERSION:2.0, PRODID) holding one
-        `VEVENT` with UID, DTSTAMP, DTSTART, DTEND (or DURATION) and SUMMARY.
-        Add a `VALARM` (ACTION:DISPLAY, TRIGGER:-PT15M) when the user wants a
-        reminder.
-      - Change: GET the event, edit it, PUT it back to the same href with
-        `-H 'If-Match: <etag>'` so you never overwrite a concurrent edit.
-      - Remove: `DELETE` the href with `-H 'If-Match: <etag>'`.
-      - Success is HTTP 201/204. 412 means it changed meanwhile: re-read and
-        retry. Confirm by reading the range again.
-
-      Before adding, check the range for overlaps and tell the user about
-      any. Do not change or delete events the user did not ask about.
-
-      ## Booking requests and bookings (book.lassul.us)
-
-      Events whose UID ends in `@book.lassul.us` come from the booking page.
-      It reads them back every minute (for bookings that have not started
-      yet) and mails the guest about what changed, so editing them is how
-      bookings are managed:
-
-      - Pending request: `STATUS:TENTATIVE`, SUMMARY starts with `? `.
-      - Booked: `STATUS:CONFIRMED`.
-      - The DESCRIPTION holds the guest (`Name <email>`), their note, and as
-        its last line the admin link `https://book.lassul.us/a/<token>`.
-
-      | Calendar edit | Effect, guest mail |
-      | --- | --- |
-      | DELETE a booked event (or set `STATUS:CANCELLED`) | cancelled, guest gets a cancellation |
-      | DELETE a pending request | declined, guest gets a decline |
-      | Change DTSTART/DTEND | rescheduled; a booked guest gets the updated invitation |
-      | Set a pending request to `STATUS:CONFIRMED` | approved, guest gets the invitation |
-
-      Use If-Match as for your own events. The booking page rewrites SUMMARY
-      and DESCRIPTION itself; edits to them are not kept. Act on a booking
-      only when the user decided to.
-
-      To send the guest a personal message with the decision, use the admin
-      link instead (an optional `message` is mailed along):
-
-      ```sh
-      curl -sS -o /dev/null -w '%{http_code}\n' -X POST \
-        --data-urlencode 'message=Looking forward to it' \
-        'https://book.lassul.us/a/<token>/approve'   # or /decline, /cancel
-      ```
-
-      A 303 means it worked. `GET` on the admin link shows the request's
-      current state. Treat admin links as secrets: never paste one into a
-      chat unless the user asks for it.
-    '';
-
     # Non-secret connection + SECURITY gate. Invites are auto-accepted and that
     # cannot be disabled, so the agent may join any room it's invited to. Joining
     # is harmless on its own — what matters is who can *trigger* the agent, which
@@ -392,8 +234,8 @@ in
       # target resolved for deliver=matrix".
       MATRIX_HOME_ROOM = "!QSmQTYGdeExThpCqNh:lassul.us";
 
-      # The shared calendar (calendar skill above); CALDAV_PASSWORD comes from
-      # hermes-env.
+      # The shared calendar (configs/radicale.nix), for the calendar skill;
+      # CALDAV_PASSWORD comes from hermes-env.
       CALDAV_USER = "hermes";
       CALDAV_CALENDAR_URL = "https://cal.lassul.us/lass/calendar/";
 
@@ -406,12 +248,6 @@ in
       # deps are present (they are) and keeps the crypto store under
       # /var/lib/hermes/.hermes/platforms/matrix/store/.
       MATRIX_E2EE_MODE = "optional";
-      # Element is moving to exclude devices their owner did not cross-sign
-      # (MSC4153). With this set the adapter bootstraps cross-signing once (no
-      # master key on the account yet) and signs its device; the key is
-      # written here 0600 and never overwritten. Move it into pass afterwards;
-      # it is needed only to cross-sign a new device id (MATRIX_RECOVERY_KEY).
-      MATRIX_RECOVERY_KEY_OUTPUT_FILE = "/var/lib/hermes/.hermes/matrix-recovery-key";
 
       # The OpenAI-compatible API server, on its 127.0.0.1 default: only
       # slopulus-voice on this host uses it. API_SERVER_KEY comes from clan
@@ -429,7 +265,7 @@ in
       EMAIL_SMTP_PORT = "465";
     };
 
-    # Secrets (MATRIX_ACCESS_TOKEN, LLAMA_API_TOKEN, API_SERVER_KEY,
+    # Secrets (MATRIX_ACCESS_TOKEN, API_SERVER_KEY,
     # EMAIL_PASSWORD, HASS_TOKEN) come from clan vars below,
     # merged into $HERMES_HOME/.env at activation. WEBHOOK_SECRET is the API
     # server key again: slopulus-voice signs its webhook posts with it
@@ -467,15 +303,6 @@ in
   # Synapse). persist=true so the prompt value is stored once.
   clan.core.vars.generators.hermes-matrix.prompts.matrix-access-token = {
     description = "Matrix access token for @slopulus:lassul.us";
-    type = "hidden";
-    persist = true;
-  };
-
-  # API token for the shared llama cluster, surfaced to hermes as
-  # LLAMA_API_TOKEN (the custom_providers key_env above).
-  # persist=true so the prompt value is stored once.
-  clan.core.vars.generators.hermes-llama.prompts.llama-api-token = {
-    description = "API token for the shared llama cluster (inference.p0.contact)";
     type = "hidden";
     persist = true;
   };
@@ -525,7 +352,6 @@ in
   clan.core.vars.generators.hermes-env = {
     dependencies = [
       "hermes-matrix"
-      "hermes-llama"
       "hermes-api"
       "radicale-hermes"
       "hermes-anthropic"
@@ -542,7 +368,6 @@ in
     script = ''
       cat > "$out/hermes.env" <<EOF
       MATRIX_ACCESS_TOKEN=$(cat "$in"/hermes-matrix/matrix-access-token)
-      LLAMA_API_TOKEN=$(cat "$in"/hermes-llama/llama-api-token)
       API_SERVER_KEY=$(cat "$in"/hermes-api/api_key)
       WEBHOOK_SECRET=$(cat "$in"/hermes-api/api_key)
       CALDAV_PASSWORD=$(cat "$in"/radicale-hermes/password)
