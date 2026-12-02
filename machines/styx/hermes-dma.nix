@@ -9,17 +9,14 @@ let
   cfg = config.lass.hermes.instances.dma;
   vars = config.clan.core.vars.generators;
 
-  # Telegram user IDs of lass and Domi (numeric, e.g. from @userinfobot).
-  # Only they may talk to the bot, in DMs and in groups. Placeholder until
-  # the IDs are known; while empty the bot authorizes nobody (a DM gets a
-  # pairing code that only `hermes pairing approve` on styx can accept).
+  # Telegram user IDs of lass and Domi. Only they may talk to the bot, in DMs
+  # and in groups.
   allowedUsers = [
     "162136400" # lassulus
     "184810339" # Domi A.
   ];
-  # Chat ID of the Telegram group with lass and Domi (negative, -100…). The
-  # bot ignores every other group. Placeholder until the group exists; while
-  # empty there is no group restriction (allowedUsers still applies).
+  # Chat ID of the Telegram group with lass and Domi. The bot ignores every
+  # other group.
   allowedChats = [
     "-5584216578" # group "dma.lassul.us"
   ];
@@ -69,16 +66,12 @@ in
 
     environment = {
       TELEGRAM_REQUIRE_MENTION = "false";
-    }
-    # Platform-wide sender allowlist (DMs and groups). Deliberately no
-    # TELEGRAM_GROUP_ALLOWED_CHATS: that would authorize every member of the
-    # group, not just lass and Domi.
-    // lib.optionalAttrs (allowedUsers != [ ]) {
+      # Platform-wide sender allowlist (DMs and groups). Deliberately no
+      # TELEGRAM_GROUP_ALLOWED_CHATS: that would authorize every member of the
+      # group, not just lass and Domi.
       TELEGRAM_ALLOWED_USERS = lib.concatStringsSep "," allowedUsers;
-    }
-    # Groups the bot responds in at all; others only in guest mode, which
-    # stays off.
-    // lib.optionalAttrs (allowedChats != [ ]) {
+      # Groups the bot responds in at all; others only in guest mode, which
+      # stays off.
       TELEGRAM_ALLOWED_CHATS = lib.concatStringsSep "," allowedChats;
     };
 
