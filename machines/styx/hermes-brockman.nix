@@ -14,11 +14,6 @@ in
   # @hermes-brockman:lassul.us. Unit hermes-brockman.service, user and group
   # hermes-brockman, state in /var/lib/hermes-brockman (module defaults).
   lass.hermes.instances.brockman = {
-    extraDependencyGroups = [
-      "matrix"
-      "anthropic"
-    ];
-
     extraPackages = [
       pkgs.git
       pkgs.openssh
