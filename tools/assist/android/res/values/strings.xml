@@ -2,4 +2,11 @@
 <resources>
     <!-- Shortcut labels must be resources. -->
     <string name="tv">TV</string>
+    <!-- AndroidManifest.xml asset_statements: the site whose assetlinks.json
+         names this app. -->
+    <string name="asset_statements" translatable="false">
+    [{
+      \"include\": \"https://id.lassul.us/.well-known/assetlinks.json\"
+    }]
+    </string>
 </resources>

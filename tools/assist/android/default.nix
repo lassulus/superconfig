@@ -1,12 +1,14 @@
 {
   stdenvNoCC,
   androidenv,
+  fetchurl,
   imagemagick,
   jdk17_headless,
+  unzip,
   zip,
   # CI sets them per run; Android only installs updates with a higher versionCode.
-  versionCode ? 2,
-  versionName ? "2",
+  versionCode ? 3,
+  versionName ? "3",
 }:
 let
   sdk = androidenv.composeAndroidPackages {
@@ -19,6 +21,21 @@ let
   sdkRoot = "${sdk.androidsdk}/libexec/android-sdk";
   buildTools = "${sdkRoot}/build-tools/36.0.0";
   androidJar = "${sdkRoot}/platforms/android-36/android.jar";
+  maven =
+    path: hash:
+    fetchurl {
+      url = "https://dl.google.com/android/maven2/${path}";
+      inherit hash;
+    };
+  # Java libraries from Google's maven repo; their resources are empty or
+  # unused. androidx.webkit: WebSettingsCompat.setWebAuthenticationSupport
+  # (passkeys in the WebView). Of its dependencies only androidx.core is
+  # needed at runtime (WebViewFeatureInternal uses PackageInfoCompat); the
+  # annotation and jspecify ones are compile-time only.
+  aars = [
+    (maven "androidx/webkit/webkit/1.18.0/webkit-1.18.0.aar" "sha256-8VoL19UfS7jf/dOiz1gp+afemtS6JoL6hdYZAyBQWB8=")
+    (maven "androidx/core/core/1.1.0/core-1.1.0.aar" "sha256-dsfPvllv48CaaYO/HInoiSmcCKyaO1LOUYKgiNBWZH4=")
+  ];
 in
 # Unsigned release APK; tools/assist/flake-module.nix has the signer.
 stdenvNoCC.mkDerivation {
@@ -28,6 +45,7 @@ stdenvNoCC.mkDerivation {
   nativeBuildInputs = [
     imagemagick
     jdk17_headless
+    unzip
     zip
   ];
   buildPhase = ''
@@ -42,10 +60,15 @@ stdenvNoCC.mkDerivation {
       --min-sdk-version 34 --target-sdk-version 36 \
       --version-code ${toString versionCode} --version-name ${versionName}
 
+    mkdir libs
+    for aar in ${toString aars}; do
+      unzip -p $aar classes.jar > libs/$(stripHash $aar).jar
+    done
     javac -source 8 -target 8 -Xlint:-options -encoding UTF-8 \
-      -bootclasspath ${androidJar} -d classes $(find src -name '*.java')
+      -bootclasspath ${androidJar} -cp "$(echo libs/*.jar | tr ' ' :)" \
+      -d classes $(find src -name '*.java')
     ${buildTools}/d8 --release --min-api 34 --lib ${androidJar} --output . \
-      $(find classes -name '*.class')
+      $(find classes -name '*.class') libs/*.jar
     touch -d @315532800 classes*.dex
     TZ=UTC zip -X -D unsigned.apk classes*.dex
     runHook postBuild

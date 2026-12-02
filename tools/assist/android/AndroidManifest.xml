@@ -19,6 +19,11 @@
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+        <!-- The app's side of the Digital Asset Links with id.lassul.us, whose
+             passkeys the WebView's login uses (Credential Manager prerequisites). -->
+        <meta-data
+            android:name="asset_statements"
+            android:resource="@string/asset_statements" />
         <!-- The Hermes Webapp; long press on the launcher icon opens the TV
              (res/xml/shortcuts.xml). Also the assist gesture and the headset's voice
              button (HFP AT+BVRA=1 makes HeadsetService send VOICE_COMMAND),

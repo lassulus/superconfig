@@ -30,6 +30,16 @@
     apps.web = {
       redirectUris = [ "https://hermes.lassul.us/auth/callback" ];
       authMethod = "none";
+      # The Android app Assist (tools/assist) shows the Webapp in a WebView,
+      # whose passkey login on id.lassul.us (the WebAuthn RP ID) needs this
+      # in id.lassul.us/.well-known/assetlinks.json. The fingerprint is the
+      # CI release signing cert (.github/workflows/assist-android.yml).
+      android = {
+        packageName = "us.lassul.assist";
+        sha256CertFingerprints = [
+          "E0:36:EA:C1:D5:DF:12:D9:52:9E:C4:5A:59:8C:B6:2E:19:14:7D:F3:BD:07:4C:F3:47:53:15:92:B5:5D:B9:5B"
+        ];
+      };
     };
   };
 }

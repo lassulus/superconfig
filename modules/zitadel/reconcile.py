@@ -309,6 +309,9 @@ for project_name, project in config["projects"].items():
             "authMethodType": app["authMethodType"],
             "accessTokenType": app["accessTokenType"],
         }
+        # omitted leaves Zitadel's setting alone
+        if app["android"] is not None:
+            oidc_config["android"] = app["android"]
         state_file = f"{config['stateDir']}/{project_name}-{app_name}.json"
         secret = None
         existing = by_name(apps, app_name)

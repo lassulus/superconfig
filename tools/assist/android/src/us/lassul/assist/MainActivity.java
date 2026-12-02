@@ -19,6 +19,8 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
+import androidx.webkit.WebSettingsCompat;
+import androidx.webkit.WebViewFeature;
 
 /**
  * The Hermes Webapp in a WebView; its GPT-Live voice chat is the call. The page tells the app
@@ -50,6 +52,12 @@ public class MainActivity extends Activity {
         settings.setMediaPlaybackRequiresUserGesture(false);
         // The OIDC login on id.lassul.us.
         CookieManager.getInstance().setAcceptThirdPartyCookies(page, true);
+        // Its passkeys: WebView hands navigator.credentials to the Credential Manager as this
+        // app, which id.lassul.us/.well-known/assetlinks.json vouches for.
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_AUTHENTICATION)) {
+            WebSettingsCompat.setWebAuthenticationSupport(
+                    settings, WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_APP);
+        }
         page.addJavascriptInterface(new Bridge(), "Assist");
         page.setWebViewClient(new Client());
         page.setWebChromeClient(new Chrome());

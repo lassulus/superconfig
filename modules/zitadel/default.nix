@@ -23,7 +23,12 @@ let
         inherit (project) access users roles;
         invite = if project.invite.enable then project.invite.applicationName else null;
         apps = lib.mapAttrs (_: app: {
-          inherit (app) redirectUris envFile clientIdFile;
+          inherit (app)
+            redirectUris
+            envFile
+            clientIdFile
+            android
+            ;
           authMethodType = "OIDC_AUTH_METHOD_TYPE_${lib.toUpper app.authMethod}";
           accessTokenType = "OIDC_TOKEN_TYPE_${lib.toUpper app.accessTokenType}";
           grantTypes = [
@@ -232,6 +237,37 @@ in
                           description = ''
                             Opaque bearer access tokens, or JWTs for resource
                             servers that verify tokens themselves.
+                          '';
+                        };
+                        android = lib.mkOption {
+                          type = lib.types.nullOr (
+                            lib.types.submodule {
+                              options = {
+                                packageName = lib.mkOption { type = lib.types.str; };
+                                sha256CertFingerprints = lib.mkOption {
+                                  type = lib.types.listOf lib.types.str;
+                                  description = ''
+                                    SHA-256 fingerprints of the signing
+                                    certificates, as colon-separated
+                                    uppercase hex pairs (the form Zitadel
+                                    serves, so a reconcile run sees no
+                                    difference).
+                                  '';
+                                };
+                              };
+                            }
+                          );
+                          default = null;
+                          example = {
+                            packageName = "com.example.app";
+                            sha256CertFingerprints = [ "AA:BB:…" ];
+                          };
+                          description = ''
+                            Android app that may use the instance's passkeys
+                            (Zitadel's app link config of the OIDC app). Zitadel
+                            serves it in https://<domain>/.well-known/assetlinks.json
+                            with the relations handle_all_urls and
+                            get_login_creds. Null leaves the app's setting alone.
                           '';
                         };
                         clientIdFile = lib.mkOption {
