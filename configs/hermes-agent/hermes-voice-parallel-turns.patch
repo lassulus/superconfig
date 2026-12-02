@@ -1,0 +1,1558 @@
+Subject: [PATCH] feat(voice-live): GPT-Live delegations run as parallel side
+ turns on auxiliary.voice_chat
+
+Against lassulus/hermes-agent 59e85f91d9d7a899cf2a7f9322c0a90859667080.
+
+Each session.delegation.created became a turn on the open chat, on the
+session's model: one turn at a time, and a new delegation interrupted the
+running one, so its answer was lost and long work held up the call.
+
+- gateway/session_tui_side.py: prompt.voice runs one /bg-style side agent per
+  delegation over the chat's settled transcript, with the voice-live note and
+  the voice_chat route (reasoning off); tools ride voice.progress, the answer
+  voice.complete {task_id, request, text}.
+- Desktop/Webapp: the live conversation sends each delegation as prompt.voice,
+  never interrupting or queueing; after BACKGROUND_AFTER_MS (2 s) the voice
+  hears that it continues in the background; progress is quiet thinking per
+  delegation; the result, error or question is spoken for that delegation id.
+  Without a session or the verb it falls back to a chat turn, now also on
+  auxiliary.voice_chat.
+- Diagnostics: the renderer reports every delegation (with its outcome and
+  whether a turn was started) and every Live data-channel error to
+  POST /api/audio/voice-live/event, which logs one line each.
+---
+diff --git a/agent/voice_turn_route.py b/agent/voice_turn_route.py
+index e2ab413d32..3d74674663 100644
+--- a/agent/voice_turn_route.py
++++ b/agent/voice_turn_route.py
+@@ -8,9 +8,9 @@ sync, background review) so nothing outside the turn sees it. A turn whose reque
+ under the voice model's compression threshold at turn start runs on the main model instead, so
+ switching to voice never compacts the conversation to suit a smaller model.
+ 
+-Surfaces mark the next turn with ``agent._voice_turn_pending = True``; it is consumed here. GPT-Live
+-delegations are not voice turns in this sense: the live model already owns the voice layer and
+-delegates real work to the session's model.
++Surfaces mark the next turn with ``agent._voice_turn_pending = True``; it is consumed here. A GPT-Live
++delegation is one too: its side agent (``prompt.voice``, gateway/session_tui_side.py) is marked the
++same way, so the live voice's requests come back at voice speed.
+ """
+ 
+ from __future__ import annotations
+diff --git a/apps/desktop/src/app/chat/composer/hooks/use-composer-voice.ts b/apps/desktop/src/app/chat/composer/hooks/use-composer-voice.ts
+index eadca6ff7b..e4863862ed 100644
+--- a/apps/desktop/src/app/chat/composer/hooks/use-composer-voice.ts
++++ b/apps/desktop/src/app/chat/composer/hooks/use-composer-voice.ts
+@@ -1,9 +1,12 @@
++import { jsonRpcErrorReason } from '@hermes/shared'
+ import { useStore } from '@nanostores/react'
+ import { computed } from 'nanostores'
+ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+ 
++import type { HermesGateway } from '@/hermes'
+ import { useI18n } from '@/i18n'
+ import { chatMessageText, collectUnspokenTurnSpeech, lastTextPartText } from '@/lib/chat-messages'
++import { isMissingRpcMethod } from '@/lib/gateway-rpc'
+ import { triggerHaptic } from '@/lib/haptics'
+ import {
+   adoptSpokenReplySession,
+@@ -40,6 +43,8 @@ interface UseComposerVoiceArgs {
+   clearDraft: () => void
+   disabled: boolean
+   focusInput: () => void
++  /** This chat's gateway: GPT-Live delegations run as side turns on it. */
++  gateway?: HermesGateway | null
+   insertText: (text: string) => void
+   maxRecordingSeconds: number
+   /** Interrupt the in-flight agent turn (Stop-button seam) — fired when the
+@@ -64,6 +69,7 @@ export function useComposerVoice({
+   clearDraft,
+   disabled,
+   focusInput,
++  gateway,
+   insertText,
+   maxRecordingSeconds,
+   onInterrupt,
+@@ -185,12 +191,43 @@ export function useComposerVoice({
+   }
+ 
+   /** A GPT-Live delegation → Hermes turn. The bubble and the persisted row are
+-   *  what the user said; the transcript window rides the model input only. */
++   *  what the user said; the transcript window rides the model input only.
++   *  Runs on `auxiliary.voice_chat`, like a chained voice turn. */
+   const submitLiveDelegation = async (text: string, voiceContext: string) => {
+     triggerHaptic('submit')
+     resetBrowseState(sessionId)
+     clearDraft()
+-    await onSubmit(text, { surface: 'voice-live', voiceContext })
++    await onSubmit(text, { surface: 'voice-live', voiceContext, voiceTurn: true })
++  }
++
++  /** A GPT-Live delegation → its own side turn on this chat (`prompt.voice`),
++   *  in parallel with the chat's turn and other delegations; the draft stays.
++   *  Null (→ a turn on the chat instead) without a session the gateway holds,
++   *  or on a gateway without the verb. */
++  const delegateLive = async (text: string, voiceContext: string): Promise<null | string> => {
++    if (!gateway || !sessionId) {
++      return null
++    }
++
++    triggerHaptic('submit')
++
++    try {
++      const result = await gateway.request<{ task_id?: string }>('prompt.voice', {
++        session_id: sessionId,
++        text,
++        ...(voiceContext && { voice_context: voiceContext })
++      })
++
++      return result?.task_id || null
++    } catch (error) {
++      const reason = jsonRpcErrorReason(error)
++
++      if (isMissingRpcMethod(error) || reason === 'not_found' || reason === 'permission_denied') {
++        return null
++      }
++
++      throw error
++    }
+   }
+ 
+   /** Recent text turns of this chat, as GPT-Live startup history. */
+@@ -247,6 +284,7 @@ export function useComposerVoice({
+     consumePendingResponse,
+     enabled: voiceConversationActive && liveEngineActive,
+     onFatalError: () => setVoiceConversationActive(false),
++    onDelegate: delegateLive,
+     onInterrupt,
+     onStopWord: () => setVoiceConversationActive(false),
+     onSubmit: submitLiveDelegation,
+diff --git a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.test.ts b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.test.ts
+index 9c42d4b598..d9915e373b 100644
+--- a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.test.ts
++++ b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.test.ts
+@@ -1,12 +1,13 @@
+ // @vitest-environment jsdom
+ import { act, cleanup, renderHook } from '@testing-library/react'
+-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
++import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest'
+ 
+ import { en } from '@/i18n/en'
+ import { chunkForCommentary, toLiveHistory, type VoiceLiveHandlers } from '@/lib/voice-live'
+ import { $notifications, clearNotifications } from '@/store/notifications'
++import { publishVoiceTaskEvent } from '@/store/voice-tasks'
+ 
+-import { delegationPrompt, useVoiceLiveConversation } from './use-voice-live-conversation'
++import { BACKGROUND_AFTER_MS, delegationPrompt, useVoiceLiveConversation, voiceTaskInterim } from './use-voice-live-conversation'
+ 
+ // The live-voice toasts must not show machine strings — neither the wire close
+ // reasons (`connection_lost`, `closed`) nor the raw `DOMException` text a denied
+@@ -15,7 +16,11 @@ import { delegationPrompt, useVoiceLiveConversation } from './use-voice-live-con
+ // The transport is the only seam in the live hook, so the fake session records
+ // the handlers it registers (tests drive the close/error paths directly) and
+ // lets `start` reject with exactly what the real `getUserMedia` would throw.
+-const transport = vi.hoisted(() => ({ failure: null as unknown, handlers: [] as VoiceLiveHandlers[] }))
++const transport = vi.hoisted(() => ({
++  failure: null as unknown,
++  handlers: [] as VoiceLiveHandlers[],
++  sessions: [] as Array<{ report: Mock; speak: Mock; think: Mock }>
++}))
+ 
+ vi.mock('@/lib/voice-live', async importOriginal => {
+   const actual = (await importOriginal()) as Record<string, unknown>
+@@ -25,12 +30,13 @@ vi.mock('@/lib/voice-live', async importOriginal => {
+     VoiceLiveSession: class {
+       close = vi.fn()
+       instruct = vi.fn()
+-      setMuted = vi.fn()
++      report = vi.fn()
+       speak = vi.fn()
+       think = vi.fn()
+ 
+       constructor(handlers: VoiceLiveHandlers) {
+         transport.handlers.push(handlers)
++        transport.sessions.push(this)
+       }
+ 
+       async start(): Promise<void> {
+@@ -164,3 +170,140 @@ describe('GPT-Live delegation → Hermes turn', () => {
+     expect(history.find(m => m.role === 'assistant')?.content[0]?.type).toBe('output_text')
+   })
+ })
++
++describe('GPT-Live delegations as side turns', () => {
++  const said = (text: string) => [{ endMs: 1, speaker: 'user' as const, startMs: 0, text }]
++
++  async function openParallel(onDelegate: (text: string, voiceContext: string) => Promise<null | string>) {
++    const onInterrupt = vi.fn()
++    const onSubmit = vi.fn()
++
++    const hook = renderHook(() =>
++      useVoiceLiveConversation({
++        // A chat turn is running: side turns must neither wait for it nor stop it.
++        busy: true,
++        consumePendingResponse: vi.fn(),
++        enabled: true,
++        onDelegate,
++        onInterrupt,
++        onSubmit,
++        pendingResponse: () => null,
++        seedHistory: () => []
++      })
++    )
++
++    await act(async () => {
++      await hook.result.current.start()
++    })
++
++    return { handlers: transport.handlers.at(-1)!, hook, onInterrupt, onSubmit, session: transport.sessions.at(-1)! }
++  }
++
++  beforeEach(() => {
++    resetToasts()
++    transport.sessions.length = 0
++    vi.useFakeTimers()
++  })
++
++  afterEach(() => {
++    cleanup()
++    vi.useRealTimers()
++  })
++
++  it('runs every delegation at once and answers each for its own delegation id', async () => {
++    const onDelegate = vi.fn(async (text: string) => `voice_${text.split(' ')[0]}`)
++    const { handlers, hook, onInterrupt, onSubmit, session } = await openParallel(onDelegate)
++
++    await act(async () => {
++      handlers.onDelegation('d1', said('mark it as read'))
++      handlers.onDelegation('d2', said('unsubscribe me'))
++    })
++
++    expect(onDelegate.mock.calls.map(call => call[0])).toEqual(['mark it as read', 'unsubscribe me'])
++    expect(onSubmit).not.toHaveBeenCalled()
++    expect(onInterrupt).not.toHaveBeenCalled()
++    expect(hook.result.current.status).toBe('thinking')
++
++    act(() => publishVoiceTaskEvent({ kind: 'complete', taskId: 'voice_unsubscribe', text: 'You are unsubscribed.' }))
++    act(() => publishVoiceTaskEvent({ kind: 'complete', taskId: 'voice_mark', text: 'Marked as read.' }))
++
++    expect(session.speak.mock.calls).toEqual([
++      ['d2', 'You are unsubscribed.'],
++      ['d1', 'Marked as read.']
++    ])
++    expect(hook.result.current.status).toBe('listening')
++    // One gateway log line per delegation: its id, that a turn was started, and which.
++    expect(session.report.mock.calls.map(call => call[0])).toEqual([
++      { delegation_id: 'd1', kind: 'delegation', outcome: 'side', started: true, task_id: 'voice_mark' },
++      { delegation_id: 'd2', kind: 'delegation', outcome: 'side', started: true, task_id: 'voice_unsubscribe' }
++    ])
++  })
++
++  it('hands a slow delegation to the background and speaks its result when it lands', async () => {
++    const { handlers, hook, session } = await openParallel(async () => 'voice_slow')
++
++    await act(async () => {
++      handlers.onDelegation('d1', said('unsubscribe me from the newsletter'))
++    })
++    act(() => publishVoiceTaskEvent({ kind: 'progress', taskId: 'voice_slow', text: 'browser_navigate' }))
++
++    // Quiet context for "what are you doing?", per delegation.
++    expect(session.think).toHaveBeenCalledWith('d1', 'Hermes is working: browser_navigate. Not done yet.')
++    expect(session.speak).not.toHaveBeenCalled()
++
++    act(() => vi.advanceTimersByTime(BACKGROUND_AFTER_MS))
++
++    expect(session.speak).toHaveBeenCalledWith('d1', voiceTaskInterim('browser_navigate'))
++    expect(voiceTaskInterim('browser_navigate')).toMatch(/background.*browser_navigate/)
++    expect(hook.result.current.status).toBe('listening')
++
++    act(() => publishVoiceTaskEvent({ kind: 'complete', taskId: 'voice_slow', text: 'error: the browser crashed' }))
++
++    expect(session.speak).toHaveBeenLastCalledWith(
++      'd1',
++      'Result of the background request "unsubscribe me from the newsletter": Hermes failed: the browser crashed'
++    )
++  })
++
++  it('speaks a result that arrived before the gateway answered the delegation', async () => {
++    const reply = Promise.withResolvers<null | string>()
++    const { handlers, session } = await openParallel(() => reply.promise)
++
++    act(() => handlers.onDelegation('d1', said('what time is it')))
++    act(() => publishVoiceTaskEvent({ kind: 'complete', taskId: 'voice_fast', text: 'It is noon.' }))
++    await act(async () => reply.resolve('voice_fast'))
++
++    expect(session.speak).toHaveBeenCalledWith('d1', 'It is noon.')
++  })
++
++  it('runs the delegation as a turn on the chat when no side turn is available', async () => {
++    const { handlers, onSubmit, session } = await openParallel(async () => null)
++
++    await act(async () => {
++      handlers.onDelegation('d1', said('hello there'))
++    })
++
++    expect(onSubmit).toHaveBeenCalledWith('hello there', 'User: hello there')
++    expect(session.report.mock.calls.map(call => call[0])).toEqual([
++      { delegation_id: 'd1', kind: 'delegation', outcome: 'turn', started: true }
++    ])
++  })
++
++  it('reports a delegation that starts no turn', async () => {
++    const { handlers, session } = await openParallel(async () => {
++      throw new Error('permission_denied')
++    })
++
++    await act(async () => {
++      handlers.onDelegation('d1', said('check my mail'))
++    })
++
++    expect(session.report).toHaveBeenCalledWith({
++      delegation_id: 'd1',
++      detail: 'permission_denied',
++      kind: 'delegation',
++      outcome: 'failed',
++      started: false
++    })
++  })
++})
+diff --git a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts
+index 6d43c93f74..f90dd7edf9 100644
+--- a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts
++++ b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts
+@@ -2,9 +2,15 @@ import { useCallback, useEffect, useRef, useState } from 'react'
+ 
+ import { useI18n } from '@/i18n'
+ import { sanitizeTextForSpeech } from '@/lib/speech-text'
+-import { type LiveHistoryMessage, type LiveTranscriptFragment, VoiceLiveSession } from '@/lib/voice-live'
++import {
++  type LiveHistoryMessage,
++  type LiveTranscriptFragment,
++  type VoiceLiveReport,
++  VoiceLiveSession
++} from '@/lib/voice-live'
+ import { isVoiceStopCommand } from '@/lib/voice-stop-word'
+ import { notify, notifyError } from '@/store/notifications'
++import { onVoiceTaskEvent, type VoiceTaskEvent } from '@/store/voice-tasks'
+ 
+ import { useComposerScope } from '../scope'
+ 
+@@ -16,6 +22,10 @@ const SUBMIT_SETTLE_GRACE_MS = 15_000
+ /** Quiet after the last user transcript fragment before the utterance is judged
+  *  as a whole ("stop" ends the chat; "stop the container" is a request). */
+ const UTTERANCE_SETTLE_MS = 1_500
++/** A side-turn delegation still running after this long goes to the background:
++ *  the voice says so and the conversation goes on; its result is spoken when it
++ *  lands, so a quick answer that misses this mark just follows a moment later. */
++export const BACKGROUND_AFTER_MS = 2_000
+ 
+ interface PendingVoiceResponse {
+   id: string
+@@ -23,6 +33,17 @@ interface PendingVoiceResponse {
+   text: string
+ }
+ 
++/** One delegation running as its own side turn (`prompt.voice`). */
++interface VoiceTask {
++  background: boolean
++  delegationId: string
++  request: string
++  /** Null until the gateway answered the delegation with its task id. */
++  taskId: null | string
++  timer: number
++  tool: null | string
++}
++
+ interface VoiceLiveConversationOptions {
+   busy: boolean
+   enabled: boolean
+@@ -32,8 +53,14 @@ interface VoiceLiveConversationOptions {
+   onInterrupt?: () => Promise<void> | void
+   onStopWord?: () => void
+   /** Submit a Hermes turn: `text` is the user's last words (the bubble and the
+-   *  persisted row), `voiceContext` the recent spoken exchange for the model. */
++   *  persisted row), `voiceContext` the recent spoken exchange for the model.
++   *  Without `onDelegate`, or when it resolves null, a delegation runs this way. */
+   onSubmit: (text: string, voiceContext: string) => Promise<void> | void
++  /** Run a delegation as its own side turn, in parallel with the chat's turn and
++   *  every other delegation: resolves its task id (its tools and answer arrive as
++   *  voice task events), or null when this chat cannot (no session yet, or a
++   *  gateway without `prompt.voice`). */
++  onDelegate?: (text: string, voiceContext: string) => Promise<null | string>
+   pendingResponse: () => PendingVoiceResponse | null
+   consumePendingResponse: () => void
+   /** Text turns to seed the live model with when the session opens. */
+@@ -70,6 +97,26 @@ export function delegationPrompt(context: LiveTranscriptFragment[]): { context:
+   return { context: transcript, prompt: prompt || transcript.slice(-400) }
+ }
+ 
++/** What the voice is told when a delegation goes to the background. */
++export function voiceTaskInterim(tool: null | string): string {
++  return `Hermes works on it in the background${tool ? `; right now it runs ${tool}` : ''}. The result follows when it is done.`
++}
++
++/** What the voice speaks when a side-turn delegation ends: its answer (or
++ *  question), the failure, or that nothing came back. A backgrounded one names
++ *  its request, since the conversation has moved on since. */
++export function voiceTaskResult(request: string, background: boolean, text: string): string {
++  const lead = background ? `Result of the background request "${request}": ` : ''
++
++  if (text.startsWith('error: ')) {
++    return `${lead}Hermes failed: ${text.slice('error: '.length)}`
++  }
++
++  const answer = sanitizeTextForSpeech(text).trim()
++
++  return `${lead}${answer || 'Hermes finished it without anything to report.'}`
++}
++
+ /**
+  * Body of the session-end toast. `connection_lost` and `closed` are our own
+  * machine reasons (`lib/voice-live.ts`) and get i18n copy; so does a blank
+@@ -99,13 +146,15 @@ export function liveEndedMessage(
+  *
+  * Status mapping: `listening` = session up, voice idle; `speaking` = the
+  * remote track is producing audio; `thinking` = a delegation is in flight in
+- * Hermes. There is no `transcribing` phase: the voice model owns speech.
++ * Hermes and not yet handed to the background. There is no `transcribing`
++ * phase: the voice model owns speech.
+  */
+ export function useVoiceLiveConversation({
+   busy,
+   enabled,
+   onFatalError,
+   onInterrupt,
++  onDelegate,
+   onStopWord,
+   onSubmit,
+   pendingResponse,
+@@ -147,6 +196,11 @@ export function useVoiceLiveConversation({
+   const spokenLengthRef = useRef(0)
+   const spokenResponseIdRef = useRef<null | string>(null)
+   const lastToolLabelRef = useRef<null | string>(null)
++  // Side-turn delegations by delegation id; any number run at once.
++  const tasksRef = useRef(new Map<string, VoiceTask>())
++  // Completions that beat their `prompt.voice` reply, kept while one is in flight.
++  const delegatesInFlightRef = useRef(0)
++  const earlyResultsRef = useRef(new Map<string, string>())
+   const wasEnabledRef = useRef(enabled)
+ 
+   const latest = useRef({
+@@ -154,6 +208,7 @@ export function useVoiceLiveConversation({
+     beforeMicOpen,
+     onFatalError,
+     onInterrupt,
++    onDelegate,
+     onStopWord,
+     onSubmit,
+     pendingResponse,
+@@ -166,6 +221,7 @@ export function useVoiceLiveConversation({
+     beforeMicOpen,
+     onFatalError,
+     onInterrupt,
++    onDelegate,
+     onStopWord,
+     onSubmit,
+     pendingResponse,
+@@ -197,13 +253,61 @@ export function useVoiceLiveConversation({
+ 
+     if (speakingRef.current) {
+       setStatus('speaking')
+-    } else if (delegationRef.current) {
++    } else if (delegationRef.current || [...tasksRef.current.values()].some(task => !task.background)) {
+       setStatus('thinking')
+     } else {
+       setStatus('listening')
+     }
+   }, [])
+ 
++  /** Forget every side-turn delegation (the voice session is gone; their
++   *  results still land in the chat as `voice.complete` lines). */
++  const clearTasks = useCallback(() => {
++    for (const task of tasksRef.current.values()) {
++      window.clearTimeout(task.timer)
++    }
++
++    tasksRef.current.clear()
++    earlyResultsRef.current.clear()
++  }, [])
++
++  /** Speak a side-turn delegation's result for exactly that delegation. */
++  const finishTask = useCallback(
++    (task: VoiceTask, text: string) => {
++      window.clearTimeout(task.timer)
++      tasksRef.current.delete(task.delegationId)
++      sessionRef.current?.speak(task.delegationId, voiceTaskResult(task.request, task.background, text))
++      refreshStatus()
++    },
++    [refreshStatus]
++  )
++
++  useEffect(
++    () =>
++      onVoiceTaskEvent((event: VoiceTaskEvent) => {
++        const task = [...tasksRef.current.values()].find(candidate => candidate.taskId === event.taskId)
++
++        if (!task) {
++          if (event.kind === 'complete' && delegatesInFlightRef.current > 0) {
++            earlyResultsRef.current.set(event.taskId, event.text)
++          }
++
++          return
++        }
++
++        if (event.kind === 'complete') {
++          finishTask(task, event.text)
++
++          return
++        }
++
++        // Quiet progress per delegation, so the voice can say what a running one is doing.
++        task.tool = event.text
++        sessionRef.current?.think(task.delegationId, `Hermes is working: ${event.text}. Not done yet.`)
++      }),
++    [finishTask]
++  )
++
+   const end = useCallback(async () => {
+     startEpochRef.current += 1
+     startingRef.current = false
+@@ -217,6 +321,7 @@ export function useVoiceLiveConversation({
+     const session = sessionRef.current
+     sessionRef.current = null
+     setDelegation(null)
++    clearTasks()
+     spokenResponseIdRef.current = null
+     spokenLengthRef.current = 0
+     speakingRef.current = false
+@@ -224,7 +329,7 @@ export function useVoiceLiveConversation({
+     setMuted(false)
+     setLevel(0)
+     setStatus('idle')
+-  }, [setDelegation])
++  }, [clearTasks, setDelegation])
+ 
+   const start = useCallback(async () => {
+     if (sessionRef.current || startingRef.current) {
+@@ -280,6 +385,7 @@ export function useVoiceLiveConversation({
+ 
+           sessionRef.current = null
+           setDelegation(null)
++          clearTasks()
+           setStatus('idle')
+ 
+           if (reason !== 'close_requested') {
+@@ -292,7 +398,19 @@ export function useVoiceLiveConversation({
+           }
+         },
+         onDelegation: (delegationId, context) => {
++          // Exactly one gateway log line per delegation, at its outcome.
++          const report = (outcome: NonNullable<VoiceLiveReport['outcome']>, extra: Partial<VoiceLiveReport> = {}) =>
++            session.report({
++              delegation_id: delegationId,
++              kind: 'delegation',
++              outcome,
++              started: outcome === 'side' || outcome === 'turn',
++              ...extra
++            })
++
+           if (sessionRef.current !== session) {
++            report('stale')
++
+             return
+           }
+ 
+@@ -300,32 +418,125 @@ export function useVoiceLiveConversation({
+ 
+           // A spoken stop command ends the conversation instead of becoming a turn.
+           if (prompt && isVoiceStopCommand(prompt)) {
++            report('stop')
+             void end()
+             latest.current.onStopWord?.()
+ 
+             return
+           }
+ 
+-          // A newer request supersedes an in-flight turn: stop it so the answer
++          // The delegation as a turn on the chat itself: one at a time, so a
++          // newer request supersedes an in-flight turn — stop it so the answer
+           // the voice speaks is for what the user asked last.
+-          if (busyRef.current) {
+-            void latest.current.onInterrupt?.()
++          const submitAsTurn = () => {
++            if (sessionRef.current !== session) {
++              report('stale')
++
++              return
++            }
++
++            if (busyRef.current) {
++              void latest.current.onInterrupt?.()
++            }
++
++            setDelegation(delegationId)
++            spokenResponseIdRef.current = null
++            spokenLengthRef.current = 0
++            lastToolLabelRef.current = null
++            turnObservedRef.current = false
++            submittedAtRef.current = Date.now()
++            latest.current.consumePendingResponse()
++            refreshStatus()
++            void Promise.resolve(latest.current.onSubmit(prompt, voiceContext)).then(
++              () => report('turn'),
++              error => {
++                report('failed', { detail: error instanceof Error ? error.message : String(error) })
++                notifyError(error, voiceCopy.liveDelegationFailed)
++                session.speak(delegationId, 'Sorry, I could not reach Hermes for that request.')
++                setDelegation(null)
++                refreshStatus()
++              }
++            )
+           }
+ 
+-          setDelegation(delegationId)
+-          spokenResponseIdRef.current = null
+-          spokenLengthRef.current = 0
+-          lastToolLabelRef.current = null
+-          turnObservedRef.current = false
+-          submittedAtRef.current = Date.now()
+-          latest.current.consumePendingResponse()
++          const delegate = latest.current.onDelegate
++
++          if (!delegate) {
++            submitAsTurn()
++
++            return
++          }
++
++          // Its own side turn: nothing waits behind it and it cancels nothing.
++          // Past BACKGROUND_AFTER_MS the voice hears that it went to the
++          // background; the result is spoken for this delegation when it lands.
++          const task: VoiceTask = { background: false, delegationId, request: prompt, taskId: null, timer: 0, tool: null }
++          tasksRef.current.set(delegationId, task)
++          task.timer = window.setTimeout(() => {
++            if (tasksRef.current.get(delegationId) !== task || sessionRef.current !== session) {
++              return
++            }
++
++            task.background = true
++            session.speak(delegationId, voiceTaskInterim(task.tool))
++            refreshStatus()
++          }, BACKGROUND_AFTER_MS)
++          delegatesInFlightRef.current += 1
+           refreshStatus()
+-          void Promise.resolve(latest.current.onSubmit(prompt, voiceContext)).catch(error => {
+-            notifyError(error, voiceCopy.liveDelegationFailed)
+-            session.speak(delegationId, 'Sorry, I could not reach Hermes for that request.')
+-            setDelegation(null)
++
++          const forget = () => {
++            window.clearTimeout(task.timer)
++            tasksRef.current.delete(delegationId)
+             refreshStatus()
+-          })
++          }
++
++          void delegate(prompt, voiceContext).then(
++            taskId => {
++              delegatesInFlightRef.current -= 1
++
++              if (taskId !== null) {
++                report('side', { task_id: taskId })
++              }
++
++              if (tasksRef.current.get(delegationId) !== task) {
++                if (taskId === null) {
++                  report('stale')
++                }
++
++                return
++              }
++
++              if (taskId === null) {
++                forget()
++                submitAsTurn()
++
++                return
++              }
++
++              task.taskId = taskId
++              const early = earlyResultsRef.current.get(taskId)
++
++              if (delegatesInFlightRef.current === 0) {
++                earlyResultsRef.current.clear()
++              }
++
++              if (early !== undefined) {
++                finishTask(task, early)
++              }
++            },
++            error => {
++              delegatesInFlightRef.current -= 1
++              report('failed', { detail: error instanceof Error ? error.message : String(error) })
++
++              if (tasksRef.current.get(delegationId) !== task) {
++                return
++              }
++
++              forget()
++              notifyError(error, voiceCopy.liveDelegationFailed)
++              session.speak(delegationId, 'Sorry, I could not reach Hermes for that request.')
++            }
++          )
+         },
+         onError: (message, fatal) => {
+           notify({ kind: fatal ? 'error' : 'warning', message, title: voiceCopy.liveError })
+@@ -372,7 +583,7 @@ export function useVoiceLiveConversation({
+       setStatus('idle')
+       latest.current.onFatalError?.()
+     }
+-  }, [end, refreshStatus, setDelegation, voiceCopy])
++  }, [clearTasks, end, finishTask, refreshStatus, setDelegation, voiceCopy])
+ 
+   // Drive the reply back into the voice: stream commentary as Hermes writes
+   // it (sentence-chunked), quiet tool progress as thinking appends, and clear
+diff --git a/apps/desktop/src/app/chat/composer/index.tsx b/apps/desktop/src/app/chat/composer/index.tsx
+index 9ef8daa80f..6fee1ca143 100644
+--- a/apps/desktop/src/app/chat/composer/index.tsx
++++ b/apps/desktop/src/app/chat/composer/index.tsx
+@@ -1097,6 +1097,7 @@ export function ChatBar({
+     clearDraft,
+     disabled,
+     focusInput,
++    gateway,
+     insertText,
+     maxRecordingSeconds,
+     // Voice barge-in mid-generation halts the run like the Stop button.
+diff --git a/apps/desktop/src/app/session/hooks/use-message-stream/gateway-event/status.ts b/apps/desktop/src/app/session/hooks/use-message-stream/gateway-event/status.ts
+index facc9829e5..d7b607fab4 100644
+--- a/apps/desktop/src/app/session/hooks/use-message-stream/gateway-event/status.ts
++++ b/apps/desktop/src/app/session/hooks/use-message-stream/gateway-event/status.ts
+@@ -17,6 +17,7 @@ import { flashPetActivity, setPetActivity } from '@/store/pet'
+ import { clearAllPrompts } from '@/store/prompts'
+ import { setTurnStartedAt } from '@/store/session'
+ import { clearActiveSessionTodos } from '@/store/todos'
++import { publishVoiceTaskEvent } from '@/store/voice-tasks'
+ 
+ import type { GatewayEventContext } from './types'
+ 
+@@ -272,6 +273,39 @@ export function handleStatusEvent(ctx: GatewayEventContext): boolean {
+     return true
+   }
+ 
++  if (event.type === 'voice.progress' || event.type === 'voice.complete') {
++    // A GPT-Live delegation's side turn (prompt.voice): the live conversation
++    // hook speaks it for its delegation. The answer also stays in the chat as
++    // a system line, like a /background result — the side turn writes no row
++    // into this transcript.
++    const taskId = String(payload?.task_id ?? '').trim()
++    const text = coerceGatewayText(payload?.text).trim()
++
++    if (event.type === 'voice.complete' && text && sessionId) {
++      const request = coerceGatewayText(payload?.request).trim()
++
++      flushQueuedDeltas(sessionId)
++      updateSessionState(sessionId, state => ({
++        ...state,
++        messages: [
++          ...state.messages,
++          {
++            id: `voice-complete-${taskId || Date.now()}`,
++            role: 'system',
++            parts: [textPart(`[voice${request ? ` "${request}"` : ''}]\n${text}`, occurredAt)],
++            timestamp: occurredAt
++          }
++        ]
++      }))
++    }
++
++    if (taskId) {
++      publishVoiceTaskEvent({ kind: event.type === 'voice.complete' ? 'complete' : 'progress', taskId, text })
++    }
++
++    return true
++  }
++
+   if (event.type === 'notification.show') {
+     // Driver-agnostic agent notice (credits usage/grant/depleted/restored
+     // from `agent/credits_tracker.py`). The Ink TUI renders these in its
+diff --git a/apps/desktop/src/lib/chat-messages/types.ts b/apps/desktop/src/lib/chat-messages/types.ts
+index 7fd7104683..415e308782 100644
+--- a/apps/desktop/src/lib/chat-messages/types.ts
++++ b/apps/desktop/src/lib/chat-messages/types.ts
+@@ -165,8 +165,10 @@ export type GatewayEventPayload = {
+   // clarify.request
+   request_id?: string
+   question?: string
+-  // btw.complete / background.complete — id of the side/background task
++  // btw.complete / background.complete / voice.* — id of the side/background task
+   task_id?: string
++  // voice.complete — the spoken request the side turn ran on
++  request?: string
+   questions?: unknown
+   answers?: Record<string, unknown>
+   // connection request (manage_connections MCP targets — inline approval card)
+diff --git a/apps/desktop/src/lib/voice-live.routing.test.ts b/apps/desktop/src/lib/voice-live.routing.test.ts
+index 3b0cadeb1a..ceb9e6d2d1 100644
+--- a/apps/desktop/src/lib/voice-live.routing.test.ts
++++ b/apps/desktop/src/lib/voice-live.routing.test.ts
+@@ -86,3 +86,24 @@ describe('GPT-Live owner routing', () => {
+     expect(plain.priority).toBeUndefined()
+   })
+ })
++
++describe('GPT-Live diagnostics', () => {
++  it('reports every Live data-channel error to the gateway log on the chat owner', async () => {
++    installWebRTC()
++    const api = installApi()
++    const session = new VoiceLiveSession(handlers, { connectionId: 'gw-bots', profile: 'bot-adam' })
++    await session.start([])
++
++    session['handleEvent'](JSON.stringify({ error: { code: 'rate_limited', message: 'slow down' }, type: 'error' }))
++    session['handleEvent'](JSON.stringify({ delegation: { target: 'client', type: 'delegation' }, type: 'session.delegation.created' }))
++
++    const reports = api.mock.calls
++      .map(call => call[0] as { body?: { detail?: string; kind?: string; session_id?: string }; path: string; profile?: string })
++      .filter(request => request.path === '/api/audio/voice-live/event')
++
++    expect(reports.map(request => [request.profile, request.body?.kind, request.body?.detail, request.body?.session_id])).toEqual([
++      ['bot-adam', 'error', 'rate_limited: slow down', 's1'],
++      ['bot-adam', 'error', 'session.delegation.created without a delegation id', 's1']
++    ])
++  })
++})
+diff --git a/apps/desktop/src/lib/voice-live.ts b/apps/desktop/src/lib/voice-live.ts
+index 6bd94066c8..025a49d64b 100644
+--- a/apps/desktop/src/lib/voice-live.ts
++++ b/apps/desktop/src/lib/voice-live.ts
+@@ -56,6 +56,20 @@ export interface LiveTranscriptFragment {
+   endMs: number
+ }
+ 
++/** One line in the gateway log (`POST /api/audio/voice-live/event`): every
++ *  delegation with what became of it, and every Live data-channel error, so a
++ *  stalled call can be told apart from a delegation the renderer dropped. */
++export interface VoiceLiveReport {
++  kind: 'delegation' | 'error'
++  delegation_id?: string
++  /** delegation: `side` (own side turn), `turn` (chat turn), `stop` (stop
++   *  phrase), `stale` (a superseded session), `failed`. */
++  outcome?: 'failed' | 'side' | 'stale' | 'stop' | 'turn'
++  started?: boolean
++  task_id?: string
++  detail?: string
++}
++
+ export interface VoiceLiveHandlers {
+   /** GPT-Live asked the backend (Hermes) for help. `context` is the recent
+    *  transcript window, newest last — the delegation itself carries no text. */
+@@ -426,6 +440,8 @@ export class VoiceLiveSession {
+         if (id) {
+           this.activeDelegationId = id
+           this.handlers.onDelegation(id, this.contextWindow())
++        } else {
++          this.report({ detail: 'session.delegation.created without a delegation id', kind: 'error' })
+         }
+ 
+         return
+@@ -433,13 +449,16 @@ export class VoiceLiveSession {
+ 
+       case 'error': {
+         const code = event.error?.code ?? ''
++        const message = event.error?.message ?? 'GPT-Live error'
++
++        this.report({ detail: code ? `${code}: ${message}` : message, kind: 'error' })
+ 
+         // Late appends after our own close are expected noise.
+         if (code === 'context_injection_incomplete') {
+           return
+         }
+ 
+-        this.handlers.onError(event.error?.message ?? 'GPT-Live error', false)
++        this.handlers.onError(message, false)
+ 
+         return
+       }
+@@ -454,6 +473,16 @@ export class VoiceLiveSession {
+     }
+   }
+ 
++  /** Fire-and-forget: a lost report must never disturb the call. */
++  report(event: VoiceLiveReport): void {
++    void hermesApi({
++      ...ownerScoped(this.owner ?? undefined),
++      body: { ...event, at: new Date().toISOString(), session_id: this.sessionId },
++      method: 'POST',
++      path: '/api/audio/voice-live/event'
++    }).catch(() => undefined)
++  }
++
+   /** Quiet progress for the live model ("Hermes is running the tests…"). */
+   think(delegationId: null | string, content: string): void {
+     const text = content.replace(/\s+/g, ' ').trim().slice(0, APPEND_CHAR_LIMIT)
+@@ -527,6 +556,10 @@ export class VoiceLiveSession {
+ 
+     this.finalized = true
+ 
++    if (reason !== 'close_requested') {
++      this.report({ detail: `session closed: ${reason}`, kind: 'error' })
++    }
++
+     if (this.closeTimer) {
+       window.clearTimeout(this.closeTimer)
+       this.closeTimer = null
+diff --git a/apps/shared/src/gateway-contract.generated.ts b/apps/shared/src/gateway-contract.generated.ts
+index 8a84977ce2..b9bdcec943 100644
+--- a/apps/shared/src/gateway-contract.generated.ts
++++ b/apps/shared/src/gateway-contract.generated.ts
+@@ -4779,6 +4779,12 @@ export interface PromptResolveUnknownParams {
+   admission_id: string
+   execution_generation: number
+ }
++export interface PromptVoiceParams {
++  session_id: string
++  profile?: string | null
++  text: string
++  voice_context?: string | null
++}
+ /** ``operation`` + ``payload`` are validated by ``hermes_state_mutations.validate_action``; ``expected_generation`` is required for delete/rewind/reset/branch/model/compress/reasoning/workspace. ``reasoning`` (``{effort}``) and ``workspace`` (``{cwd}``, refused ``session_busy`` mid-turn) rewrite the session's frozen policy: session-scope ``/reasoning`` and Desktop's Move to project. ``edit_policy`` (``{policy}``: ask / workspace_session / session) is an ACP session's edit approval (main's ACP modes). */
+ export interface SessionMutateParams {
+   session_id: string
+@@ -7116,6 +7122,8 @@ export interface CanonicalRpcMethods {
+   /** Hand a still-queued admission's text to the running turn's agent as a steer. The admission reads 'started' with that turn (pending snapshots mark it 'steering') and never runs on its own; it settles terminal 'steered' when the turn completes with its text, else 'interrupted' (its completion frame says 'cancelled', as an interrupted turn's does); a text the turn never consumed goes back to its queue place. Refusals: admission_started, session_idle, steer_unavailable (no agent to take it: the admission stays queued), unsupported_control, not_found. */
+   'prompt.steer_queued': { params: CanonicalSteerQueuedParams; result: AdmissionStatus }
+   'prompt.submit': { params: CanonicalSubmitParams; result: CanonicalSubmitResult }
++  /** Run a GPT-Live delegation on its own side agent (auxiliary.voice_chat route), in parallel with the session's turn and other delegations; tools it starts arrive as voice.progress, the answer as voice.complete. */
++  'prompt.voice': { params: PromptVoiceParams; result: TaskIdResult }
+   /** The classic CLI's /diff session: everything changed since the session's earliest retained checkpoint, as data for its terminal renderer. */
+   'rollback.session_diff': { params: RollbackSessionDiffParams; result: RollbackSessionDiffResult }
+   /** Owner identity and the canonical capabilities a client may rely on. */
+@@ -7186,6 +7194,7 @@ export const CANONICAL_RPC_METHODS = [
+   'prompt.resolve_unknown',
+   'prompt.steer_queued',
+   'prompt.submit',
++  'prompt.voice',
+   'rollback.session_diff',
+   'runtime.describe',
+   'session.automation',
+diff --git a/apps/shared/src/gateway-contract.openrpc.json b/apps/shared/src/gateway-contract.openrpc.json
+index fb0d36e11b..91d056f010 100644
+--- a/apps/shared/src/gateway-contract.openrpc.json
++++ b/apps/shared/src/gateway-contract.openrpc.json
+@@ -33632,6 +33632,49 @@
+         "title": "PromptSubmitStatus",
+         "type": "string"
+       },
++      "PromptVoiceParams": {
++        "additionalProperties": false,
++        "properties": {
++          "session_id": {
++            "title": "Session Id",
++            "type": "string"
++          },
++          "profile": {
++            "anyOf": [
++              {
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "default": null,
++            "title": "Profile"
++          },
++          "text": {
++            "title": "Text",
++            "type": "string"
++          },
++          "voice_context": {
++            "anyOf": [
++              {
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "default": null,
++            "title": "Voice Context"
++          }
++        },
++        "required": [
++          "session_id",
++          "text"
++        ],
++        "title": "PromptVoiceParams",
++        "type": "object"
++      },
+       "ProviderLimit": {
+         "additionalProperties": false,
+         "description": "``hermes_cli/inventory.py::_apply_limits`` \u2014 ``account``: the whole login is rate-limited until\n``resets_at`` (ISO, absent when unknown); ``models``: only these models are, each until its time.",
+@@ -50206,6 +50249,24 @@
+         }
+       }
+     },
++    {
++      "name": "prompt.voice",
++      "summary": "Run a GPT-Live delegation on its own side agent (auxiliary.voice_chat route), in parallel with the session's turn and other delegations; tools it starts arrive as voice.progress, the answer as voice.complete.",
++      "params": [
++        {
++          "name": "params",
++          "schema": {
++            "$ref": "#/components/schemas/PromptVoiceParams"
++          }
++        }
++      ],
++      "result": {
++        "name": "result",
++        "schema": {
++          "$ref": "#/components/schemas/TaskIdResult"
++        }
++      }
++    },
+     {
+       "name": "rollback.session_diff",
+       "summary": "The classic CLI's /diff session: everything changed since the session's earliest retained checkpoint, as data for its terminal renderer.",
+diff --git a/apps/shared/src/gateway-events.ts b/apps/shared/src/gateway-events.ts
+index 10c32e3264..6bb75cf8f0 100644
+--- a/apps/shared/src/gateway-events.ts
++++ b/apps/shared/src/gateway-events.ts
+@@ -47,6 +47,11 @@ export interface ClientLocalGatewayEventMap {
+    * ring truncated) AND emitted by canonical gateways on fanout overflow
+    * (`gateway/session_events.py`); consumers re-resume the session for a snapshot. */
+   'session.replay_gap': { latest_seq?: number; replay_epoch?: string }
++  /** Canonical gateways only (`gateway/session_tui_side.py` `prompt.voice`): a GPT-Live
++   *  delegation's side agent started a tool (`text` is its name), or finished (`text` is the
++   *  answer, `error: <exc>` on failure; `request` the words it ran on). */
++  'voice.progress': { task_id?: string; text?: string }
++  'voice.complete': { request?: string; task_id?: string; text?: string }
+ }
+ 
+ export interface GatewayEventMap extends BackendGatewayEventMap, ClientLocalGatewayEventMap {}
+diff --git a/gateway/session_tui_side.py b/gateway/session_tui_side.py
+index 812f9781fd..0de1097ae6 100644
+--- a/gateway/session_tui_side.py
++++ b/gateway/session_tui_side.py
+@@ -1,8 +1,10 @@
+-"""Ink's ``/bg`` (``prompt.background``) and ``/btw`` (``prompt.btw``) on the shared owner.
++"""Ink's ``/bg`` (``prompt.background``) and ``/btw`` (``prompt.btw``) on the shared owner, and
++GPT-Live's voice delegations (``prompt.voice``).
+ 
+ Each verb replies ``{task_id}`` at once and the answer lands later on the parent session's event
+ stream as ``background.complete`` ``{task_id, text}`` / ``btw.complete`` ``{task_id, question,
+-text}`` (``error: <exc>`` on failure) — the sidecar's contract (``tui_gateway/methods_prompt.py``).
++text}`` / ``voice.complete`` ``{task_id, request, text}`` (``error: <exc>`` on failure) — the
++sidecar's contract (``tui_gateway/methods_prompt.py``).
+ The side agent is detached: never an admission, never a FIFO turn, never a row in the parent
+ transcript. It runs on a daemon thread
+ under the owning profile's scope and the session's frozen launch policy (cwd, terminal, model
+@@ -26,7 +28,7 @@ _RUNTIME_KEYS = ('api_key', 'base_url', 'provider', 'requested_provider', 'api_m
+ 
+ def handlers(connection):
+     return {'prompt.background': partial(background, connection), 'prompt.btw': partial(btw, connection),
+-            'preview.restart': partial(preview_restart, connection)}
++            'prompt.voice': partial(voice, connection), 'preview.restart': partial(preview_restart, connection)}
+ 
+ 
+ def _admit(connection, ref, params, prefix, required='text', optional=()):
+@@ -195,6 +197,61 @@ async def background(connection, ref, params):
+     return _spawn(authority, ref, task_id, 'background.complete', body, holder=holder)
+ 
+ 
++def _settled_history(messages):
++    """The transcript up to its last finished reply. A turn still running has its user row and
++    tool steps stored already; they are that turn's own, and a side turn that saw them would
++    take the running request as part of its own."""
++    for index in range(len(messages) - 1, -1, -1):
++        if messages[index].get('role') == 'assistant' and not messages[index].get('tool_calls'):
++            return messages[:index + 1]
++    return []
++
++
++async def voice(connection, ref, params):
++    """A GPT-Live delegation: one side agent per delegation, so voice requests run in parallel and
++    never interrupt or queue behind the session's turn or each other. It answers over the chat's
++    transcript with the spoken-delegation note, on ``auxiliary.voice_chat`` (reasoning off) like a
++    chained voice turn; each tool it starts rides ``voice.progress`` ``{task_id, text}`` so the
++    voice can tell what a running request is doing."""
++    live, policy, text, task_id = _admit(connection, ref, params, 'voice', optional=('voice_context',))
++    authority = connection.authority
++    from gateway.session_surface import admit_surface
++    # The same validation and cap a ``prompt.submit`` from the live surface gets.
++    surface = admit_surface({'surface': 'voice-live', 'voice_context': params.get('voice_context')})['surface_v1']
++    from gateway.session_local_recovery import transcript_target
++    target = transcript_target(authority, ref)
++    holder = [None]
++
++    def progress(_call_id, name, _args):
++        if name and (stream := authority.sessions.get(ref.session_id)) is not None:
++            stream.event_stream.publish(ref.session_id, {'task_id': task_id, 'text': str(name)},
++                                        event_type='voice.progress')
++
++    def body():
++        from gateway.session_surface import surface_note
++        from tui_gateway.methods_prompt import _final_response_text
++        # Fresh rows from the store, never the resident agent's live dicts: the flush stamps
++        # its history in place.
++        history = _settled_history(authority.db.get_messages_as_conversation(target) if target else [])
++        with _side_scope(authority, policy, task_id):
++            agent = holder[0] = _side_agent(authority, policy, live, task_id, tool_start_callback=progress)
++            # Consumed by this run's turn setup (agent/voice_turn_route.py, agent/turn_context.py).
++            agent._voice_turn_pending = True
++            agent._gateway_turn_context_notes = surface_note(surface, getattr(agent, 'valid_tool_names', None))
++            try:
++                result = agent.run_conversation(user_message=text, task_id=task_id,
++                                                conversation_history=history or None)
++            finally:
++                with contextlib.suppress(Exception):
++                    agent.close()
++        answer = _final_response_text(result)
++        if not answer and isinstance(result, dict) and result.get('error'):
++            raise RuntimeError(result['error'])
++        return answer
++
++    return _spawn(authority, ref, task_id, 'voice.complete', body, extra={'request': text}, holder=holder)
++
++
+ async def btw(connection, ref, params):
+     """``/btw <question>``: a side question over a snapshot of the conversation
+     (``agent/side_question.py``); the live history, FIFO and prompt cache stay untouched."""
+diff --git a/hermes_cli/web_models.py b/hermes_cli/web_models.py
+index b62e8b886c..a9c8ddbb17 100644
+--- a/hermes_cli/web_models.py
++++ b/hermes_cli/web_models.py
+@@ -250,6 +250,18 @@ class VoiceLiveSessionRequest(BaseModel):
+     sdp: str
+     history: Optional[list[dict[str, Any]]] = None
+ 
++class VoiceLiveEventRequest(BaseModel):
++    """POST /api/audio/voice-live/event: one GPT-Live delegation and what the renderer made of it
++    (``started``: a side turn or chat turn was started), or one Live data-channel error."""
++    kind: Literal["delegation", "error"]
++    delegation_id: Optional[str] = None
++    outcome: Optional[Literal["side", "turn", "stop", "stale", "failed"]] = None
++    started: Optional[bool] = None
++    task_id: Optional[str] = None
++    detail: Optional[str] = None
++    session_id: Optional[str] = None  # the Live session
++    at: Optional[str] = None  # the renderer's clock
++
+ class TTSLeaseRequest(BaseModel):
+     """POST /api/audio/tts-lease: ``lease`` names the toggle/surface holding the lease
+     (``desktop:read-aloud``, ``desktop:conversation``); ``active`` True acquires + warms, False releases."""
+diff --git a/hermes_cli/web_routers/audio.py b/hermes_cli/web_routers/audio.py
+index a9a907e385..c6d4656a4e 100644
+--- a/hermes_cli/web_routers/audio.py
++++ b/hermes_cli/web_routers/audio.py
+@@ -30,6 +30,7 @@ from hermes_cli.web_models import (
+     STTLeaseRequest,
+     TTSSpeakRequest,
+     TTSLeaseRequest,
++    VoiceLiveEventRequest,
+     VoiceLiveSessionRequest,
+ )
+ from typing import Any, Dict, Optional
+@@ -213,6 +214,25 @@ async def create_voice_live_session(payload: VoiceLiveSessionRequest, profile: O
+     return {"ok": True, **result}
+ 
+ 
++@router.post("/api/audio/voice-live/event")
++async def report_voice_live_event(payload: VoiceLiveEventRequest):
++    """One log line per GPT-Live delegation (id, renderer time, whether a turn was started) and
++    per Live data-channel error, so a stalled call shows whether GPT-Live stopped delegating or
++    the renderer dropped a delegation."""
++    def clip(value):
++        return " ".join(str(value or "-").split())[:300]
++
++    if payload.kind == "delegation":
++        _log.info("GPT-Live delegation %s at=%s session=%s started=%s outcome=%s task=%s detail=%s",
++                  clip(payload.delegation_id), clip(payload.at), clip(payload.session_id),
++                  "yes" if payload.started else "no", clip(payload.outcome), clip(payload.task_id),
++                  clip(payload.detail))
++    else:
++        _log.warning("GPT-Live error at=%s session=%s: %s", clip(payload.at), clip(payload.session_id),
++                     clip(payload.detail))
++    return {"ok": True}
++
++
+ def _elevenlabs_voice_label(voice: dict[str, Any]) -> str:
+     name = str(voice.get("name") or voice.get("voice_id") or "Voice").strip()
+     category = str(voice.get("category") or "").strip()
+diff --git a/tests/gateway/test_session_tui_side.py b/tests/gateway/test_session_tui_side.py
+index 6b8d6f9123..8a7e4e02f2 100644
+--- a/tests/gateway/test_session_tui_side.py
++++ b/tests/gateway/test_session_tui_side.py
+@@ -198,3 +198,138 @@ def test_preview_restart_history_trims_a_plain_message_list():
+     assert [m['role'] for m in trimmed] == ['user', 'assistant', 'tool']
+     assert 'reasoning' not in trimmed[1] and trimmed[2]['content'].startswith('x' * 10 + '\n... (truncated')
+     assert _preview_restart_history([]) == [] and _preview_restart_history(None) == []
++
++
++class VoiceModel(BaseHTTPRequestHandler):
++    """The chat's own turn blocks in the model until released; a voice delegation asking for a tool
++    runs ``terminal`` once and answers VOICE_DONE, any other answers VOICE_ACK."""
++
++    def log_message(self, *args):
++        pass
++
++    def do_POST(self):
++        body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
++        messages = body.get('messages') or []
++        if messages:
++            self.server.requests.append(body)
++        last = messages[-1] if messages else {}
++        user = next((m for m in reversed(messages) if m.get('role') == 'user'), {})
++        text = json.dumps(user.get('content'))
++        message, finish = {'role': 'assistant', 'content': 'VOICE_ACK'}, 'stop'
++        if 'BLOCK_MAIN' in text:
++            self.server.blocked.set()
++            self.server.release.wait(30)
++            message['content'] = 'MAIN_DONE'
++        elif last.get('role') == 'tool':
++            message['content'] = 'VOICE_DONE'
++        elif 'VOICE_TOOL' in text:
++            message = {'role': 'assistant', 'content': None, 'tool_calls': [{
++                'id': 'voice-tool', 'type': 'function', 'function': {
++                    'name': 'terminal', 'arguments': json.dumps({'command': 'printf voice', 'timeout': 5})}}]}
++            finish = 'tool_calls'
++        payload = json.dumps({'id': 'voice', 'choices': [{'index': 0, 'message': message, 'finish_reason': finish}],
++                              'usage': {'prompt_tokens': 10, 'completion_tokens': 5, 'total_tokens': 15}}).encode()
++        kind = 'application/json'
++        if body.get('stream'):
++            delta = dict(message, tool_calls=[dict(c, index=0) for c in message.get('tool_calls') or []] or None)
++            payload = ('data: ' + json.dumps({'id': 'voice', 'choices': [{'index': 0, 'delta': delta,
++                       'finish_reason': finish}]}) + '\n\ndata: [DONE]\n\n').encode()
++            kind = 'text/event-stream'
++        try:
++            self.send_response(200)
++            self.send_header('Content-Type', kind)
++            self.send_header('Content-Length', str(len(payload)))
++            self.end_headers()
++            self.wfile.write(payload)
++        except (BrokenPipeError, ConnectionResetError):
++            pass
++
++
++@pytest.mark.platforms("linux")
++def test_voice_delegations_run_in_parallel_beside_a_running_turn_on_the_voice_route(tmp_path):
++    """GPT-Live delegations (``prompt.voice``) are side turns: two of them finish while the chat's
++    own turn is still running, neither interrupts it, each answers its own task, tools report as
++    ``voice.progress``, and they run on ``auxiliary.voice_chat`` with the spoken-delegation note and
++    the chat's transcript."""
++    from pathlib import Path
++
++    from tests.gateway.fixtures.local_recovery_probe import child_env, daemon
++    from tools.voice_live import VOICE_LIVE_TURN_NOTE
++
++    root = Path(__file__).resolve().parents[2]
++    home, user = tmp_path / 'state', tmp_path / 'user'
++    home.mkdir(mode=0o700)
++    user.mkdir()
++    model = ThreadingHTTPServer(('127.0.0.1', 0), VoiceModel)
++    model.requests = []
++    model.blocked, model.release = threading.Event(), threading.Event()
++    thread = threading.Thread(target=model.serve_forever, daemon=True)
++    thread.start()
++    base = f'http://127.0.0.1:{model.server_port}/v1'
++    (home / 'config.yaml').write_text(json.dumps({
++        'gateway': {'multiplex_profiles': False},
++        'model': {'provider': 'custom', 'default': 'main-model', 'base_url': base},
++        'auxiliary': {'title_generation': {'enabled': False}, 'voice_chat': {
++            'provider': 'custom', 'model': 'voice-model', 'base_url': base, 'api_key': 'loopback-only'}},
++        'model_catalog': {'enabled': False},
++        'models_dev': {'url': base.removesuffix('/v1') + '/models-dev-offline'},
++    }))
++    env = child_env() | dict(HOME=str(user), USERPROFILE=str(user), HERMES_HOME=str(home), PYTHONPATH=str(root),
++                             OPENAI_API_KEY='loopback-only', OPENAI_BASE_URL=base, PYTHONUNBUFFERED='1')
++
++    async def probe(desc):
++        async with websocket(home, desc) as ws:
++            sid = (await rpc(ws, 'session.create', request_id='voice', source='tui',
++                             toolsets=['terminal']))['result']['session_id']
++            await rpc(ws, 'prompt.submit', session_id=sid, input_id='warm', text='WARM_TURN')
++            await settled(home)
++            await rpc(ws, 'prompt.submit', session_id=sid, input_id='main', text='BLOCK_MAIN')
++            assert await asyncio.to_thread(model.blocked.wait, 30), 'the chat turn never reached the model'
++            calls = {'quick': {'text': 'VOICE_QUICK', 'voice_context': 'User: UNIQUE_SPOKEN_CONTEXT'},
++                     'tool': {'text': 'VOICE_TOOL'}}
++            for name, params in calls.items():
++                await ws.send(json.dumps({'jsonrpc': '2.0', 'id': name, 'method': 'prompt.voice',
++                                          'params': {'session_id': sid, **params}}))
++            tasks, events = {}, []
++            async with asyncio.timeout(90):
++                while len(tasks) < 2 or sum(e['type'] == 'voice.complete' for e in events) < 2:
++                    frame = json.loads(await ws.recv())
++                    if frame.get('id') in calls:
++                        tasks[frame['id']] = frame.get('result', {}).get('task_id', '')
++                        assert tasks[frame['id']].startswith('voice_'), frame
++                    elif frame.get('method') == 'event' and frame['params']['type'].startswith('voice.'):
++                        events.append(frame['params'])
++            # Both answered while the chat's own turn is still blocked in the model.
++            assert admissions(home)[-1][1] != 'terminal', admissions(home)
++            done = {e['payload']['task_id']: e['payload'] for e in events if e['type'] == 'voice.complete'}
++            assert done[tasks['quick']] == {'task_id': tasks['quick'], 'request': 'VOICE_QUICK', 'text': 'VOICE_ACK'}
++            assert done[tasks['tool']] == {'task_id': tasks['tool'], 'request': 'VOICE_TOOL', 'text': 'VOICE_DONE'}
++            progress = [e['payload'] for e in events if e['type'] == 'voice.progress']
++            assert progress == [{'task_id': tasks['tool'], 'text': 'terminal'}], events
++            assert all(e['session_id'] == sid for e in events)
++            model.release.set()
++            await settled(home)
++            refused = await rpc(ws, 'prompt.voice', session_id=sid, text='x', voice_ctx='typo')
++            assert refused.get('error', {}).get('message') == 'invalid_params', refused
++            return (await rpc(ws, 'session.resume', session_id=sid))['result']['messages']
++
++    try:
++        with daemon(root, home, env, barrier=False) as (_proc, desc):
++            transcript = asyncio.run(probe(desc))
++    finally:
++        model.release.set()
++        model.shutdown()
++        model.server_close()
++        thread.join(timeout=5)
++
++    # The chat's turn was neither interrupted nor joined by the delegations: its transcript is its own.
++    assert [r[0] for r in admissions(home)] == ['warm', 'main']
++    rows = json.dumps(transcript)
++    assert 'MAIN_DONE' in rows and not any(word in rows for word in ('VOICE_QUICK', 'VOICE_TOOL', 'VOICE_DONE'))
++    voice = [r for r in model.requests if 'VOICE_QUICK' in json.dumps(r['messages'][-1])]
++    assert voice and voice[0]['model'] == 'voice-model', [r['model'] for r in model.requests]
++    spoken = json.dumps(voice[0]['messages'])
++    assert json.dumps(VOICE_LIVE_TURN_NOTE)[1:-1] in spoken and 'UNIQUE_SPOKEN_CONTEXT' in spoken
++    assert 'WARM_TURN' in spoken, 'the delegation answers over the chat transcript'
++    # The running turn's own request stays out of the delegations' context.
++    assert {r['model'] for r in model.requests if 'BLOCK_MAIN' in json.dumps(r['messages'])} == {'main-model'}
+diff --git a/tests/hermes_cli/serve_handler_ledger.json b/tests/hermes_cli/serve_handler_ledger.json
+index 7c9da0f6bf..fa96a7da2a 100644
+--- a/tests/hermes_cli/serve_handler_ledger.json
++++ b/tests/hermes_cli/serve_handler_ledger.json
+@@ -2,10 +2,10 @@
+  "counts": {
+   "http": {
+    "keep-host-wide": 1,
+-   "undecided": 344
++   "undecided": 345
+   },
+   "rpc": {
+-   "authority": 108,
++   "authority": 109,
+    "keep-host-wide": 1,
+    "undecided": 182
+   },
+@@ -210,6 +210,7 @@
+   {"current_path": "hermes_cli.web_routers.audio:stt_lease", "decision": "undecided", "handler": "POST /api/audio/stt-lease", "kind": "http", "ref": ""},
+   {"current_path": "hermes_cli.web_routers.audio:transcribe_audio_upload", "decision": "undecided", "handler": "POST /api/audio/transcribe", "kind": "http", "ref": ""},
+   {"current_path": "hermes_cli.web_routers.audio:tts_lease", "decision": "undecided", "handler": "POST /api/audio/tts-lease", "kind": "http", "ref": ""},
++  {"current_path": "hermes_cli.web_routers.audio:report_voice_live_event", "decision": "undecided", "handler": "POST /api/audio/voice-live/event", "kind": "http", "ref": ""},
+   {"current_path": "hermes_cli.web_routers.audio:create_voice_live_session", "decision": "undecided", "handler": "POST /api/audio/voice-live/session", "kind": "http", "ref": ""},
+   {"current_path": "hermes_cli.dashboard_auth.routes:api_auth_ws_ticket", "decision": "undecided", "handler": "POST /api/auth/ws-ticket", "kind": "http", "ref": ""},
+   {"current_path": "hermes_cli.web_routers.uploads:upload_chat_file; surface: browser_files", "decision": "undecided", "handler": "POST /api/chat/file-upload", "kind": "http", "ref": ""},
+@@ -562,6 +563,7 @@
+   {"current_path": "authority; standalone: unknown method", "decision": "authority", "handler": "prompt.resolve_unknown", "kind": "rpc", "ref": ""},
+   {"current_path": "authority; standalone: unknown method", "decision": "authority", "handler": "prompt.steer_queued", "kind": "rpc", "ref": ""},
+   {"current_path": "authority; standalone: legacy server.dispatch", "decision": "authority", "handler": "prompt.submit", "kind": "rpc", "ref": ""},
++  {"current_path": "authority; standalone: unknown method", "decision": "authority", "handler": "prompt.voice", "kind": "rpc", "ref": ""},
+   {"current_path": "authority; standalone: legacy server.dispatch", "decision": "authority", "handler": "reload.env", "kind": "rpc", "ref": ""},
+   {"current_path": "authority; standalone: legacy server.dispatch", "decision": "authority", "handler": "reload.mcp", "kind": "rpc", "ref": ""},
+   {"current_path": "legacy fallback; standalone: legacy server.dispatch", "decision": "undecided", "handler": "request.answer", "kind": "rpc", "ref": "D3"},
+diff --git a/tui_gateway/contracts/canonical.py b/tui_gateway/contracts/canonical.py
+index 90295a8a14..98e0eb78f2 100644
+--- a/tui_gateway/contracts/canonical.py
++++ b/tui_gateway/contracts/canonical.py
+@@ -19,7 +19,7 @@ from .events import SkinPayload
+ from .groups_bot_relay import (
+     GroupsPeerInviteResult, GroupsPeerRegisterResult, GroupsPeerRevokeResult, RoomParams, RoomTaskReceipt,
+ )
+-from .prompt_voice import ClarifyLockParams, ClarifyLockResult
++from .prompt_voice import ClarifyLockParams, ClarifyLockResult, SideAgentParams, TaskIdResult
+ from .registry import canonical_method, canonical_namespace, method
+ 
+ # ── admissions ────────────────────────────────────────────────────────────────────────────────
+@@ -80,6 +80,16 @@ canonical_method("prompt.resolve_unknown", params=PromptResolveUnknownParams, re
+                      "Never requeues the lost input.")
+ 
+ 
++class PromptVoiceParams(SideAgentParams):
++    voice_context: str | None = None  # the recent spoken exchange, model input only
++
++
++canonical_method("prompt.voice", params=PromptVoiceParams, result=TaskIdResult,
++                 doc="Run a GPT-Live delegation on its own side agent (auxiliary.voice_chat route), in "
++                     "parallel with the session's turn and other delegations; tools it starts arrive as "
++                     "voice.progress, the answer as voice.complete.")
++
++
+ # ── session ───────────────────────────────────────────────────────────────────────────────────
+ 
+ 
+diff --git a/website/docs/user-guide/features/voice-mode.md b/website/docs/user-guide/features/voice-mode.md
+index 003c45f783..d7efaebe51 100644
+--- a/website/docs/user-guide/features/voice-mode.md
++++ b/website/docs/user-guide/features/voice-mode.md
+@@ -237,7 +237,9 @@ voice:
+ 
+ Requirements: an OpenAI API key (`OPENAI_API_KEY`, `VOICE_TOOLS_OPENAI_KEY`, or `voice.gpt_live.api_key`). The voice layer is billed by OpenAI at **$0.05 per minute of session time** (idle time counts); the Hermes turn is billed on its own provider as always. The mode is also in Settings → Voice → *Voice Chat Mode*.
+ 
+-How it works: pressing the voice button opens a WebRTC session from the desktop to GPT-Live; the desktop only ever receives a session id and an SDP answer — the key stays on the gateway host, which performs the session creation (`POST /api/audio/voice-live/session`). Each `session.delegation.created` becomes a normal turn on the open chat (the bubble shows what you said; the recent spoken exchange rides the model input as a per-turn note, never the system prompt, so the reply is speakable prose). Tool activity is fed to the voice as quiet context ("Hermes is working: terminal") so it can tell you what is happening if you ask; the final answer is streamed back sentence by sentence. Saying the stop phrase ends the conversation. If `gpt-live` is selected but no key resolves, the button falls back to the chained mode with a notice.
++How it works: pressing the voice button opens a WebRTC session from the desktop to GPT-Live; the desktop only ever receives a session id and an SDP answer — the key stays on the gateway host, which performs the session creation (`POST /api/audio/voice-live/session`). On a shared gateway (Webapp, Desktop on the gateway) each `session.delegation.created` runs as its own side turn (`prompt.voice`, the `/background` machinery) over the open chat's transcript: every request runs at once, none waits behind or interrupts another or the chat's own turn, and each answer goes back to the voice for exactly its delegation. The recent spoken exchange rides the model input as a per-turn note, so the reply is speakable prose. Tool activity is fed to the voice per delegation as quiet context ("Hermes is working: terminal") so it can tell you what a running request is doing if you ask. A request without a result after 2 seconds is announced as continuing in the background and the conversation goes on; its result, error or question is spoken when it lands (a quick answer just follows a moment later), and stays in the chat as a `[voice "…"]` line. A chat without a session yet, or a gateway without `prompt.voice`, runs the delegation as a normal turn on the open chat instead (the bubble shows what you said; a newer delegation interrupts it). Saying the stop phrase ends the conversation. If `gpt-live` is selected but no key resolves, the button falls back to the chained mode with a notice.
++
++Diagnostics: the app reports every delegation and every error from the GPT-Live data channel to the gateway (`POST /api/audio/voice-live/event`), which logs one line each (`agent.log`): `GPT-Live delegation <id> at=<app time> session=<live session> started=yes|no outcome=side|turn|stop|stale|failed task=<task id> detail=…`, or `GPT-Live error at=… session=…: <code>: <message>` (a closed session included). When a call stalls, no delegation line means GPT-Live never delegated; `started=no` means the app did not start a turn for it.
+ 
+ Not supported in this mode: the Nous-managed audio proxy (direct key only), the CLI/TUI (`/voice` keeps the chained loop), and the `tts` tool (it keeps using `tts.provider`).
+ 
+@@ -255,9 +257,9 @@ auxiliary:
+ 
+ Reasoning is off on voice turns by default, also when the slot is left on `auto` and the session's model answers. A model that cannot switch reasoning off (gpt-6-astra, mandatory-thinking Claude, routes whose catalog marks it mandatory) gets its lowest accepted level instead, and a route that rejects the disable at runtime is remembered for the next voice turn. Set any level, or `""` to use the session's effort.
+ 
+-It applies to every chained voice turn: CLI and TUI voice mode, the Desktop voice conversation, and voice notes on messaging platforms. The voice turn has the full toolset; only the model answering it changes. The next typed message goes back to the session's model, and so do memory and skill reviews after the turn. Usage is recorded under the `voice_chat` task, so the session keeps the model you picked as its own.
++It applies to every voice turn: CLI and TUI voice mode, the Desktop voice conversation, GPT-Live delegations, and voice notes on messaging platforms. The voice turn has the full toolset; only the model answering it changes. The next typed message goes back to the session's model, and so do memory and skill reviews after the turn. Usage is recorded under the `voice_chat` task, so the session keeps the model you picked as its own.
+ 
+-The voice model never forces a compaction: when the conversation is already larger than its context window, that turn runs on the session's model and a one-time notice says so. GPT-Live voice chat ignores this slot, because there the voice layer already is the fast model and delegates real work to the session's model.
++The voice model never forces a compaction: when the conversation is already larger than its context window, that turn runs on the session's model and a one-time notice says so.
+ 
+ ### Barge-in
+ 
+diff --git a/apps/desktop/src/store/voice-tasks.ts b/apps/desktop/src/store/voice-tasks.ts
+new file mode 100644
+index 0000000000..8cd35c89f4
+--- /dev/null
++++ b/apps/desktop/src/store/voice-tasks.ts
+@@ -0,0 +1,28 @@
++/**
++ * GPT-Live delegations that run as side turns (`prompt.voice`,
++ * gateway/session_tui_side.py) report back on the session's event stream:
++ * `voice.progress` for each tool the side agent starts, `voice.complete` with
++ * its answer. The gateway-event dispatcher publishes them here; the live
++ * conversation hook matches them to its delegations by task id.
++ */
++export interface VoiceTaskEvent {
++  kind: 'complete' | 'progress'
++  taskId: string
++  text: string
++}
++
++const listeners = new Set<(event: VoiceTaskEvent) => void>()
++
++export function publishVoiceTaskEvent(event: VoiceTaskEvent): void {
++  for (const listener of listeners) {
++    listener(event)
++  }
++}
++
++export function onVoiceTaskEvent(listener: (event: VoiceTaskEvent) => void): () => void {
++  listeners.add(listener)
++
++  return () => {
++    listeners.delete(listener)
++  }
++}
+diff --git a/apps/desktop/src/app/session/hooks/use-message-stream/voice-task-events.test.tsx b/apps/desktop/src/app/session/hooks/use-message-stream/voice-task-events.test.tsx
+new file mode 100644
+index 0000000000..94109e4030
+--- /dev/null
++++ b/apps/desktop/src/app/session/hooks/use-message-stream/voice-task-events.test.tsx
+@@ -0,0 +1,48 @@
++import type { GatewayEvent } from '@hermes/shared'
++import { act, cleanup } from '@testing-library/react'
++import { afterEach, beforeEach, describe, expect, it } from 'vitest'
++
++import { onVoiceTaskEvent, type VoiceTaskEvent } from '@/store/voice-tasks'
++
++import { type MessageStreamHarness, renderMessageStream } from './test-harness'
++
++const SID = 'session-1'
++
++let stream: MessageStreamHarness
++let seen: VoiceTaskEvent[]
++let stop: () => void
++
++function emit(type: GatewayEvent['type'], payload: GatewayEvent['payload'] = {}) {
++  act(() => stream.handleEvent({ payload, session_id: SID, type }))
++}
++
++describe('voice.progress / voice.complete events', () => {
++  beforeEach(() => {
++    stream = renderMessageStream(SID)
++    seen = []
++    stop = onVoiceTaskEvent(event => seen.push(event))
++  })
++
++  afterEach(() => {
++    stop()
++    cleanup()
++  })
++
++  // A GPT-Live delegation's side turn (prompt.voice) writes no row into the
++  // chat: its answer lands as a system line, and both events reach the live
++  // conversation, which speaks them for their delegation.
++  it('keeps the answer in the chat and hands progress and answer to the live voice', () => {
++    emit('voice.progress', { task_id: 'voice_1', text: 'terminal' })
++
++    expect(stream.state(SID).messages).toHaveLength(0)
++
++    emit('voice.complete', { request: 'mark it as read', task_id: 'voice_1', text: 'Marked as read.' })
++
++    expect(stream.state(SID).messages.at(-1)?.id).toBe('voice-complete-voice_1')
++    expect(stream.text()).toBe('[voice "mark it as read"]\nMarked as read.')
++    expect(seen).toEqual([
++      { kind: 'progress', taskId: 'voice_1', text: 'terminal' },
++      { kind: 'complete', taskId: 'voice_1', text: 'Marked as read.' }
++    ])
++  })
++})
+diff --git a/tests/hermes_cli/test_voice_live_event_log.py b/tests/hermes_cli/test_voice_live_event_log.py
+new file mode 100644
+index 0000000000..f0b7aa8437
+--- /dev/null
++++ b/tests/hermes_cli/test_voice_live_event_log.py
+@@ -0,0 +1,51 @@
++"""``POST /api/audio/voice-live/event``: the renderer reports every GPT-Live delegation and every
++Live data-channel error, and the gateway logs one line each, so a stalled call can be told apart:
++GPT-Live stopped delegating (no line) or the renderer dropped the delegation (``started=no``)."""
++import logging
++
++import pytest
++from starlette.testclient import TestClient
++
++_TOKEN = "b" * 43
++
++
++@pytest.fixture
++def client(monkeypatch):
++    from hermes_cli import web_server
++
++    monkeypatch.setattr(web_server.app.state, "bound_host", "localhost", raising=False)
++    monkeypatch.setattr(web_server.app.state, "auth_required", False, raising=False)
++    monkeypatch.setattr(web_server, "_SESSION_TOKEN", _TOKEN)
++    return TestClient(web_server.app, base_url="http://localhost", headers={"X-Hermes-Session-Token": _TOKEN})
++
++
++def _post(client, body):
++    response = client.post("/api/audio/voice-live/event", json=body)
++    assert response.status_code == 200, response.text
++    return response
++
++
++def test_one_log_line_per_delegation_and_per_error(client, caplog):
++    caplog.set_level(logging.INFO, logger="hermes_cli.web_server")
++    _post(client, {"kind": "delegation", "delegation_id": "item_A", "outcome": "side", "started": True,
++                   "task_id": "voice_1a2b3c", "session_id": "live_1", "at": "2026-12-02T16:54:01.000Z"})
++    _post(client, {"kind": "delegation", "delegation_id": "item_B", "outcome": "failed", "started": False,
++                   "detail": "permission_denied\nsecond line", "at": "2026-12-02T16:54:02.000Z"})
++    _post(client, {"kind": "error", "detail": "session closed: connection_lost", "session_id": "live_1",
++                   "at": "2026-12-02T16:54:03.000Z"})
++
++    lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("GPT-Live ")]
++    assert lines == [
++        "GPT-Live delegation item_A at=2026-12-02T16:54:01.000Z session=live_1 started=yes outcome=side "
++        "task=voice_1a2b3c detail=-",
++        "GPT-Live delegation item_B at=2026-12-02T16:54:02.000Z session=- started=no outcome=failed "
++        "task=- detail=permission_denied second line",
++        "GPT-Live error at=2026-12-02T16:54:03.000Z session=live_1: session closed: connection_lost",
++    ]
++
++
++def test_a_malformed_report_is_refused_without_a_log_line(client, caplog):
++    caplog.set_level(logging.INFO, logger="hermes_cli.web_server")
++    response = client.post("/api/audio/voice-live/event", json={"kind": "delegation", "outcome": "maybe"})
++    assert response.status_code == 422
++    assert not [r for r in caplog.records if r.getMessage().startswith("GPT-Live ")]

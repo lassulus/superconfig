@@ -31,6 +31,7 @@ let
                   patches = (old.patches or [ ]) ++ [
                     ./hermes-cron-matrix-dm-seed.patch
                     ./hermes-oauth-alias-bridge-args.patch
+                    (voicePatch "wheel" "^b/(agent|gateway|hermes_cli|tui_gateway)/")
                   ];
                 });
               }
@@ -38,16 +39,52 @@ let
         };
     };
 
+  # The Webapp bundle (hermes-webapp) is its own derivation, which the package
+  # builds with its callPackage argument from nix/webapp.nix: patch it there.
+  patchHermesWebapp =
+    callPackage: fn: args:
+    let
+      drv = callPackage fn args;
+    in
+    if builtins.isPath fn && baseNameOf fn == "webapp.nix" then
+      drv.overrideAttrs (old: {
+        patches = (old.patches or [ ]) ++ [ (voicePatch "webapp" "^b/apps/") ];
+      })
+    else
+      drv;
+
+  # One change on the hermes tree, tests and docs included; the wheel takes
+  # its Python files and the Webapp its renderer files (by the b/ path of
+  # each `diff --git` header). Neither source has the test files.
+  voicePatch =
+    part: pathRegex:
+    pkgs.runCommand "hermes-voice-parallel-turns-${part}.patch" { } ''
+      awk '/^diff --git /{keep = $4 ~ "${pathRegex}" && $4 !~ "[.]test[.]"} keep' \
+        ${./hermes-voice-parallel-turns.patch} > $out
+    '';
+
   # Matrix DM cron briefs are seeded under the group session key, so the
   # in-thread reply never sees the brief (hermes-agent#141429); drop once
   # upstream fixes #141429.
   # On Anthropic OAuth the tool catalog names session_search by its wire
   # alias chat_history_lookup, which tool_describe/tool_call did not map
   # back (local fix, not upstream).
+  # GPT-Live voice chat in the Webapp ran each delegation as a turn on the
+  # open chat, on the session's model (Opus): one-word requests took 4-15 s,
+  # a new delegation interrupted the running one ("Operation interrupted",
+  # its answer lost), and a minute of browser work held up the conversation.
+  # Each delegation now runs as its own side agent (prompt.voice, the /bg
+  # machinery) on auxiliary.voice_chat with reasoning off, in parallel with
+  # the chat and with each other; after 2 s the voice says it continues in
+  # the background and speaks the result, error or question when it lands.
+  # Every delegation (with whether a turn was started) and every Live
+  # data-channel error gets one line in the gateway's log, so a stalled call
+  # can be diagnosed (local, not upstream).
   package =
     self.inputs.hermes-agent.packages.${pkgs.stdenv.hostPlatform.system}.default.override
       (old: {
         uv2nix = patchHermesWheel old.uv2nix;
+        callPackage = patchHermesWebapp old.callPackage;
       });
 
   # The gateway exits 1 on any SIGTERM it was not told about beforehand, so
