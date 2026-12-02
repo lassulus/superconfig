@@ -1,4 +1,4 @@
-{ pkgs, self, ... }:
+{ pkgs, ... }:
 let
   model = pkgs.runCommand "model" { } ''
     mkdir -p $out
@@ -31,7 +31,7 @@ let
       fi
       filename=$(printf '%04d' $offset).wav
       echo "$line" |
-        ${self.packages.${pkgs.stdenv.hostPlatform.system}.piper-tts}/bin/piper \
+        ${pkgs.piper-tts}/bin/piper \
           --model ${model}/model.onnx \
           -s "$SPEAKER" \
           -f "$OUTPUT"/"$filename" >/dev/null
