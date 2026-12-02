@@ -5,43 +5,6 @@
   ...
 }:
 let
-  # Pinned Piper voice for the bot's spoken replies. Single-speaker on purpose:
-  # the radio's libritts-high (configs/services/radio/tts.nix) is multi-speaker
-  # and needs an -s speaker id per call.
-  piperVoice = pkgs.runCommand "piper-voice-en_US-amy-medium" { } ''
-    mkdir -p $out
-    ln -s ${
-      pkgs.fetchurl {
-        url = "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/amy/medium/en_US-amy-medium.onnx?download=true";
-        hash = "sha256-s6bke1e4x/vmoM4lGBYaUPWanN2KUINcAssCvdYgbBg=";
-      }
-    } $out/model.onnx
-    ln -s ${
-      pkgs.fetchurl {
-        url = "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/amy/medium/en_US-amy-medium.onnx.json?download=true";
-        hash = "sha256-laI+tNQpCdON9zu5rH9F9Zfb/N4tG/lSb96vVGaXfXc=";
-      }
-    } $out/model.onnx.json
-  '';
-
-  # TTS backend for the gateway, wired as a `type: command` provider below.
-  #
-  # Hermes's built-in `tts.provider = "piper"` cannot work on this deployment:
-  # it imports the `piper` Python module, which is in neither the sealed uv2nix
-  # venv nor tools/lazy_deps.py's install allowlist, and the venv is a
-  # read-only store path — so its lazy `pip install` has nowhere to land. Same
-  # for the upstream default "edge" (lazy edge-tts). A command provider calls
-  # nixpkgs' piper instead: no runtime pip, no runtime voice download.
-  #
-  # Contract: hermes writes the reply text to $1 and expects audio at $2.
-  slopulus-tts = pkgs.writeShellApplication {
-    name = "slopulus-tts";
-    runtimeInputs = [ self.packages.${pkgs.stdenv.hostPlatform.system}.piper-tts ];
-    text = ''
-      piper --model ${piperVoice}/model.onnx --output-file "$2" < "$1"
-    '';
-  };
-
   # The gateway's webhook platform (settings.platforms.webhook below),
   # loopback only.
   webhookPort = config.lass.servicePorts.hermes-webhook;
@@ -129,11 +92,9 @@ in
     # user's profile. Auth is separate (run `claude` once as the hermes user).
     extraPackages = [
       self.legacyPackages.${pkgs.system}.llm.claude-code
-      # Voice both ways: the Matrix adapter shells out to ffmpeg to transcode
-      # piper's WAV to Ogg/Opus (native MSC3245 voice bubbles in Element) and
-      # to ffprobe for the duration + waveform metadata those bubbles carry.
+      # Voice notes: STT transcodes them with ffmpeg
+      # (tools/transcription_audio.py in hermes-agent).
       pkgs.ffmpeg
-      slopulus-tts
       # CalDAV (calendar skill below) is plain HTTP; curl is not otherwise on
       # the gateway PATH.
       pkgs.curl
@@ -259,22 +220,13 @@ in
       };
     };
 
-    # Voice out. `voice_compatible` is the opt-in that makes the gateway treat
-    # this provider's output as a voice message (Opus-transcoding it on the
-    # way) rather than a file attachment, so replies land as playable bubbles.
-    settings.tts = {
-      provider = "piper-local";
-      providers.piper-local = {
-        type = "command";
-        command = "${slopulus-tts}/bin/slopulus-tts {input_path} {output_path}";
-        output_format = "wav";
-        voice_compatible = true;
-      };
-    };
-
-    # Text replies only: live voice moved to slopulus-voice (assist.lassul.us,
-    # slopulus-voice.nix). Voice notes still reach the agent through STT, and
-    # `/voice tts` in a chat still turns spoken replies on there.
+    # No spoken replies; live voice is slopulus-voice (assist.lassul.us,
+    # slopulus-voice.nix), voice notes still reach the agent through STT.
+    # Without a tts section hermes falls back to its default provider "edge",
+    # whose edge-tts ships in the venv and would send the text to Microsoft,
+    # so the text_to_speech tool is off and the gateway never speaks on its
+    # own.
+    settings.agent.disabled_toolsets = [ "tts" ];
     settings.voice.auto_tts = false;
 
     # In rooms Hermes requires an @mention by default; DMs always respond.
