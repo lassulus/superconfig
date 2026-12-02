@@ -31,9 +31,18 @@ let
         exit 2
       fi
       secret=$(sed -n 's/^WEBHOOK_SECRET=//p' "''${HERMES_HOME:-/var/lib/hermes/.hermes}/.env")
+      # Reply into the current chat only from Matrix sessions; any other
+      # session (desktop, voice) has a chat id the Matrix adapter cannot
+      # send to, so it falls back to the home room.
+      chat_id=""
+      thread_id=""
+      if [ "''${HERMES_SESSION_PLATFORM:-}" = matrix ]; then
+        chat_id=''${HERMES_SESSION_CHAT_ID:-}
+        thread_id=''${HERMES_SESSION_THREAD_ID:-}
+      fi
       body=$(jq -cn --arg text "$*" \
-        --arg chat_id "''${HERMES_SESSION_CHAT_ID:-}" \
-        --arg thread_id "''${HERMES_SESSION_THREAD_ID:-}" \
+        --arg chat_id "$chat_id" \
+        --arg thread_id "$thread_id" \
         '{text: $text, chat_id: $chat_id, thread_id: $thread_id}')
       stamp=$(date +%s)
       signature=$(printf '%s.%s' "$stamp" "$body" | openssl dgst -sha256 -hmac "$secret" -r | cut -d' ' -f1)
