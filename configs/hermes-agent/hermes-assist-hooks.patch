@@ -1,0 +1,281 @@
+Subject: [PATCH] feat(voice-live): hooks for the Assist Android app
+
+Against lassulus/hermes-agent 59e85f91d9d7a899cf2a7f9322c0a90859667080 with
+hermes-voice-parallel-turns.patch applied.
+
+The Assist app (superconfig tools/assist) hosts the Webapp in a WebView and
+injects `window.Assist`; in a normal browser it is absent and all of this is
+a no-op.
+
+- lib/assist.ts: the bridge's types and onAssistAutostart(): Assist.autostart()
+  (true once after the assist gesture), window.assistAutostart, or the
+  assistautostart event while loaded asks for a call.
+- use-voice-live-conversation: a GPT-Live conversation's start calls
+  Assist.callStarted() (the app holds a foreground service), its end
+  Assist.callEnded(); an idle composer's unmount does not.
+- use-composer-voice: the main composer starts the voice conversation on an
+  autostart, as the voice button does, after refreshing the voice status so
+  the GPT-Live engine is picked on a fresh page.
+---
+diff --git a/apps/desktop/src/app/chat/composer/hooks/use-composer-voice.ts b/apps/desktop/src/app/chat/composer/hooks/use-composer-voice.ts
+index e4863862ed..6b64f10f86 100644
+--- a/apps/desktop/src/app/chat/composer/hooks/use-composer-voice.ts
++++ b/apps/desktop/src/app/chat/composer/hooks/use-composer-voice.ts
+@@ -5,6 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
+ 
+ import type { HermesGateway } from '@/hermes'
+ import { useI18n } from '@/i18n'
++import { onAssistAutostart } from '@/lib/assist'
+ import { chatMessageText, collectUnspokenTurnSpeech, lastTextPartText } from '@/lib/chat-messages'
+ import { isMissingRpcMethod } from '@/lib/gateway-rpc'
+ import { triggerHaptic } from '@/lib/haptics'
+@@ -17,7 +18,11 @@ import {
+ import { CONVERSATION_LEASE, READ_ALOUD_LEASE, syncTtsLease } from '@/lib/tts-lease'
+ import { toLiveHistory } from '@/lib/voice-live'
+ import { clearWakeIndicator, syncWakeIndicatorWithVoice } from '@/lib/wake-indicator'
+-import { $voiceConversationStartRequest, takeVoiceConversationStart } from '@/store/composer'
++import {
++  $voiceConversationStartRequest,
++  requestVoiceConversationStart,
++  takeVoiceConversationStart
++} from '@/store/composer'
+ import { resetBrowseState } from '@/store/composer-input-history'
+ import { recordFeatureUse } from '@/store/desktop-metrics'
+ import { $gateway } from '@/store/gateway'
+@@ -381,6 +386,21 @@ export function useComposerVoice({
+     }
+   }, [activateConversation, disabled, target, voiceConversationActive, voiceStartRequest])
+ 
++  // The Assist app's assist gesture: a call as if the voice button was pressed,
++  // once the voice status picks GPT-Live (the page may have just loaded).
++  useEffect(
++    () =>
++      target === 'main'
++        ? onAssistAutostart(
++            () =>
++              void refreshVoiceLiveStatus()
++                .catch(() => undefined)
++                .finally(requestVoiceConversationStart)
++          )
++        : undefined,
++    [target]
++  )
++
+   const resumeWakeIfPaused = useCallback(() => {
+     if (!wakePausedRef.current) {
+       return
+diff --git a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.assist.test.tsx b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.assist.test.tsx
+new file mode 100644
+index 0000000000..73d721d4f0
+--- /dev/null
++++ b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.assist.test.tsx
+@@ -0,0 +1,131 @@
++// @vitest-environment jsdom
++import { act, cleanup, renderHook } from '@testing-library/react'
++import { afterEach, describe, expect, it, vi } from 'vitest'
++
++import { onAssistAutostart } from '@/lib/assist'
++
++import { useVoiceLiveConversation } from './use-voice-live-conversation'
++
++// The Assist Android app keeps a GPT-Live call alive in the background while
++// the Webapp tells it one runs, and starts one from the phone's assist gesture.
++
++vi.mock('@/lib/voice-live', async importOriginal => ({
++  ...((await importOriginal()) as Record<string, unknown>),
++  VoiceLiveSession: class {
++    close = vi.fn()
++    async start(): Promise<void> {}
++  }
++}))
++
++vi.mock('@/store/notifications', () => ({ notify: vi.fn(), notifyError: vi.fn() }))
++
++function installApp(autostart = false) {
++  const app = { autostart: vi.fn(() => autostart), callEnded: vi.fn(), callStarted: vi.fn() }
++  window.Assist = app
++
++  return app
++}
++
++afterEach(() => {
++  cleanup()
++  delete window.Assist
++  delete window.assistAutostart
++})
++
++function mountLive(enabled: boolean) {
++  return renderHook(
++    props =>
++      useVoiceLiveConversation({
++        busy: false,
++        consumePendingResponse: vi.fn(),
++        enabled: props.enabled,
++        onSubmit: vi.fn(),
++        pendingResponse: () => null,
++        seedHistory: () => []
++      }),
++    { initialProps: { enabled } }
++  )
++}
++
++describe('useVoiceLiveConversation — Assist app call', () => {
++  it('tells the app when the conversation starts and ends', async () => {
++    const app = installApp()
++    const hook = mountLive(false)
++
++    await act(async () => hook.rerender({ enabled: true }))
++    expect(app.callStarted).toHaveBeenCalledTimes(1)
++    expect(app.callEnded).not.toHaveBeenCalled()
++
++    await act(async () => hook.rerender({ enabled: false }))
++    expect(app.callEnded).toHaveBeenCalledTimes(1)
++
++    hook.unmount()
++    expect(app.callEnded).toHaveBeenCalledTimes(1)
++  })
++
++  it('does not end the app call when an idle composer unmounts', () => {
++    const app = installApp()
++
++    mountLive(false).unmount()
++
++    expect(app.callEnded).not.toHaveBeenCalled()
++  })
++
++  it('runs in a normal browser without the app', async () => {
++    const hook = mountLive(false)
++
++    await act(async () => hook.rerender({ enabled: true }))
++    await act(async () => hook.rerender({ enabled: false }))
++
++    expect(hook.result.current.status).toBe('idle')
++  })
++})
++
++describe('onAssistAutostart', () => {
++  it('starts once when the app was opened by the assist gesture', () => {
++    const app = installApp(true)
++    const start = vi.fn()
++
++    onAssistAutostart(start)()
++
++    expect(app.autostart).toHaveBeenCalled()
++    expect(start).toHaveBeenCalledTimes(1)
++  })
++
++  it('starts on the assistautostart event while loaded, once per event', () => {
++    installApp()
++    const start = vi.fn()
++    const stop = onAssistAutostart(start)
++
++    expect(start).not.toHaveBeenCalled()
++
++    window.assistAutostart = true
++    window.dispatchEvent(new Event('assistautostart'))
++    window.dispatchEvent(new Event('assistautostart'))
++    expect(start).toHaveBeenCalledTimes(1)
++
++    stop()
++    window.assistAutostart = true
++    window.dispatchEvent(new Event('assistautostart'))
++    expect(start).toHaveBeenCalledTimes(1)
++  })
++
++  it('takes a flag set before the page loaded', () => {
++    window.assistAutostart = true
++    const start = vi.fn()
++
++    onAssistAutostart(start)()
++
++    expect(start).toHaveBeenCalledTimes(1)
++    expect(window.assistAutostart).toBe(false)
++  })
++
++  it('does nothing in a normal browser', () => {
++    const start = vi.fn()
++
++    onAssistAutostart(start)()
++    window.dispatchEvent(new Event('assistautostart'))
++
++    expect(start).not.toHaveBeenCalled()
++  })
++})
+diff --git a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts
+index f90dd7edf9..ed03ba84ee 100644
+--- a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts
++++ b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts
+@@ -202,6 +202,9 @@ export function useVoiceLiveConversation({
+   const delegatesInFlightRef = useRef(0)
+   const earlyResultsRef = useRef(new Map<string, string>())
+   const wasEnabledRef = useRef(enabled)
++  // Whether this conversation told the Assist app (lib/assist) a call runs:
++  // only its own end, not every unmount, stops the app's call service.
++  const assistCallRef = useRef(false)
+ 
+   const latest = useRef({
+     activeToolLabel,
+@@ -317,6 +320,11 @@ export function useVoiceLiveConversation({
+       utteranceTimerRef.current = null
+     }
+ 
++    if (assistCallRef.current) {
++      assistCallRef.current = false
++      window.Assist?.callEnded()
++    }
++
+     userUtteranceRef.current = ''
+     const session = sessionRef.current
+     sessionRef.current = null
+@@ -338,6 +346,8 @@ export function useVoiceLiveConversation({
+ 
+     startingRef.current = true
+     const epoch = ++startEpochRef.current
++    assistCallRef.current = true
++    window.Assist?.callStarted()
+ 
+     try {
+       await latest.current.beforeMicOpen?.()
+diff --git a/apps/desktop/src/lib/assist.ts b/apps/desktop/src/lib/assist.ts
+new file mode 100644
+index 0000000000..7d245c4f1e
+--- /dev/null
++++ b/apps/desktop/src/lib/assist.ts
+@@ -0,0 +1,37 @@
++/**
++ * The Assist Android app hosts the Webapp in a WebView and injects `Assist`:
++ * a GPT-Live call keeps the app in the foreground (its microphone service), and
++ * the phone's assist gesture starts a call. Absent in a normal browser.
++ */
++interface AssistBridge {
++  /** True once after the assist gesture opened the app. */
++  autostart(): boolean
++  callEnded(): void
++  callStarted(): void
++}
++
++declare global {
++  interface Window {
++    Assist?: AssistBridge
++    /** Set by the app with the `assistautostart` event while the page is loaded. */
++    assistAutostart?: boolean
++  }
++}
++
++function takeAutostart(): boolean {
++  const fromApp = window.Assist?.autostart() === true
++  const flagged = window.assistAutostart === true
++  window.assistAutostart = false
++
++  return fromApp || flagged
++}
++
++/** Calls `start` now if the app asks for a call, and whenever it asks later. */
++export function onAssistAutostart(start: () => void): () => void {
++  const check = () => takeAutostart() && start()
++
++  check()
++  window.addEventListener('assistautostart', check)
++
++  return () => window.removeEventListener('assistautostart', check)
++}

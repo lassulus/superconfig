@@ -17,16 +17,6 @@
         chmod u+w $out
         cp ${icon}/*.png $out/
       '';
-      # The SDK is unfree; it only builds the APK and is not part of any system.
-      inherit
-        (import pkgs.path {
-          inherit (pkgs.stdenv.hostPlatform) system;
-          config.allowUnfree = true;
-          config.android_sdk.accept_license = true;
-        })
-        androidenv
-        ;
-      android = pkgs.callPackage ./android { inherit icon androidenv; };
     in
     {
       # Full-duplex voice conversations with slopulus: gpt-live-1.1 in the
@@ -51,28 +41,5 @@
         python3 -m unittest test_slopulus_voice 2>&1
         touch $out
       '';
-
-      # The Android app: holds calls itself (WebRTC) and answers the headset's
-      # voice button, unsigned.
-      packages.slopulus-voice-android = android;
-
-      # Aligns and signs the APK with the keystore from
-      # `clan vars get coaxmetal hermes-voice-android-signing/keystore`.
-      packages.slopulus-voice-android-sign = pkgs.writeShellApplication {
-        name = "slopulus-voice-android-sign";
-        runtimeInputs = [ pkgs.jdk17_headless ];
-        text = ''
-          PATH=${android.buildTools}:$PATH
-          if [ $# -lt 3 ]; then
-            echo "usage: slopulus-voice-android-sign KEYSTORE PASSWORD_FILE OUT_APK [UNSIGNED_APK]" >&2
-            exit 1
-          fi
-          aligned=$(mktemp)
-          trap 'rm -f "$aligned"' EXIT
-          zipalign -f -p 4 "''${4:-${android}/slopulus-voice-android-unsigned.apk}" "$aligned"
-          apksigner sign --ks "$1" --ks-pass "file:$2" --v4-signing-enabled false --out "$3" "$aligned"
-          apksigner verify --print-certs "$3"
-        '';
-      };
     };
 }

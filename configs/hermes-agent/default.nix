@@ -31,7 +31,9 @@ let
                   patches = (old.patches or [ ]) ++ [
                     ./hermes-cron-matrix-dm-seed.patch
                     ./hermes-oauth-alias-bridge-args.patch
-                    (voicePatch "wheel" "^b/(agent|gateway|hermes_cli|tui_gateway)/")
+                    (hermesPatch ./hermes-voice-parallel-turns.patch "wheel"
+                      "^b/(agent|gateway|hermes_cli|tui_gateway)/"
+                    )
                   ];
                 });
               }
@@ -48,19 +50,22 @@ let
     in
     if builtins.isPath fn && baseNameOf fn == "webapp.nix" then
       drv.overrideAttrs (old: {
-        patches = (old.patches or [ ]) ++ [ (voicePatch "webapp" "^b/apps/") ];
+        patches = (old.patches or [ ]) ++ [
+          (hermesPatch ./hermes-voice-parallel-turns.patch "webapp" "^b/apps/")
+          (hermesPatch ./hermes-assist-hooks.patch "webapp" "^b/apps/")
+        ];
       })
     else
       drv;
 
-  # One change on the hermes tree, tests and docs included; the wheel takes
-  # its Python files and the Webapp its renderer files (by the b/ path of
-  # each `diff --git` header). Neither source has the test files.
-  voicePatch =
-    part: pathRegex:
-    pkgs.runCommand "hermes-voice-parallel-turns-${part}.patch" { } ''
+  # A change on the hermes tree, tests and docs included; the wheel takes its
+  # Python files and the Webapp its renderer files (by the b/ path of each
+  # `diff --git` header). Neither source has the test files.
+  hermesPatch =
+    patch: part: pathRegex:
+    pkgs.runCommand "${lib.removeSuffix ".patch" (baseNameOf patch)}-${part}.patch" { } ''
       awk '/^diff --git /{keep = $4 ~ "${pathRegex}" && $4 !~ "[.]test[.]"} keep' \
-        ${./hermes-voice-parallel-turns.patch} > $out
+        ${patch} > $out
     '';
 
   # Matrix DM cron briefs are seeded under the group session key, so the
@@ -80,6 +85,9 @@ let
   # Every delegation (with whether a turn was started) and every Live
   # data-channel error gets one line in the gateway's log, so a stalled call
   # can be diagnosed (local, not upstream).
+  # The Assist Android app (tools/assist) hosts the Webapp: a GPT-Live call
+  # tells it to keep the app in the foreground, and its assist gesture starts
+  # a call (hermes-assist-hooks.patch, local).
   package =
     self.inputs.hermes-agent.packages.${pkgs.stdenv.hostPlatform.system}.default.override
       (old: {

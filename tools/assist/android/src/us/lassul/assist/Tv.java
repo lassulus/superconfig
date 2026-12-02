@@ -160,9 +160,9 @@ final class Tv {
         return paused;
     }
 
-    /** Silent: paused, or a call runs (CallService.state()). */
+    /** Silent: paused, or a call runs (CallService.running()). */
     static boolean muted() {
-        return paused || CallService.state() != null;
+        return paused || CallService.running();
     }
 
     static boolean showing() {

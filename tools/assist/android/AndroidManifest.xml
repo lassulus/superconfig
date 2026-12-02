@@ -2,34 +2,44 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="us.lassul.assist">
 
-    <!-- VoiceCall: WebRTC to gpt-live-1.1 and the slopulus-voice API. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Chromium's WebRTC switches the audio mode to communication. -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
-    <!-- CallService: the call as a self-managed Telecom call, in the foreground. -->
-    <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- TvService: the TV in the foreground, playing on with the display off. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- TvService: the TV playing on with the display off. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <application
         android:label="Assist"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"
-        android:extractNativeLibs="true"
-        android:theme="@android:style/Theme.DeviceDefault.DayNight">
-        <!-- Launcher: the current conversation and Call / Hang up. -->
+        android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+        <!-- The Hermes Webapp; long press on the launcher icon opens the TV
+             (res/xml/shortcuts.xml). Also the assist gesture and the headset's voice
+             button (HFP AT+BVRA=1 makes HeadsetService send VOICE_COMMAND),
+             which start a call. One instance, never recreated by a rotation:
+             that would drop the call. -->
         <activity
             android:name=".MainActivity"
-            android:exported="true">
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VOICE_COMMAND" />
+                <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
             <meta-data
                 android:name="android.app.shortcuts"
@@ -62,43 +72,16 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
+        <!-- The TV URL; TvActivity opens it while none is set. -->
         <activity
             android:name=".SettingsActivity"
             android:label="Settings"
-            android:exported="false" />
-        <activity
-            android:name=".SessionsActivity"
-            android:label="Sessions"
-            android:exported="false" />
-        <activity
-            android:name=".TranscriptActivity"
-            android:exported="false" />
-        <!-- The headset's voice button (HFP AT+BVRA=1 makes HeadsetService
-             send VOICE_COMMAND) and the assist gesture: start a call and
-             vanish. Over the lock screen and waking the display, so the
-             call starts from the foreground without an unlock. -->
-        <activity
-            android:name=".AssistActivity"
-            android:exported="true"
-            android:excludeFromRecents="true"
-            android:noHistory="true"
-            android:taskAffinity=""
-            android:showWhenLocked="true"
-            android:turnScreenOn="true"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar">
-            <intent-filter>
-                <action android:name="android.intent.action.ASSIST" />
-                <category android:name="android.intent.category.DEFAULT" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.VOICE_COMMAND" />
-                <category android:name="android.intent.category.DEFAULT" />
-            </intent-filter>
-        </activity>
+            android:exported="false"
+            android:theme="@android:style/Theme.DeviceDefault.DayNight" />
         <service
             android:name=".CallService"
             android:exported="false"
-            android:foregroundServiceType="phoneCall|microphone" />
+            android:foregroundServiceType="microphone|mediaPlayback" />
         <service
             android:name=".TvService"
             android:exported="false"

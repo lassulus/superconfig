@@ -147,7 +147,7 @@ in
     persist = true;
   };
 
-  # Bearer token of the Android app (tools/slopulus-voice/android), checked by
+  # Bearer token of the old native Assist app (before tools/assist), checked by
   # slopulus-voice next to the page's access token; the proxy passes it through
   # on assist.lassul.us/app/ without the web login (configs/slopulus-proxy.nix).
   # Paste it into the app once:
@@ -163,7 +163,7 @@ in
     '';
   };
 
-  # Signing key of the Android app (packages.slopulus-voice-android); only read
+  # Signing key of the Android app Assist (packages.assist-android); only read
   # when signing, so nothing is deployed.
   clan.core.vars.generators.hermes-voice-android-signing = {
     files.keystore.deploy = false;
