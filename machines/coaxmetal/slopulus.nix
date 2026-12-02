@@ -167,6 +167,19 @@ in
     # beside it for now.
     settings.voice.voice_chat_mode = "gpt-live";
     settings.voice.gpt_live.voice = "marin";
+    settings.voice.gpt_live.model = "gpt-live-1.1";
+    # In lass's first calls the voice invented mails Hermes never sent and
+    # said "marking it read" without delegating, so nothing happened.
+    settings.voice.gpt_live.instructions = ''
+      Facts come only from Hermes: never invent mails, names, numbers or
+      results, and never fill in an item Hermes has not given you. When you
+      run out of what Hermes said, delegate for the next one.
+      Delegate every request to do something, even one word like "read" or
+      "next". Never say something is done or being done unless Hermes
+      reported it; until then say you are passing it on.
+      Speak German titles and names as they are; summarize what a mail is
+      about in English instead of translating its subject.
+    '';
     # No spoken replies otherwise.
     # Without a tts section hermes falls back to its default provider "edge",
     # whose edge-tts ships in the venv and would send the text to Microsoft,
