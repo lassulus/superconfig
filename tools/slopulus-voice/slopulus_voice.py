@@ -1228,8 +1228,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(HTTPStatus.BAD_GATEWAY, {"error": f"OpenAI: {error}"})
             return
         self.send_json(HTTPStatus.OK, result)
-        # The conversation this session belongs to (clients from before the
-        # sideband do not say): background results are spoken through it.
+        # The conversation this session belongs to: background results are
+        # spoken through it.
         hermes_session = request.get("hermes_session")
         if isinstance(hermes_session, str) and SESSION_ID_RE.match(hermes_session):
             call = get_call(hermes_session)
@@ -1248,10 +1248,9 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(lines, list) or not lines:
             self.send_json(HTTPStatus.BAD_REQUEST, {"error": "lines required"})
             return
-        # The clients' `replace` only says that another delegation was still
-        # running, not that this one corrects it: every delegation is a task of
-        # its own, and the task that hears a correction stops the task it
-        # corrects itself (voice_task_stop, from the task list it is given).
+        # Every delegation is a task of its own: the task that hears a
+        # correction stops the task it corrects itself (voice_task_stop, from
+        # the task list it is given).
         answer = list_answer(self.config, hermes_session, lines)
         if answer is not None:
             # A list decision: the next item, at once, without a run.
