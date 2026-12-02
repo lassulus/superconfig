@@ -74,13 +74,6 @@ in
       ExecStart = lib.getExe (
         pkgs.gomuks-web.overrideAttrs (old: {
           patches = (old.patches or [ ]) ++ [ ./web-unifiedpush.patch ];
-          # the same quack as our Cinny (configs/services/matrix) as the
-          # default notification sound of the web app
-          postPatch = (old.postPatch or "") + ''
-            cp ${../matrix/notification.ogg} web/public/sounds/quack.ogg
-            substituteInPlace web/src/util/sound.ts web/src/api/types/preferences/preferences.ts \
-              --replace-fail sounds/bright.flac sounds/quack.ogg
-          '';
         })
       );
       DynamicUser = true;
