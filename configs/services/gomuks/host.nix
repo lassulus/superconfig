@@ -73,7 +73,14 @@ in
       # (UnifiedPush) endpoint instead of an FCM token; not upstream yet
       ExecStart = lib.getExe (
         pkgs.gomuks-web.overrideAttrs (old: {
-          patches = (old.patches or [ ]) ++ [ ./web-unifiedpush.patch ];
+          patches = (old.patches or [ ]) ++ [
+            ./web-unifiedpush.patch
+            # push rules count members without the bridge bots listed in
+            # io.element.functional_members, so bridged DMs (you, contact,
+            # bot) match the one-to-one rules: sound, and with it a Web
+            # Push to the phone; not upstream yet
+            ./push-member-count.patch
+          ];
         })
       );
       DynamicUser = true;
