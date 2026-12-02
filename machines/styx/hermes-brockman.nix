@@ -21,7 +21,6 @@ in
       config.nix.package
     ];
 
-    # Placeholder: adjust once the key in hermes-brockman-model is known.
     settings.model = {
       provider = "anthropic";
       default = "claude-opus-5-5";
