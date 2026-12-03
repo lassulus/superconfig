@@ -1,0 +1,3477 @@
+OnDemand mode, DNS forwarding and the wake doorbell (relay side included)
+from Lassulus/tincr android-ondemand a83843e0..fd2ba9ba, crates/*/src only.
+Not upstream yet. On servers it only adds the relay role: they park
+dormant connections of sleeping OnDemand nodes and wake them.
+
+diff --git a/crates/tinc-conf/src/vars.rs b/crates/tinc-conf/src/vars.rs
+index 0f50ea80..7e0684df 100644
+--- a/crates/tinc-conf/src/vars.rs
++++ b/crates/tinc-conf/src/vars.rs
+@@ -298,12 +298,19 @@ pub static VARS: &[Var] = &[
+     // HostsOverlayDirectory: second host dir for runtime writes when
+     // hosts/ is read-only.
+     v("HostsOverlayDirectory", S),
++    // OnDemand: dial only when the device has traffic; IdleTimeout
++    // puts it back to sleep.
++    v("OnDemand", S),
++    v("IdleTimeout", S),
++    // DNSForward: upstreams for names the DNS stub does not own. Not
++    // SAFE for the same reason as DNSAddress.
++    v("DNSForward", S.union(M)),
+ ];
+ 
+ /// Tripwire: C tinc's table has 74 entries, plus our Rust-side keys.
+ /// Drift in the 74 means a config key was added or removed in C tinc
+ /// and this table is stale.
+-const _: () = assert!(VARS.len() == 74 + 7);
++const _: () = assert!(VARS.len() == 74 + 10);
+ 
+ /// Look up by name, case-insensitive. The `&'static` lets `cmd_config`
+ /// canonicalise (`lookup("port")?.name == "Port"`) without cloning. Unknown
+diff --git a/crates/tinc-proto/src/request.rs b/crates/tinc-proto/src/request.rs
+index b0d811dd..bf5f254c 100644
+--- a/crates/tinc-proto/src/request.rs
++++ b/crates/tinc-proto/src/request.rs
+@@ -56,6 +56,19 @@ pub enum Request {
+     UdpInfo = 22,
+     /// 1.1 only.
+     MtuInfo = 23,
++    /// tincr only: "hold this connection as my doorbell while I sleep"
++    /// (`docs/design/DESIGN-wakeup.md`). Sent by an `OnDemand` node, either
++    /// on a live meta connection or, on a fresh one, right before its `ACK`.
++    /// The relay answers `DORMANT 0` (held) or `DORMANT 1` (refused, then
++    /// closes). Only sent to peers whose `ACK` options carry the doorbell
++    /// bit; 66..68 leave a gap above C's `LAST = 24`, like the punch
++    /// sub-types.
++    Dormant = 66,
++    /// tincr only: relay → sleeper, "someone sent you a packet".
++    Wake = 67,
++    /// tincr only: sleeper → relay, "awake": the doorbell turns back into
++    /// a normal meta connection without a new handshake.
++    Awake = 68,
+ }
+ 
+ impl Request {
+@@ -90,6 +103,9 @@ impl Request {
+             21 => Self::SptpsPacket,
+             22 => Self::UdpInfo,
+             23 => Self::MtuInfo,
++            66 => Self::Dormant,
++            67 => Self::Wake,
++            68 => Self::Awake,
+             _ => return None,
+         })
+     }
+diff --git a/crates/tinc-tools/src/cmd/info.rs b/crates/tinc-tools/src/cmd/info.rs
+index 5df79063..423ac3cd 100644
+--- a/crates/tinc-tools/src/cmd/info.rs
++++ b/crates/tinc-tools/src/cmd/info.rs
+@@ -102,6 +102,9 @@ const OPTION_PMTU_DISCOVERY: u32 = 0x0004;
+ /// Clamp TCP MSS option in forwarded packets to fit the discovered
+ /// PMTU. Avoids fragmentation.
+ const OPTION_CLAMP_MSS: u32 = 0x0008;
++/// tincr: holds doorbells of sleeping `OnDemand` nodes. On an edge only
++/// when both ends announce it.
++const OPTION_DOORBELL: u32 = 0x0080_0000;
+ 
+ /// Top 8 bits of options carry the protocol minor version. Format
+ /// is `PROT_MAJOR.minor`.
+@@ -269,6 +272,7 @@ impl NodeInfo {
+             (OPTION_TCPONLY, " tcponly"),
+             (OPTION_PMTU_DISCOVERY, " pmtu_discovery"),
+             (OPTION_CLAMP_MSS, " clamp_mss"),
++            (OPTION_DOORBELL, " doorbell"),
+         ] {
+             if row.options & bit != 0 {
+                 out.push_str(label);
+diff --git a/crates/tinc-tools/src/ctl.rs b/crates/tinc-tools/src/ctl.rs
+index 7857525a..506ee042 100644
+--- a/crates/tinc-tools/src/ctl.rs
++++ b/crates/tinc-tools/src/ctl.rs
+@@ -78,6 +78,11 @@ pub enum CtlRequest {
+     Log = 15,
+     /// tincr only: the reachable owner the daemon routes an address to.
+     LookupAddr = 16,
++    /// tincr only: replace the daemon's `DNSForward` list (the arguments).
++    DnsForward = 17,
++    /// tincr only: ping an `OnDemand` daemon's doorbell; acked `1` if one
++    /// was lost since the previous request or there is none.
++    Keepalive = 18,
+ }
+ 
+ impl CtlRequest {
+@@ -104,6 +109,8 @@ impl CtlRequest {
+             14 => Self::Pcap,
+             15 => Self::Log,
+             16 => Self::LookupAddr,
++            17 => Self::DnsForward,
++            18 => Self::Keepalive,
+             _ => return None,
+         })
+     }
+diff --git a/crates/tinc-tools/src/ctl/tests.rs b/crates/tinc-tools/src/ctl/tests.rs
+index 0f4461d0..007314d3 100644
+--- a/crates/tinc-tools/src/ctl/tests.rs
++++ b/crates/tinc-tools/src/ctl/tests.rs
+@@ -5,15 +5,16 @@ use std::io::Write;
+ use std::path::Path;
+ use std::thread;
+ 
+-/// Round-trip through `from_i32`. Unknown → None.
++/// Round-trip every defined request through `from_i32`; the first
++/// undefined one, negatives and far-out values are `None`.
+ #[test]
+ fn request_from_i32() {
+-    for i in 0..17 {
++    for i in 0..=18 {
+         let r = CtlRequest::from_i32(i).unwrap();
+         assert_eq!(r as i32, i);
+     }
+     assert_eq!(CtlRequest::from_i32(-1), None);
+-    assert_eq!(CtlRequest::from_i32(17), None);
++    assert_eq!(CtlRequest::from_i32(19), None);
+     assert_eq!(CtlRequest::from_i32(999), None);
+ }
+ 
+diff --git a/crates/tincd/src/conn.rs b/crates/tincd/src/conn.rs
+index 68358c84..a923fd21 100644
+--- a/crates/tincd/src/conn.rs
++++ b/crates/tincd/src/conn.rs
+@@ -274,6 +274,39 @@ pub(crate) struct Connection {
+     pub log_level: Option<log::Level>,
+     /// Gossip re-forward rate limit; checked in `forward_request`.
+     pub flood: FloodLimiter,
++    /// Doorbell role (`docs/design/DESIGN-wakeup.md`). A dormant conn is
++    /// not `active`: no edge, no gossip, no `PING` from the relay.
++    pub dormant: Dormant,
++    /// `OnDemand` asleep at `HandshakeDone`: our `ACK` waits for the
++    /// peer's, which decides whether this conn becomes the doorbell.
++    pub ack_deferred: bool,
++    /// The peer's `ACK` port and weight, kept for activating the conn
++    /// after a dormant spell.
++    pub his_udp_port: u16,
++    pub his_weight: i32,
++    /// The peer's `ACK` announced `ConnOptions::DOORBELL`.
++    pub peer_doorbell: bool,
++}
++
++/// Doorbell role of a meta connection.
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
++pub(crate) enum Dormant {
++    #[default]
++    No,
++    /// Relay: `DORMANT` arrived before the peer's `ACK`.
++    Asked,
++    /// Relay: holding this sleeper's doorbell.
++    Held,
++    /// `OnDemand` sleeper: our doorbell (`DORMANT` sent).
++    Mine,
++}
++
++impl Dormant {
++    /// Past the handshake and parked as a doorbell, on either end.
++    #[must_use]
++    pub(crate) const fn parked(self) -> bool {
++        matches!(self, Self::Held | Self::Mine)
++    }
+ }
+ 
+ /// Events from one `feed()`. Order matters: an `ADD_EDGE` before a
+@@ -354,6 +387,11 @@ impl Connection {
+             sptps_kex: tinc_sptps::SptpsKex::default(),
+             log_level: None,
+             flood: FloodLimiter::new(),
++            dormant: Dormant::No,
++            ack_deferred: false,
++            his_udp_port: 0,
++            his_weight: 0,
++            peer_doorbell: false,
+         }
+     }
+ 
+@@ -421,7 +459,7 @@ impl Connection {
+ 
+     /// `dump connections` status word, bit-compatible with C tinc's
+     /// packed `connection_status_t`: 0=pinged, 1=active, 2=connecting,
+-    /// 9=control, 10=pcap, 11=log.
++    /// 9=control, 10=pcap, 11=log; tincr's 20=dormant (a doorbell).
+     #[must_use]
+     pub(crate) const fn status_value(&self) -> u32 {
+         let mut v = 0u32;
+@@ -444,6 +482,9 @@ impl Connection {
+         if self.pcap {
+             v |= 1 << 10;
+         }
++        if self.dormant.parked() {
++            v |= 1 << 20;
++        }
+         v
+     }
+ 
+diff --git a/crates/tincd/src/daemon.rs b/crates/tincd/src/daemon.rs
+index 8f107aaf..0c3c6c7d 100644
+--- a/crates/tincd/src/daemon.rs
++++ b/crates/tincd/src/daemon.rs
+@@ -34,6 +34,8 @@ use crate::{icmp, mac_lease, route_mac};
+ 
+ mod autoconnect;
+ mod connect;
++mod dns_forward;
++mod dormant;
+ mod dp;
+ mod dump;
+ mod gossip;
+@@ -41,6 +43,7 @@ pub(crate) mod intervals;
+ mod metaconn;
+ pub(crate) mod net;
+ pub use net::MAX_PENDING_META;
++mod ondemand;
+ mod periodic;
+ mod punch;
+ mod purge;
+@@ -117,6 +120,8 @@ pub enum IoWhat {
+     Udp(u8),
+     /// Shard worker punt eventfd (index into the worker vec).
+     ShardPunt(u8),
++    /// `DNSForward` socket: 0 = IPv4, 1 = IPv6.
++    DnsUpstream(u8),
+ }
+ 
+ /// Timer dispatch tags.
+@@ -145,6 +150,14 @@ pub enum TimerWhat {
+     Punch(NodeId),
+     /// One-shot: replay RST-killed punch dials from the same ports.
+     PunchRedial(NodeId),
++    /// `OnDemand`: idle check while awake.
++    OnDemandIdle,
++    /// `OnDemand`: earliest held-packet deadline.
++    OnDemandHold,
++    /// `OnDemand`: deadline of the doorbell keepalive's `PONG`.
++    OnDemandPong,
++    /// Doorbell relay: earliest deadline of a packet held for a sleeper.
++    DoorbellHold,
+ }
+ 
+ /// TERM/QUIT/INT all map to Exit.
+@@ -294,6 +307,8 @@ pub struct Daemon {
+     /// re-running that mid-daemon is the same can-of-worms as
+     /// `DeviceType` reload.
+     pub(crate) dns: Option<DnsConfig>,
++    /// `DNSForward` sockets and queries in flight.
++    pub(crate) dns_fwd: dns_forward::DnsForward,
+ 
+     /// Anti-loop dedup for flooded ADD/DEL messages. Handlers call `seen.check(body)`
+     /// before processing; `true` → dup, drop silently.
+@@ -554,6 +569,12 @@ pub struct Daemon {
+ 
+     /// Data-plane worker threads (`Shards > 1`); empty otherwise.
+     pub(crate) shards: ShardRuntime,
++
++    /// `OnDemand = yes` sleep/wake state; `None` otherwise.
++    pub(crate) ondemand: Option<ondemand::OnDemand>,
++
++    /// Doorbells we hold for sleeping `OnDemand` nodes.
++    pub(crate) doorbells: dormant::Doorbells,
+ }
+ 
+ impl Daemon {
+@@ -756,6 +777,10 @@ impl Daemon {
+                     TimerWhat::PunchRedial(nid) => {
+                         self.on_punch_redial_timer(nid);
+                     }
++                    TimerWhat::OnDemandIdle => self.on_ondemand_idle(),
++                    TimerWhat::OnDemandHold => self.ondemand_flush(),
++                    TimerWhat::OnDemandPong => self.on_ondemand_pong(),
++                    TimerWhat::DoorbellHold => self.doorbell_flush(),
+                 }
+             }
+ 
+@@ -845,6 +870,9 @@ impl Daemon {
+                     IoWhat::ShardPunt(k) => {
+                         self.on_shard_punt(k);
+                     }
++                    IoWhat::DnsUpstream(i) => {
++                        self.on_dns_upstream(i);
++                    }
+                 }
+             }
+ 
+@@ -854,6 +882,17 @@ impl Daemon {
+             // drain here. Once-per-turn batching is fine: log lines
+             // accumulate in outbuf until the next WRITE event anyway.
+             self.flush_log_tap();
++            // Held packets go once their route or key shows up.
++            if self
++                .ondemand
++                .as_ref()
++                .is_some_and(ondemand::OnDemand::has_held)
++            {
++                self.ondemand_flush();
++            }
++            if self.doorbells.has_held() {
++                self.doorbell_flush();
++            }
+         }
+ 
+         log::info!(target: "tincd", "Terminating");
+diff --git a/crates/tincd/src/daemon/connect.rs b/crates/tincd/src/daemon/connect.rs
+index 25eb68d0..1dfbc7c9 100644
+--- a/crates/tincd/src/daemon/connect.rs
++++ b/crates/tincd/src/daemon/connect.rs
+@@ -1,4 +1,8 @@
++use super::ondemand::LOG_TARGET as ONDEMAND_LOG;
+ use super::{ConnId, Daemon, IoWhat, NodeState, TimerWhat};
++use crate::conn::Dormant;
++use crate::dispatch::send_ack;
++use crate::graph::NodeId;
+ use crate::underlay::UnderlayAddr;
+ use std::net::SocketAddr;
+ use std::os::fd::{AsFd, OwnedFd};
+@@ -32,16 +36,46 @@ use std::net::IpAddr;
+ 
+ impl Daemon {
+     /// ACK handler, mutation half. Parse done by `proto::parse_ack`;
+-    /// this does the world-model edits.
++    /// this merges options and hands over to [`Self::activate`], or parks
++    /// the conn as a doorbell (`docs/design/DESIGN-wakeup.md`).
+     pub(super) fn on_ack(&mut self, id: ConnId, body: &[u8]) -> Result<bool, DispatchError> {
+         let parsed = parse_ack(body)?;
+-        let conn = self.conn_mut(id);
++        let Some(conn) = self.conns.get_mut(id) else {
++            return Ok(false);
++        };
+ 
+         // `ack_h:237`: replayed ACK after `allow_request=None` would
+         // re-run add_edge + send_everything.
+-        if conn.active {
++        if conn.active || conn.dormant.parked() {
+             return Err(DispatchError::Unauthorized);
+         }
++        conn.his_udp_port = parsed.his_udp_port;
++        conn.his_weight = parsed.his_weight;
++        conn.peer_doorbell = parsed.his_options.contains(ConnOptions::DOORBELL);
++        if let Some(od) = self.ondemand.as_mut() {
++            od.learn(&conn.name, conn.peer_doorbell);
++        }
++
++        let mut nw = false;
++        if self.conn(id).ack_deferred {
++            // Dialled while asleep: the peer's ACK decides whether this
++            // conn becomes our doorbell (`DORMANT` goes out before our
++            // ACK) or is dropped.
++            if self.ondemand.as_ref().is_some_and(|od| od.asleep) && !self.ondemand_doorbell_ack(id)
++            {
++                return Ok(false);
++            }
++            let now = self.timers.now();
++            let (port, options, weight) = (
++                self.my_udp_port,
++                self.myself_options,
++                self.settings.global_weight,
++            );
++            let conn = self.conn_mut(id);
++            conn.ack_deferred = false;
++            nw |= send_ack(conn, port, options, weight, now);
++        }
++        let conn = self.conn_mut(id);
+ 
+         // PMTU only sticks if both sides set it.
+         let mut his = parsed.his_options;
+@@ -49,7 +83,11 @@ impl Daemon {
+             conn.options.remove(ConnOptions::PMTU_DISCOVERY);
+             his.remove(ConnOptions::PMTU_DISCOVERY);
+         }
++        // DOORBELL as well, so edges carry it only between two capable
++        // nodes (see `ConnOptions::DOORBELL`).
++        let doorbell = (conn.options & his).contains(ConnOptions::DOORBELL);
+         conn.options |= his;
++        conn.options.set(ConnOptions::DOORBELL, doorbell);
+ 
+         // Per-host ClampMSS force-set/force-clear after merging
+         // peer's options. Peer asked for ClampMSS but our hosts/NAME
+@@ -60,39 +98,63 @@ impl Daemon {
+ 
+         conn.allow_request = None;
+ 
++        match conn.dormant {
++            Dormant::Mine => {
++                log::info!(target: ONDEMAND_LOG, "Doorbell connection to {} ({}) up",
++                           conn.name, conn.hostname);
++                self.ack_outgoing(id);
++                Ok(nw)
++            }
++            Dormant::Asked => Ok(nw | self.dormant_hold(id)),
++            Dormant::No | Dormant::Held => Ok(nw | self.activate(id)),
++        }
++    }
++
++    /// ACK reached on an outgoing conn: the address worked. Pinned by
++    /// tests/addrcache.rs.
++    fn ack_outgoing(&mut self, id: ConnId) {
++        let Some(conn) = self.conns.get(id) else {
++            return;
++        };
++        let Some(oid) = conn.outgoing else {
++            return;
++        };
++        let name = conn.name.clone();
++        let conn_addr = conn.address.and_then(|a| self.underlay(a));
++        if let Some(o) = self.outgoings.get_mut(oid)
++            && o.state.conn() == Some(id)
++        {
++            o.state = OutState::Connected(id);
++        }
++        self.confirm_outgoing_address(oid, conn_addr);
++        if let Some(a) = conn_addr {
++            self.addr_owners.insert(a.get(), name);
++        }
++    }
++
++    /// The conn becomes a full meta connection: edge, state dump and
++    /// gossip. After `ACK`, or after `AWAKE` ends a dormant spell.
++    pub(super) fn activate(&mut self, id: ConnId) -> bool {
++        let conn = self.conn_mut(id);
+         log::info!(target: "tincd::conn",
+                    "Connection with {} ({}) activated",
+                    conn.name, conn.hostname);
+ 
+         let name = conn.name.clone();
+-        let conn_outgoing = conn.outgoing;
+-        let conn_addr = conn.address;
+         let edge_addr = conn.address.map(|mut a| {
+             // Peer's TCP-source addr, port rewritten to their UDP
+             // port ("how do I reach you for data").
+-            a.set_port(parsed.his_udp_port);
++            a.set_port(conn.his_udp_port);
+             a
+         });
+         // midpoint: both weights non-negative so rounding mode is
+         // moot. midpoint doesn't overflow.
+-        let edge_weight = i32::midpoint(parsed.his_weight, conn.estimated_weight);
++        let edge_weight = i32::midpoint(conn.his_weight, conn.estimated_weight);
+         let edge_options = conn.options;
++        let conn_outgoing = conn.outgoing;
+ 
+         let edge_addr = edge_addr.and_then(|a| self.underlay(a));
+-        let conn_addr = conn_addr.and_then(|a| self.underlay(a));
+-
+-        // ACK reached — address worked. Pinned by tests/addrcache.rs.
+-        if let Some(oid) = conn_outgoing {
+-            if let Some(o) = self.outgoings.get_mut(oid)
+-                && o.state.conn() == Some(id)
+-            {
+-                o.state = OutState::Connected(id);
+-            }
+-            self.confirm_outgoing_address(oid, conn_addr);
+-            if let Some(a) = conn_addr {
+-                self.addr_owners.insert(a.get(), name.clone());
+-            }
+-        }
++        self.ack_outgoing(id);
+ 
+         // Idempotent (peer may already be in graph from transitive
+         // ADD_EDGE).
+@@ -157,7 +219,7 @@ impl Daemon {
+                 // its own on_ack; don't fall through and clobber
+                 // with the now-dead `id`.
+                 self.run_graph_and_log();
+-                return Ok(false);
++                return false;
+             }
+             // graph() covered by unconditional call below.
+         }
+@@ -246,7 +308,10 @@ impl Daemon {
+         // First time peer becomes reachable.
+         self.run_graph_and_log();
+ 
+-        Ok(nw)
++        if self.ondemand.is_some() {
++            self.ondemand_race_won(id);
++        }
++        nw
+     }
+ 
+     /// "This outgoing address worked": reset retry backoff, rewind
+@@ -314,6 +379,7 @@ impl Daemon {
+                        "Closing connection with {}", conn.name);
+         }
+         let was_active = conn.active;
++        let dormant = conn.dormant;
+         if conn.counted_pending {
+             self.pending_meta = self.pending_meta.saturating_sub(1);
+         }
+@@ -333,6 +399,45 @@ impl Daemon {
+             log_tap::set_active(false);
+         }
+ 
++        self.detach_edge(id, &conn_name, conn_nid, was_active);
++
++        // Outgoing retry, unconditionally on `outgoing` as in C. Gating on
++        // `was_active` wedged a pre-ACK ping-sweep timeout forever: `on_ping_tick`
++        // terminates directly, nothing re-drove the outgoing, and `stress_link_flap`
++        // never reconnected after lo-up.
++        if let Some(oid) = conn_outgoing
++            && let Some(o) = self.outgoings.get_mut(oid)
++            && o.state.conn() == Some(id)
++        {
++            o.state = OutState::Idle;
++            // Reset backoff only if the conn got to ACK (proven-good
++            // addr). Pre-ACK → keep the bumped backoff.
++            if was_active {
++                o.timeout = 0;
++            }
++            self.do_outgoing_connection(oid);
++        }
++        if dormant == Dormant::Held {
++            self.dormant_release(id, &conn_name);
++        }
++        if self.ondemand.is_some() {
++            if was_active && conn_outgoing.is_some() {
++                self.ondemand_conn_lost();
++            }
++            self.ondemand_doorbell_closed(id);
++        }
++    }
++
++    /// Drop our edge to the peer of `id` (and its reverse once the peer is
++    /// unreachable), gossiping `DEL_EDGE` if the conn was past `ACK`. On
++    /// close, and when the conn turns into a doorbell.
++    pub(super) fn detach_edge(
++        &mut self,
++        id: ConnId,
++        conn_name: &str,
++        conn_nid: Option<NodeId>,
++        was_active: bool,
++    ) {
+         // Clear the back-ref (node outlives conn).
+         let our_edge = conn_nid
+             .and_then(|nid| self.nodes.get_mut(&nid))
+@@ -346,74 +451,74 @@ impl Daemon {
+             });
+ 
+         // Edge cleanup. Only fires post-ACK.
+-        if let Some(eid) = our_edge {
+-            if was_active && !self.settings.tunnelserver {
+-                let to_name = conn_name.clone();
+-                let my_name = self.name.clone();
+-                let line = DelEdge {
+-                    from: my_name,
+-                    to: to_name,
+-                }
+-                .format(Self::nonce());
+-                // nw covered by `maybe_set_write_any` below.
+-                let _nw = self.broadcast_line(&line);
++        let Some(eid) = our_edge else {
++            return;
++        };
++        if was_active && !self.settings.tunnelserver {
++            let line = DelEdge {
++                from: self.name.clone(),
++                to: conn_name.to_owned(),
+             }
++            .format(Self::nonce());
++            // nw covered by `maybe_set_write_any` below.
++            let _nw = self.broadcast_line(&line);
++        }
+ 
+-            self.graph.del_edge(eid);
+-            self.edge_addrs.remove(&eid);
++        self.graph.del_edge(eid);
++        self.edge_addrs.remove(&eid);
+ 
+-            self.run_graph_and_log();
++        self.run_graph_and_log();
+ 
+-            // Reverse-edge cleanup if peer now unreachable.
+-            let peer_unreachable = conn_nid
+-                .and_then(|nid| self.graph.node(nid))
+-                .is_some_and(|n| !n.reachable);
+-            if was_active
+-                && peer_unreachable
+-                && let Some(peer_nid) = conn_nid
+-                && let Some(rev) = self.graph.lookup_edge(peer_nid, self.myself)
+-            {
+-                if !self.settings.tunnelserver {
+-                    let line = DelEdge {
+-                        from: conn_name.clone(),
+-                        to: self.name.clone(),
+-                    }
+-                    .format(Self::nonce());
+-                    // nw covered by `maybe_set_write_any` below
+-                    // (this is the `97ef5af0` callsite that exposed
+-                    // the bug class; `#[must_use]` now guards it).
+-                    let _nw = self.broadcast_line(&line);
++        // Reverse-edge cleanup if peer now unreachable.
++        let peer_unreachable = conn_nid
++            .and_then(|nid| self.graph.node(nid))
++            .is_some_and(|n| !n.reachable);
++        if was_active
++            && peer_unreachable
++            && let Some(peer_nid) = conn_nid
++            && let Some(rev) = self.graph.lookup_edge(peer_nid, self.myself)
++        {
++            if !self.settings.tunnelserver {
++                let line = DelEdge {
++                    from: conn_name.to_owned(),
++                    to: self.name.clone(),
+                 }
+-                self.graph.del_edge(rev);
+-                self.edge_addrs.remove(&rev);
++                .format(Self::nonce());
++                // nw covered by `maybe_set_write_any` below
++                // (this is the `97ef5af0` callsite that exposed
++                // the bug class; `#[must_use]` now guards it).
++                let _nw = self.broadcast_line(&line);
+             }
+-
+-            // `broadcast_line` queues to outbuf but doesn't arm WRITE
+-            // (it returns `nw` for the caller to do that). With
+-            // pinginterval=60, the next natural write arm is up to a
+-            // minute away — the DEL_EDGE sits in outbuf and the mesh
+-            // never learns this peer died. We're edge-triggered
+-            // epoll. Exposed by the purge integration test (mid
+-            // never gossips bob's death to alice).
+-            self.maybe_set_write_any();
++            self.graph.del_edge(rev);
++            self.edge_addrs.remove(&rev);
+         }
+ 
+-        // Outgoing retry, unconditionally on `outgoing` as in C. Gating on
+-        // `was_active` wedged a pre-ACK ping-sweep timeout forever: `on_ping_tick`
+-        // terminates directly, nothing re-drove the outgoing, and `stress_link_flap`
+-        // never reconnected after lo-up.
+-        if let Some(oid) = conn_outgoing
+-            && let Some(o) = self.outgoings.get_mut(oid)
+-            && o.state.conn() == Some(id)
+-        {
+-            o.state = OutState::Idle;
+-            // Reset backoff only if the conn got to ACK (proven-good
+-            // addr). Pre-ACK → keep the bumped backoff.
+-            if was_active {
+-                o.timeout = 0;
+-            }
+-            self.do_outgoing_connection(oid);
+-        }
++        // `broadcast_line` queues to outbuf but doesn't arm WRITE
++        // (it returns `nw` for the caller to do that). With
++        // pinginterval=60, the next natural write arm is up to a
++        // minute away — the DEL_EDGE sits in outbuf and the mesh
++        // never learns this peer died. We're edge-triggered
++        // epoll. Exposed by the purge integration test (mid
++        // never gossips bob's death to alice).
++        self.maybe_set_write_any();
++    }
++
++    /// A past-`ACK` conn becomes a doorbell (`dormant`, `Held` on the
++    /// relay, `Mine` on the sleeper): no longer `active`, so no gossip
++    /// reaches it, and its edges go away as if it had closed.
++    pub(super) fn park(&mut self, id: ConnId, dormant: Dormant) {
++        let Some(conn) = self.conns.get_mut(id) else {
++            return;
++        };
++        let was_active = mem::take(&mut conn.active);
++        conn.dormant = dormant;
++        conn.activated_at = None;
++        conn.pinged = false;
++        conn.last_ping_sent = None;
++        conn.last_ping_time = self.timers.now();
++        let name = conn.name.clone();
++        let nid = self.node_ids.get(&name).copied();
++        self.detach_edge(id, &name, nid, was_active);
+     }
+ 
+     /// Non-blocking drain of the off-thread resolver into `dns_hints` /
+@@ -461,15 +566,18 @@ impl Daemon {
+         }
+     }
+ 
+-    /// New slot, dialled right away. The node goes into the graph first so
+-    /// an `ADD_EDGE` arriving via another path can find it.
++    /// New slot, dialled right away unless `OnDemand` is asleep (the
++    /// wake dials it). The node goes into the graph first so an
++    /// `ADD_EDGE` arriving via another path can find it.
+     pub(super) fn add_outgoing(&mut self, name: String, origin: OutOrigin) {
+         self.lookup_or_add_node(&name);
+         let addr_cache = AddressCache::open(&self.confbase, &name);
+         let oid = self
+             .outgoings
+             .insert(Outgoing::new(name, origin, addr_cache));
+-        self.setup_outgoing_connection(oid);
++        if !self.ondemand.as_ref().is_some_and(|od| od.asleep) {
++            self.setup_outgoing_connection(oid);
++        }
+     }
+ 
+     /// Backoff over, or `tinc retry`: dial now if the slot is waiting.
+diff --git a/crates/tincd/src/daemon/dns_forward.rs b/crates/tincd/src/daemon/dns_forward.rs
+new file mode 100644
+index 00000000..781930d6
+--- /dev/null
++++ b/crates/tincd/src/daemon/dns_forward.rs
+@@ -0,0 +1,190 @@
++//! `DNSForward`: queries the DNS stub does not own (`dns::owns`) are
++//! relayed over plain UDP to upstream resolvers.
++//!
++//! One unconnected socket per address family, opened on first use and
++//! sent from like any other daemon socket (on Android tincd's app is
++//! excluded from its own VPN, so this reaches the real network). Each
++//! query goes to every upstream under a fresh random ID; the first
++//! answer from a current upstream whose ID is in flight goes back to
++//! the client from `DNSAddress`, with the client's ID. Later answers
++//! find no entry and are dropped. At most [`MAX_INFLIGHT`] entries,
++//! expired after [`TIMEOUT`] when the table is full; a lost query is
++//! the client's to retry.
++//!
++//! No TCP: a truncated (TC) answer passes through as is, and the
++//! client's TCP retry to `DNSAddress` gets the normal route treatment
++//! (ICMP unreachable unless a node owns the address).
++//!
++//! Nothing here touches `OnDemand`: forwarding neither wakes a sleeping
++//! daemon nor counts as activity.
++
++use std::collections::HashMap;
++use std::io;
++use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
++use std::os::fd::AsFd;
++use std::time::{Duration, Instant};
++
++use rand_core::Rng;
++use tinc_crypto::os_rng;
++
++use super::{Daemon, IoWhat};
++use crate::dns::Client;
++use crate::event::Io;
++use crate::wire::array;
++
++/// Past this an unanswered query may be evicted.
++const TIMEOUT: Duration = Duration::from_secs(5);
++/// Queries in flight; more are dropped until some are answered or expire.
++const MAX_INFLIGHT: usize = 256;
++/// Largest answer relayed. Clients advertise at most this as EDNS size;
++/// a bigger datagram would arrive cut and is dropped.
++const MAX_ANSWER: usize = 4096;
++
++struct Pending {
++    client: Client,
++    /// The client's query ID.
++    id: u16,
++    /// Ethernet header of the query, for the reply's MACs.
++    eth: [u8; 14],
++    deadline: Instant,
++}
++
++/// Forwarding state; idle (no sockets) until the first relayed query.
++#[derive(Default)]
++pub(crate) struct DnsForward {
++    /// IPv4 and IPv6 socket; registered for life once open.
++    socks: [Option<UdpSocket>; 2],
++    /// By the ID sent upstream.
++    inflight: HashMap<u16, Pending>,
++}
++
++impl Daemon {
++    /// Relay `query`, which `client` sent in `frame`, to every upstream.
++    pub(super) fn dns_forward(
++        &mut self,
++        upstreams: &[SocketAddr],
++        frame: &[u8],
++        client: Client,
++        query: &[u8],
++    ) {
++        let now = self.timers.now();
++        let inflight = &mut self.dns_fwd.inflight;
++        if inflight.len() >= MAX_INFLIGHT {
++            inflight.retain(|_, p| p.deadline > now);
++        }
++        let (Some(&[a, b]), Some(&eth)) = (query.get(..2), array::<14>(frame, 0)) else {
++            return;
++        };
++        if inflight.len() >= MAX_INFLIGHT {
++            log::debug!(target: "tincd::dns", "{MAX_INFLIGHT} queries in flight, dropping one");
++            return;
++        }
++        let id = loop {
++            let mut r = [0u8; 2];
++            os_rng().fill_bytes(&mut r);
++            let id = u16::from_be_bytes(r);
++            if !inflight.contains_key(&id) {
++                break id;
++            }
++        };
++        inflight.insert(
++            id,
++            Pending {
++                client,
++                id: u16::from_be_bytes([a, b]),
++                eth,
++                deadline: now + TIMEOUT,
++            },
++        );
++        let mut out = query.to_vec();
++        if let Some(h) = out.get_mut(..2) {
++            h.copy_from_slice(&id.to_be_bytes());
++        }
++        for &up in upstreams {
++            let Some(sock) = self.dns_fwd_socket(up.is_ipv6()) else {
++                continue;
++            };
++            if let Err(e) = sock.send_to(&out, up) {
++                log::debug!(target: "tincd::dns", "forward to {up}: {e}");
++            }
++        }
++    }
++
++    /// The socket for one family, opened and registered on first use.
++    fn dns_fwd_socket(&mut self, v6: bool) -> Option<&UdpSocket> {
++        let i = usize::from(v6);
++        if self.dns_fwd.socks.get(i)?.is_none() {
++            let any: SocketAddr = if v6 {
++                (Ipv6Addr::UNSPECIFIED, 0).into()
++            } else {
++                (Ipv4Addr::UNSPECIFIED, 0).into()
++            };
++            let opened = UdpSocket::bind(any).and_then(|s| {
++                s.set_nonblocking(true)?;
++                self.ev
++                    .add(s.as_fd(), Io::Read, IoWhat::DnsUpstream(u8::from(v6)))?;
++                Ok(s)
++            });
++            match opened {
++                Ok(s) => *self.dns_fwd.socks.get_mut(i)? = Some(s),
++                Err(e) => {
++                    log::debug!(target: "tincd::dns", "forwarding socket {any}: {e}");
++                    return None;
++                }
++            }
++        }
++        self.dns_fwd.socks.get(i)?.as_ref()
++    }
++
++    /// Answers on socket `i`: back to their clients.
++    pub(super) fn on_dns_upstream(&mut self, i: u8) {
++        let mut buf = [0u8; MAX_ANSWER + 1];
++        loop {
++            let Some(Some(sock)) = self.dns_fwd.socks.get(usize::from(i)) else {
++                return;
++            };
++            let (len, from) = match sock.recv_from(&mut buf) {
++                Ok(r) => r,
++                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return,
++                Err(e) => {
++                    log::debug!(target: "tincd::dns", "forwarding socket: {e}");
++                    return;
++                }
++            };
++            let Some(answer) = buf.get_mut(..len).filter(|_| len <= MAX_ANSWER) else {
++                continue;
++            };
++            // Only responses, only from a current upstream.
++            let (Some(&[a, b, flags]), true) = (
++                answer.get(..3),
++                self.dns.as_ref().is_some_and(|c| c.forward.contains(&from)),
++            ) else {
++                continue;
++            };
++            if flags & 0x80 == 0 {
++                continue;
++            }
++            let Some(p) = self.dns_fwd.inflight.remove(&u16::from_be_bytes([a, b])) else {
++                continue;
++            };
++            if let Some(h) = answer.get_mut(..2) {
++                h.copy_from_slice(&p.id.to_be_bytes());
++            }
++            let frame = p.client.wrap(&p.eth, answer);
++            log::debug!(target: "tincd::dns", "forwarded answer {len} bytes from {from}");
++            if let Err(e) = self.device.write(&frame) {
++                log::debug!(target: "tincd::dns", "device write failed: {e}");
++            }
++        }
++    }
++
++    /// `DNSForward` from the control socket. `None`: the stub is off.
++    pub(super) fn set_dns_forward(&mut self, values: &[String]) -> Option<Result<(), String>> {
++        let cfg = self.dns.as_mut()?;
++        let r = cfg.set_forward(values);
++        if r.is_ok() {
++            log::info!(target: "tincd::dns", "DNSForward = {}", values.join(" "));
++        }
++        Some(r)
++    }
++}
+diff --git a/crates/tincd/src/daemon/dormant.rs b/crates/tincd/src/daemon/dormant.rs
+new file mode 100644
+index 00000000..51019ea1
+--- /dev/null
++++ b/crates/tincd/src/daemon/dormant.rs
+@@ -0,0 +1,468 @@
++//! Relay side of the `OnDemand` doorbell (`docs/design/DESIGN-wakeup.md`).
++//!
++//! Every router-mode node that is not itself `OnDemand` announces
++//! `ConnOptions::DOORBELL` and holds up to [`MAX_DORMANT`] dormant meta
++//! connections of sleeping nodes. While one is held the relay announces the
++//! sleeper's subnets (only those the graph already attributes to it) as its
++//! own at a worse weight, so the mesh routes them here. Directed unicast for
++//! them is held, bounded by count, bytes and [`HOLD_TIMEOUT`], and rings
++//! `WAKE`; after `AWAKE` the conn is an ordinary meta connection again, the
++//! fallback subnets go away, and the held packets follow the sleeper's own
++//! route. Multicast and broadcast never ring.
++
++#![forbid(unsafe_code)]
++
++use std::collections::{HashMap, VecDeque};
++#[cfg(debug_assertions)]
++use std::env;
++use std::mem;
++use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
++use std::str;
++use std::time::{Duration, Instant};
++
++use tinc_proto::{Request, Subnet};
++
++use super::ondemand::{HOLD_TIMEOUT, LOG_TARGET, describe, unicast};
++use super::{ConnId, Daemon, RoutingMode, TimerWhat};
++use crate::conn::Dormant;
++use crate::dispatch::{ConnOptions, DispatchError};
++use crate::event::{TimerHandle, Timers};
++use crate::graph::NodeId;
++use crate::packet::{ETH_P_IP, ETH_P_IPV6, ethertype};
++use crate::route_decide::{
++    ICMP_DEST_UNREACH, ICMP_NET_UNREACH, ICMP6_DST_UNREACH, ICMP6_DST_UNREACH_NOROUTE, RouteResult,
++};
++use crate::subnet_tree;
++
++/// Dormant connections one relay holds; each costs a socket, SPTPS state
++/// and a bounded hold queue. Past it `DORMANT` is refused.
++pub(crate) const MAX_DORMANT: usize = 100;
++
++/// [`MAX_DORMANT`]; debug builds take `TINCD_MAX_DORMANT` from the
++/// environment so the netns tests can fill a relay without a hundred
++/// sleepers. Release builds have no knob.
++fn max_dormant() -> usize {
++    #[cfg(debug_assertions)]
++    if let Some(n) = env::var("TINCD_MAX_DORMANT")
++        .ok()
++        .and_then(|v| v.parse().ok())
++    {
++        return n;
++    }
++    MAX_DORMANT
++}
++
++/// A held doorbell without any traffic (the sleeper's keepalive `PING`)
++/// for this long is closed. Twice the app's longest keepalive interval.
++pub(crate) const DORMANT_TIMEOUT: Duration = Duration::from_hours(2);
++
++/// Fallback subnets are announced this much worse than the sleeper's own,
++/// so its own win the moment it is reachable again.
++const FALLBACK_WEIGHT: i32 = 1000;
++
++/// Per-sleeper hold bounds; beyond them packets get ICMP unreachable.
++const HOLD_PACKETS: usize = 64;
++const HOLD_BYTES: usize = 128 * 1024;
++
++/// `WAKE` is sent again for new traffic if the sleeper has not woken
++/// within this long (a lost wake-up, or a sleeper still on its way).
++const WAKE_REPEAT: Duration = Duration::from_secs(3);
++
++/// `DORMANT` answer codes.
++pub(crate) const DORMANT_HELD: u32 = 0;
++pub(crate) const DORMANT_REFUSED: u32 = 1;
++
++struct Sleeper {
++    node: NodeId,
++    name: String,
++    /// What we announce on its behalf, as added to our subnet tree.
++    fallback: Vec<Subnet>,
++    rung: Option<Instant>,
++}
++
++struct Held {
++    deadline: Instant,
++    from: Option<NodeId>,
++    frame: Box<[u8]>,
++}
++
++/// Held doorbells and the packets waiting for their sleepers.
++pub(crate) struct Doorbells {
++    sleepers: HashMap<ConnId, Sleeper>,
++    /// Keyed by sleeper, outliving the doorbell: after `AWAKE` the
++    /// packets wait for the sleeper's route and key.
++    held: HashMap<NodeId, VecDeque<Held>>,
++    hold_timer: TimerHandle,
++}
++
++impl Doorbells {
++    pub(crate) fn new(timers: &mut Timers<TimerWhat>) -> Self {
++        Self {
++            sleepers: HashMap::new(),
++            held: HashMap::new(),
++            hold_timer: timers.add(TimerWhat::DoorbellHold),
++        }
++    }
++
++    pub(crate) fn has_held(&self) -> bool {
++        !self.held.is_empty()
++    }
++
++    /// The sleeper (doorbell conn) whose fallback subnet covers `dst`.
++    fn covering(&self, dst: IpAddr) -> Option<ConnId> {
++        self.sleepers
++            .iter()
++            .find(|(_, s)| s.fallback.iter().any(|f| subnet_tree::covers(f, dst)))
++            .map(|(&id, _)| id)
++    }
++}
++
++/// Destination IP of a router-mode frame.
++fn dst_addr(data: &[u8]) -> Option<IpAddr> {
++    match ethertype(data)? {
++        ETH_P_IP => {
++            let b: [u8; 4] = data.get(30..34)?.try_into().ok()?;
++            Some(IpAddr::V4(Ipv4Addr::from(b)))
++        }
++        ETH_P_IPV6 => {
++            let b: [u8; 16] = data.get(38..54)?.try_into().ok()?;
++            Some(IpAddr::V6(Ipv6Addr::from(b)))
++        }
++        _ => None,
++    }
++}
++
++/// What `route()` says for an unreachable owner.
++fn unreachable(data: &[u8]) -> RouteResult<NodeId> {
++    if ethertype(data) == Some(ETH_P_IPV6) {
++        RouteResult::Unreachable {
++            icmp_type: ICMP6_DST_UNREACH,
++            icmp_code: ICMP6_DST_UNREACH_NOROUTE,
++        }
++    } else {
++        RouteResult::Unreachable {
++            icmp_type: ICMP_DEST_UNREACH,
++            icmp_code: ICMP_NET_UNREACH,
++        }
++    }
++}
++
++fn with_weight(s: Subnet, weight: i32) -> Subnet {
++    match s {
++        Subnet::V4 { addr, prefix, .. } => Subnet::V4 {
++            addr,
++            prefix,
++            weight,
++        },
++        Subnet::V6 { addr, prefix, .. } => Subnet::V6 {
++            addr,
++            prefix,
++            weight,
++        },
++        Subnet::Mac { addr, .. } => Subnet::Mac { addr, weight },
++    }
++}
++
++impl Daemon {
++    /// `DORMANT`. On an `OnDemand` node it is the relay's answer to ours;
++    /// anywhere else a peer asks us to hold its doorbell. Before the
++    /// peer's `ACK` the answer waits for it ([`Self::dormant_hold`]).
++    pub(super) fn on_dormant(&mut self, id: ConnId, body: &[u8]) -> Result<bool, DispatchError> {
++        if self.ondemand.is_some() {
++            let code = body
++                .split(u8::is_ascii_whitespace)
++                .filter(|t| !t.is_empty())
++                .nth(1)
++                .and_then(|t| str::from_utf8(t).ok()?.parse::<u32>().ok())
++                .ok_or(DispatchError::UnknownRequest)?;
++            self.ondemand_dormant_reply(id, code);
++            return Ok(false);
++        }
++        let conn = self.conn_mut(id);
++        if conn.dormant != Dormant::No {
++            return Ok(false);
++        }
++        if !conn.active {
++            // Pre-`ACK` (the gate lets nothing else through): the
++            // conn never becomes active.
++            conn.dormant = Dormant::Asked;
++            return Ok(false);
++        }
++        if !self.can_hold() {
++            return Ok(self.refuse_dormant(id));
++        }
++        self.park(id, Dormant::Held);
++        Ok(self.hold_sleeper(id))
++    }
++
++    /// The `ACK` after a pre-`ACK` `DORMANT`: hold the conn as a
++    /// doorbell or refuse. A refused conn stays in limbo, neither active
++    /// nor held, until the sleeper closes it or the auth timeout does.
++    pub(super) fn dormant_hold(&mut self, id: ConnId) -> bool {
++        if let Some(conn) = self.conns.get_mut(id)
++            && mem::take(&mut conn.counted_pending)
++        {
++            self.pending_meta = self.pending_meta.saturating_sub(1);
++        }
++        if !self.can_hold() {
++            return self.refuse_dormant(id);
++        }
++        let now = self.timers.now();
++        let conn = self.conn_mut(id);
++        conn.dormant = Dormant::Held;
++        conn.last_ping_time = now;
++        self.hold_sleeper(id)
++    }
++
++    fn can_hold(&self) -> bool {
++        self.myself_options.contains(ConnOptions::DOORBELL)
++            && self.settings.routing_mode == RoutingMode::Router
++            && self.doorbells.sleepers.len() < max_dormant()
++    }
++
++    fn refuse_dormant(&mut self, id: ConnId) -> bool {
++        let held = self.doorbells.sleepers.len();
++        let conn = self.conn_mut(id);
++        log::info!(target: LOG_TARGET,
++                   "Refusing to hold a doorbell for {} ({held} held)", conn.name);
++        conn.send(format_args!("{} {DORMANT_REFUSED}", Request::Dormant))
++    }
++
++    /// Register the parked conn `id` and announce its owner's subnets as
++    /// ours. A newer doorbell from the same node replaces the old one.
++    fn hold_sleeper(&mut self, id: ConnId) -> bool {
++        let name = self.conn(id).name.clone();
++        let older: Vec<ConnId> = self
++            .doorbells
++            .sleepers
++            .iter()
++            .filter(|&(&cid, s)| cid != id && s.name == name)
++            .map(|(&cid, _)| cid)
++            .collect();
++        for cid in older {
++            self.terminate(cid);
++        }
++        let node = self.lookup_or_add_node(&name);
++        self.doorbells.sleepers.insert(
++            id,
++            Sleeper {
++                node,
++                name: name.clone(),
++                fallback: Vec::new(),
++                rung: None,
++            },
++        );
++        let mut nw = false;
++        for s in self.subnets.owned_by(&name) {
++            nw |= self.add_fallback(id, s);
++        }
++        let count = self
++            .doorbells
++            .sleepers
++            .get(&id)
++            .map_or(0, |s| s.fallback.len());
++        log::info!(target: LOG_TARGET,
++                   "Holding a doorbell for {name}, standing in for {count} subnets");
++        nw | self
++            .conn_mut(id)
++            .send(format_args!("{} {DORMANT_HELD}", Request::Dormant))
++    }
++
++    /// Announce `own` (a subnet of the sleeper on `id`) as ours.
++    fn add_fallback(&mut self, id: ConnId, own: Subnet) -> bool {
++        if matches!(own, Subnet::Mac { .. }) {
++            return false;
++        }
++        let fb = with_weight(own, own.weight().saturating_add(FALLBACK_WEIGHT));
++        let myname = self.name.clone();
++        if self.subnets.contains(&fb, &myname) {
++            return false;
++        }
++        let Some(s) = self.doorbells.sleepers.get_mut(&id) else {
++            return false;
++        };
++        s.fallback.push(fb);
++        self.add_subnet(fb, myname.clone());
++        self.tx_snap_refresh_subnets();
++        let mut nw = false;
++        for cid in self.broadcast_targets(None) {
++            nw |= self.send_subnet(cid, Request::AddSubnet, &myname, &fb);
++        }
++        nw
++    }
++
++    fn withdraw_fallback(&mut self, fb: &Subnet) -> bool {
++        let myname = self.name.clone();
++        if !self.subnets.del(fb, &myname) {
++            return false;
++        }
++        self.tx_snap_refresh_subnets();
++        let mut nw = false;
++        for cid in self.broadcast_targets(None) {
++            nw |= self.send_subnet(cid, Request::DelSubnet, &myname, fb);
++        }
++        nw
++    }
++
++    /// The held doorbell `id` ended (`AWAKE` or close): withdraw what
++    /// we announced for it. Held packets stay and follow the new route.
++    pub(super) fn dormant_release(&mut self, id: ConnId, name: &str) {
++        let Some(s) = self.doorbells.sleepers.remove(&id) else {
++            return;
++        };
++        log::info!(target: LOG_TARGET, "No longer holding a doorbell for {name}");
++        for fb in &s.fallback {
++            let _nw = self.withdraw_fallback(fb);
++        }
++        self.maybe_set_write_any();
++    }
++
++    /// `AWAKE` on a held doorbell: it is an ordinary meta conn again.
++    pub(super) fn on_awake(&mut self, id: ConnId) -> bool {
++        if self.conn(id).dormant != Dormant::Held {
++            return false;
++        }
++        let name = self.conn(id).name.clone();
++        log::info!(target: LOG_TARGET, "{name} is awake");
++        self.dormant_release(id, &name);
++        self.conn_mut(id).dormant = Dormant::No;
++        self.activate(id)
++    }
++
++    /// Gossip added `subnet` for `owner`: stand in for it too while we
++    /// hold `owner`'s doorbell (we may have been restarted and learnt
++    /// the sleeper's subnets only after it parked here).
++    pub(super) fn doorbell_subnet_added(&mut self, owner: &str, subnet: Subnet) -> bool {
++        let ids: Vec<ConnId> = self
++            .doorbells
++            .sleepers
++            .iter()
++            .filter(|(_, s)| s.name == owner)
++            .map(|(&id, _)| id)
++            .collect();
++        let mut nw = false;
++        for id in ids {
++            nw |= self.add_fallback(id, subnet);
++        }
++        nw
++    }
++
++    /// Gossip removed `subnet` from `owner`: so do we.
++    pub(super) fn doorbell_subnet_removed(&mut self, owner: &str, subnet: &Subnet) -> bool {
++        let mut gone = Vec::new();
++        for s in self.doorbells.sleepers.values_mut() {
++            if s.name != owner {
++                continue;
++            }
++            s.fallback.retain(|fb| {
++                let same = with_weight(*fb, subnet.weight()) == *subnet;
++                if same {
++                    gone.push(*fb);
++                }
++                !same
++            });
++        }
++        let mut nw = false;
++        for fb in &gone {
++            nw |= self.withdraw_fallback(fb);
++        }
++        nw
++    }
++
++    /// A packet routed to us: if it is for a sleeper we hold, hold it
++    /// and ring (directed unicast) or drop it (anything else). `None`
++    /// means not ours to handle.
++    pub(super) fn doorbell_intercept(&mut self, data: &[u8], from: Option<NodeId>) -> Option<bool> {
++        if self.doorbells.sleepers.is_empty() {
++            return None;
++        }
++        let id = self.doorbells.covering(dst_addr(data)?)?;
++        if !unicast(data, &self.subnets) {
++            return Some(false);
++        }
++        let now = self.timers.now();
++        let s = self.doorbells.sleepers.get_mut(&id)?;
++        let node = s.node;
++        let ring = s
++            .rung
++            .is_none_or(|t| now.saturating_duration_since(t) >= WAKE_REPEAT);
++        if ring {
++            s.rung = Some(now);
++            log::info!(target: LOG_TARGET, "Waking {}: {}", s.name, describe(data));
++        }
++        let queue = self.doorbells.held.entry(node).or_default();
++        let bytes: usize = queue.iter().map(|h| h.frame.len()).sum();
++        let mut nw = false;
++        if queue.len() >= HOLD_PACKETS || bytes + data.len() > HOLD_BYTES {
++            let mut frame = data.to_vec();
++            nw |= self.dispatch_route_result(unreachable(data), &mut frame, from);
++        } else {
++            queue.push_back(Held {
++                deadline: now + HOLD_TIMEOUT,
++                from,
++                frame: data.into(),
++            });
++            if self
++                .doorbells
++                .held
++                .values()
++                .map(VecDeque::len)
++                .sum::<usize>()
++                == 1
++            {
++                self.timers.set(&self.doorbells.hold_timer, HOLD_TIMEOUT);
++            }
++        }
++        if ring {
++            nw |= self.conn_mut(id).send(format_args!("{}", Request::Wake));
++        }
++        Some(nw)
++    }
++
++    /// Re-route held packets: forward what can go now, keep what still
++    /// waits for its sleeper, and give expired ones ICMP unreachable.
++    /// Runs after each loop turn while anything is held, and on the hold
++    /// timer.
++    pub(super) fn doorbell_flush(&mut self) {
++        let now = self.timers.now();
++        let held = mem::take(&mut self.doorbells.held);
++        let mut keep: HashMap<NodeId, VecDeque<Held>> = HashMap::new();
++        let mut next: Option<Instant> = None;
++        let mut nw = false;
++        for (node, queue) in held {
++            for mut h in queue {
++                let result = self.route_ip(&h.frame);
++                let parked = matches!(result, RouteResult::Forward { to } if to == self.myself)
++                    && dst_addr(&h.frame)
++                        .and_then(|d| self.doorbells.covering(d))
++                        .is_some();
++                let wait = parked || self.must_wait(&result, h.frame.len(), true);
++                if now < h.deadline && wait {
++                    if !parked {
++                        nw |= self.kick_tunnel(&result);
++                    }
++                    next = Some(next.map_or(h.deadline, |n| n.min(h.deadline)));
++                    keep.entry(node).or_default().push_back(h);
++                } else if parked {
++                    nw |= self.dispatch_route_result(unreachable(&h.frame), &mut h.frame, h.from);
++                } else {
++                    nw |= self.dispatch_route_result(result, &mut h.frame, h.from);
++                }
++            }
++        }
++        // Dispatching cannot hold again (a parked packet takes the ICMP
++        // branch), but keep anything that arrived meanwhile.
++        for (node, queue) in mem::replace(&mut self.doorbells.held, keep) {
++            self.doorbells.held.entry(node).or_default().extend(queue);
++        }
++        match next {
++            Some(t) => self
++                .timers
++                .set(&self.doorbells.hold_timer, t.saturating_duration_since(now)),
++            None => self.timers.del(&self.doorbells.hold_timer),
++        }
++        if nw {
++            self.maybe_set_write_any();
++        }
++    }
++}
+diff --git a/crates/tincd/src/daemon/gossip/subnets.rs b/crates/tincd/src/daemon/gossip/subnets.rs
+index cc60e208..b31a425e 100644
+--- a/crates/tincd/src/daemon/gossip/subnets.rs
++++ b/crates/tincd/src/daemon/gossip/subnets.rs
+@@ -110,6 +110,7 @@ impl Daemon {
+         // returned at the unauthorized-subnet gate above, so this
+         // path always forwards.
+         let mut nw = self.forward_request(from_conn, body);
++        nw |= self.doorbell_subnet_added(&owner_name, subnet);
+ 
+         // The host roamed to the claimant: hand our lease over at once.
+         if let Subnet::Mac { addr, .. } = subnet
+@@ -219,6 +220,6 @@ impl Daemon {
+             self.mac_table.remove(&addr);
+         }
+ 
+-        Ok(nw)
++        Ok(nw | self.doorbell_subnet_removed(&owner_name, &subnet))
+     }
+ }
+diff --git a/crates/tincd/src/daemon/metaconn.rs b/crates/tincd/src/daemon/metaconn.rs
+index f564d027..b677da39 100644
+--- a/crates/tincd/src/daemon/metaconn.rs
++++ b/crates/tincd/src/daemon/metaconn.rs
+@@ -22,11 +22,13 @@ use crate::{invitation_serve, socks};
+ 
+ use crate::addrcache::AddressCache;
+ use crate::dispatch::REQ_DISCONNECT;
++use crate::dispatch::REQ_DNS_FORWARD;
+ use crate::dispatch::REQ_DUMP_CONNECTIONS;
+ use crate::dispatch::REQ_DUMP_EDGES;
+ use crate::dispatch::REQ_DUMP_NODES;
+ use crate::dispatch::REQ_DUMP_SUBNETS;
+ use crate::dispatch::REQ_DUMP_TRAFFIC;
++use crate::dispatch::REQ_KEEPALIVE;
+ use crate::dispatch::REQ_LOOKUP_ADDR;
+ use crate::dispatch::REQ_PURGE;
+ use crate::dispatch::REQ_RELOAD;
+@@ -178,12 +180,14 @@ impl Daemon {
+                 | DispatchResult::DumpEdges
+                 | DispatchResult::Reload
+                 | DispatchResult::Retry
++                | DispatchResult::Keepalive
+                 | DispatchResult::Purge
+                 | DispatchResult::Disconnect(_)
+                 | DispatchResult::DumpTraffic
+                 | DispatchResult::Log(_)
+                 | DispatchResult::Pcap(_)
+                 | DispatchResult::LookupAddr(_)
++                | DispatchResult::DnsForward(_)
+                 | DispatchResult::SetDebug(_) => {
+                     unreachable!("Dump/Reload variants rewritten inline above")
+                 }
+@@ -361,6 +365,10 @@ impl Daemon {
+                 self.on_retry();
+                 self.ctl_ack(id, REQ_RETRY, 0)
+             }
++            DispatchResult::Keepalive => {
++                let result = self.ondemand_keepalive();
++                self.ctl_ack(id, REQ_KEEPALIVE, result)
++            }
+             DispatchResult::Purge => {
+                 let nw_purge = self.purge();
+                 let (r, nw2) = self.ctl_ack(id, REQ_PURGE, 0);
+@@ -412,6 +420,17 @@ impl Daemon {
+                     .collect();
+                 self.ctl_send_dump(id, rows, REQ_LOOKUP_ADDR)
+             }
++            DispatchResult::DnsForward(values) => {
++                let result = match self.set_dns_forward(&values) {
++                    None => -2,
++                    Some(Err(bad)) => {
++                        log::warn!(target: "tincd::dns", "DNSForward = {bad}: not an IP[:port] other than DNSAddress");
++                        -1
++                    }
++                    Some(Ok(())) => 0,
++                };
++                self.ctl_ack(id, REQ_DNS_FORWARD, result)
++            }
+             DispatchResult::DumpTraffic => {
+                 let rows = self.dump_traffic_rows();
+                 self.ctl_send_dump(id, rows, REQ_DUMP_TRAFFIC)
+@@ -560,14 +579,20 @@ impl Daemon {
+                                "SPTPS handshake completed with {} ({})",
+                                conn.name, conn.hostname);
+                     if conn.allow_request == Some(Request::Ack) {
+-                        let now = self.timers.now();
+-                        needs_write |= send_ack(
+-                            conn,
+-                            self.my_udp_port,
+-                            self.myself_options,
+-                            self.settings.global_weight,
+-                            now,
+-                        );
++                        if self.ondemand.as_ref().is_some_and(|od| od.asleep) {
++                            // Dialled for a doorbell: the peer's ACK
++                            // decides what ours is preceded by.
++                            conn.ack_deferred = true;
++                        } else {
++                            let now = self.timers.now();
++                            needs_write |= send_ack(
++                                conn,
++                                self.my_udp_port,
++                                self.myself_options,
++                                self.settings.global_weight,
++                                now,
++                            );
++                        }
+                     }
+                 }
+                 Output::Record { bytes, .. } => {
+@@ -598,9 +623,21 @@ impl Daemon {
+                         Request::UdpInfo => self.on_udp_info(id, body),
+                         Request::MtuInfo => self.on_mtu_info(id, body),
+                         Request::Ping => {
++                            let now = self.timers.now();
+                             let conn = self.conn_mut(id);
++                            // A held doorbell lives on its sleeper's
++                            // keepalive (`DORMANT_TIMEOUT`).
++                            if conn.dormant.parked() {
++                                conn.last_ping_time = now;
++                            }
+                             Ok(conn.send(format_args!("{}", Request::Pong)))
+                         }
++                        Request::Dormant => self.on_dormant(id, body),
++                        Request::Wake => {
++                            self.ondemand_rung(id);
++                            Ok(false)
++                        }
++                        Request::Awake => Ok(self.on_awake(id)),
+                         Request::Pong => {
+                             // Real clock, not `self.timers.now()`: that
+                             // is cached at `tick()` before `epoll_wait`
+diff --git a/crates/tincd/src/daemon/net/device.rs b/crates/tincd/src/daemon/net/device.rs
+index c01dd446..0639f8ce 100644
+--- a/crates/tincd/src/daemon/net/device.rs
++++ b/crates/tincd/src/daemon/net/device.rs
+@@ -197,6 +197,11 @@ impl Daemon {
+                             // raw IP payload we got from the kernel.
+                             let myself_tunnel = self.dp.tunnels.entry(self.myself).or_default();
+                             myself_tunnel.stats.add_in(1, len as u64);
++                            // Bypasses `forward_packet`: an `OnDemand` daemon must still
++                            // see this (always unicast TCP data) as activity.
++                            if let Some(od) = self.ondemand.as_mut() {
++                                od.note_activity();
++                            }
+ 
+                             // TSO is single-flow, so every chunk shares a destination and the route
+                             // lookup amortises via `last_routes[]`; `forward_packet` still runs per
+diff --git a/crates/tincd/src/daemon/net/route.rs b/crates/tincd/src/daemon/net/route.rs
+index 5adb9d23..feed7446 100644
+--- a/crates/tincd/src/daemon/net/route.rs
++++ b/crates/tincd/src/daemon/net/route.rs
+@@ -72,18 +72,30 @@ impl Daemon {
+             return nw;
+         }
+ 
+-        // Close over node_ids+graph and gate on reachability.
+-        // `myself` is always reachable, so the "only check reachable
+-        // for REMOTE owners" falls out without an explicit string
+-        // compare.
++        let result = self.route_ip(data);
++        // Anything else to `DNSAddress` (TCP fallback, other ports) takes the
++        // normal route but must not wake an `OnDemand` daemon either.
++        if from.is_none()
++            && self.ondemand.is_some()
++            && !self.dns.as_ref().is_some_and(|c| dns::to_dns_addr(data, c))
++            && self.ondemand_intercept(&result, data, &mut nw)
++        {
++            return nw;
++        }
++
++        nw | self.dispatch_route_result(result, data, from)
++    }
++
++    /// Router-mode `route()` over the live subnet table, gated on
++    /// reachability. `myself` is always reachable, so the "only check
++    /// reachable for REMOTE owners" falls out without a name compare.
++    pub(in crate::daemon) fn route_ip(&self, data: &[u8]) -> RouteResult<NodeId> {
+         let node_ids = &self.node_ids;
+         let graph = &self.graph;
+-        let result = route(data, &self.subnets, |name| {
++        route(data, &self.subnets, |name| {
+             let nid = *node_ids.get(name)?;
+             graph.node(nid).filter(|n| n.reachable).map(|_| nid)
+-        });
+-
+-        nw | self.dispatch_route_result(result, data, from)
++        })
+     }
+ 
+     /// The reachable owner `route()` would pick for `addr`, and its subnet.
+@@ -317,7 +329,7 @@ impl Daemon {
+ 
+     /// `RouteResult` dispatch. Shared by Router and Switch paths.
+     #[expect(clippy::needless_pass_by_value)] // consumed by match (moves out NodeId from variants)
+-    fn dispatch_route_result(
++    pub(in crate::daemon) fn dispatch_route_result(
+         &mut self,
+         result: RouteResult<NodeId>,
+         data: &mut [u8],
+@@ -325,6 +337,14 @@ impl Daemon {
+     ) -> bool {
+         match result {
+             RouteResult::Forward { to } if to == self.myself => {
++                // A subnet we stand in for while holding its owner's
++                // doorbell: hold and ring, not our device.
++                if let Some(nw) = self.doorbell_intercept(data, from) {
++                    return nw;
++                }
++                if from.is_some() && self.ondemand.is_some() {
++                    self.ondemand_inbound(data);
++                }
+                 self.send_packet_myself(data);
+                 false
+             }
+@@ -586,59 +606,35 @@ impl Daemon {
+     }
+ 
+     /// DNS stub TUN intercept (Rust-only): `true` if `data` was a DNS query to the
+-    /// magic IP and a reply was written, so the caller skips `route()`; `false`
+-    /// after ~5 byte compares otherwise. The caller has checked
+-    /// `self.dns.is_some()`; the take/put-back avoids the borrow conflict with
+-    /// `device.write(&self)` and moves only two `Option<IpAddr>` and a
+-    /// `String`.
++    /// magic IP, now answered, forwarded (`DNSForward`) or dropped, so the caller
++    /// skips `route()`; `false` after ~5 byte compares otherwise. The caller has
++    /// checked `self.dns.is_some()`; the take/put-back avoids the borrow conflict
++    /// with `device.write(&self)`. Never wakes `OnDemand` or counts as activity.
+     fn try_dns_intercept(&mut self, data: &[u8]) -> bool {
+         let Some(cfg) = self.dns.take() else {
+             return false;
+         };
+-        // v4 path. `match_v4` does the full eth+IP+UDP+port check;
+-        // None means "not for us" — fall through to v6 then route().
+-        let hit = if let Some(dns_ip) = cfg.dns_addr4
+-            && let Some((src, sport, dns)) = dns::match_v4(data, dns_ip)
+-        {
+-            let Some(reply) = dns::answer(dns, &cfg, &self.subnets, &self.name) else {
+-                // Malformed past header recovery (truncated ID, or
+-                // QR bit set = reflection attempt). Drop silently.
+-                // not route() — it'd Forward{to:myself} (the magic IP
+-                // is on the TUN), and the kernel would ICMP port-
+-                // unreachable, leaking that something's there.
+-                self.dns = Some(cfg);
+-                return true;
+-            };
+-            let frame = dns::wrap_v4(data, &reply, dns_ip, src, sport);
++        // `match_query` does the full eth+IP+UDP+port check.
++        let Some((client, query)) = dns::match_query(data, &cfg) else {
++            self.dns = Some(cfg);
++            return false;
++        };
++        if !cfg.forward.is_empty() && !dns::owns(query, &cfg, &self.subnets) {
++            self.dns_forward(&cfg.forward, data, client, query);
++        } else if let Some(reply) = dns::answer(query, &cfg, &self.subnets, &self.name) {
+             log::debug!(target: "tincd::dns",
+-                        "reply {} bytes to {src}:{sport}", reply.len());
+-            if let Err(e) = self.device.write(&frame) {
++                        "reply {} bytes to {client:?}", reply.len());
++            // UDP checksum included, mandatory for IPv6 (RFC 8200 §8.1).
++            if let Err(e) = self.device.write(&client.wrap(data, &reply)) {
+                 log::debug!(target: "tincd::dns",
+                             "device write failed: {e}");
+             }
+-            true
+         }
+-        // v6 path. Same shape; UDP checksum is mandatory here
+-        // (RFC 8200 §8.1) — wrap_v6 always computes it.
+-        else if let Some(dns_ip) = cfg.dns_addr6
+-            && let Some((src, sport, dns)) = dns::match_v6(data, &dns_ip)
+-        {
+-            let Some(reply) = dns::answer(dns, &cfg, &self.subnets, &self.name) else {
+-                self.dns = Some(cfg);
+-                return true;
+-            };
+-            let frame = dns::wrap_v6(data, &reply, &dns_ip, &src, sport);
+-            log::debug!(target: "tincd::dns",
+-                        "reply {} bytes to [{src}]:{sport}", reply.len());
+-            if let Err(e) = self.device.write(&frame) {
+-                log::debug!(target: "tincd::dns",
+-                            "device write failed: {e}");
+-            }
+-            true
+-        } else {
+-            false
+-        };
++        // `answer` None: malformed past header recovery (truncated ID, or QR bit
++        // set = reflection attempt). Dropped silently, not route()d: it'd
++        // Forward{to:myself} (the magic IP is on the TUN), and the kernel would
++        // ICMP port-unreachable, leaking that something's there.
+         self.dns = Some(cfg);
+-        hit
++        true
+     }
+ }
+diff --git a/crates/tincd/src/daemon/net/rx.rs b/crates/tincd/src/daemon/net/rx.rs
+index 42ae3819..953066c4 100644
+--- a/crates/tincd/src/daemon/net/rx.rs
++++ b/crates/tincd/src/daemon/net/rx.rs
+@@ -1,4 +1,5 @@
+ use super::super::Daemon;
++use super::super::ondemand::LOG_TARGET as ONDEMAND_LOG;
+ use super::{PUNT_DRAIN_CAP, UDP_RX_BATCH, UDP_RX_BUFSZ, UdpRxBatch, ss_to_std};
+ #[cfg(not(any(target_os = "linux", target_os = "android")))]
+ use nix::sys::socket::{SockaddrStorage as NixSS, recvfrom};
+@@ -85,6 +86,16 @@ impl Daemon {
+             return; // `sock` drops → close
+         }
+ 
++        // An `OnDemand` daemon wakes only for its own device's traffic. A
++        // peer holding an outgoing slot to us (its `AutoConnect` picked us
++        // while awake) redials the moment our idle close drops it; waking
++        // for that would undo every sleep.
++        if self.ondemand.as_ref().is_some_and(|od| od.asleep) {
++            log::info!(target: ONDEMAND_LOG,
++                       "Refusing connection from {peer}: asleep");
++            return; // `sock` drops → close
++        }
++
+         // Checked after accept: refusing to accept would busy-loop
+         // LT epoll. accept+close is cheap; the SPTPS state isn't.
+         if self.pending_meta >= MAX_PENDING_META {
+@@ -284,6 +295,9 @@ impl Daemon {
+                 && let Some(frame) = rx_fast_scratch.get_mut(..len)
+             {
+                 target.handles.stats.add_in(1, len as u64);
++                if self.ondemand.is_some() {
++                    self.ondemand_inbound(frame);
++                }
+                 // Consumed; the replay window advanced so the slow path won't see it. GRO
+                 // offer or TUN write inline. Without GRO (Darwin utun) use `write_stage` so
+                 // the batch ships in one `sendmsg_x`; elsewhere that is plain `write`.
+diff --git a/crates/tincd/src/daemon/ondemand.rs b/crates/tincd/src/daemon/ondemand.rs
+new file mode 100644
+index 00000000..3c21d871
+--- /dev/null
++++ b/crates/tincd/src/daemon/ondemand.rs
+@@ -0,0 +1,924 @@
++//! `OnDemand = yes`: no meta connections and no armed timers until the device
++//! has a packet for the VPN. That packet races all `ConnectTo` candidates and
++//! keeps the first to ACK (the closest); data then goes direct over UDP as usual.
++//! Packets without a route or key yet are held and replayed. After `IdleTimeout`
++//! seconds in which the device initiated nothing, everything is closed and
++//! `epoll_wait` blocks. Peers dialling in while asleep are refused: a peer
++//! with an outgoing slot to us redials the moment we close it, which would
++//! otherwise wake us again right after every sleep.
++//!
++//! One connection may survive the sleep as a doorbell
++//! (`docs/design/DESIGN-wakeup.md`, relay side in `dormant.rs`): the meta
++//! connection to a peer that announced `ConnOptions::DOORBELL` gets `DORMANT`
++//! instead of a close; without one, the capable `ConnectTo` peers race for it
++//! and the first to answer the handshake gets `DORMANT` in place of becoming
++//! active. The relay's `WAKE` wakes us; `AWAKE` turns the doorbell back into
++//! our meta connection without a handshake. `REQ_RETRY` (network change)
++//! races for a new doorbell without waking, and `REQ_KEEPALIVE` pings it.
++//!
++//! Wake, sleep and refusal lines log under [`LOG_TARGET`] so an embedder
++//! running at `warn` can still enable just these.
++
++#![forbid(unsafe_code)]
++
++use std::collections::{HashMap, HashSet, VecDeque};
++use std::mem;
++use std::time::{Duration, Instant};
++
++use super::dormant::DORMANT_HELD;
++use super::intervals::{HOUSEKEEP_SWEEP, PERIODIC_TICK, PING_SWEEP};
++use super::{ConnId, Daemon, TimerWhat};
++use crate::clock;
++use crate::conn::Dormant;
++use crate::dispatch::ConnOptions;
++use crate::event::{TimerHandle, Timers};
++use crate::graph::NodeId;
++use crate::outgoing::{OutOrigin, OutState, Outgoing, OutgoingId};
++use crate::packet::{ETH_P_IP, ETH_P_IPV6, ethertype};
++use crate::route_decide::RouteResult;
++use crate::subnet_tree::SubnetTree;
++use crate::tunnel::TunnelState;
++use slotmap::SlotMap;
++use std::net::{IpAddr, Ipv4Addr, SocketAddr};
++use std::ops::Range;
++use tinc_proto::{Request, Subnet};
++
++/// Log target of the sleep/wake lines.
++pub(crate) const LOG_TARGET: &str = "tincd::ondemand";
++
++/// How long a packet waits for its route and tunnel key. Covers a meta
++/// handshake plus `REQ_KEY` over a slow mobile link; past it the packet
++/// takes the normal path (ICMP unreachable or drop).
++pub(crate) const HOLD_TIMEOUT: Duration = Duration::from_secs(10);
++
++/// Held-packet cap; beyond it packets take the normal path.
++const HOLD_MAX: usize = 128;
++
++struct Held {
++    deadline: Instant,
++    frame: Box<[u8]>,
++}
++
++/// Sleep/wake state. `Some` on the daemon iff `OnDemand = yes`.
++#[expect(clippy::struct_excessive_bools)] // independent flags, not a state enum
++pub(crate) struct OnDemand {
++    pub(crate) asleep: bool,
++    idle_timer: TimerHandle,
++    hold_timer: TimerHandle,
++    /// Set by a directed unicast packet in either direction ([`unicast`]),
++    /// cleared by the idle check; `last_active` is when it was last seen.
++    activity: bool,
++    last_active: Instant,
++    /// Start of the window in which unroutable packets are held.
++    woke_at: Instant,
++    held: VecDeque<Held>,
++    /// Our doorbell (`Dormant::Mine`) while asleep.
++    doorbell: Option<ConnId>,
++    /// Asleep and after a (new) doorbell: the next capable `ConnectTo`
++    /// peer to answer our handshake gets `DORMANT`.
++    racing: bool,
++    /// Peers that refused our doorbell since the last network change.
++    refused: HashSet<String>,
++    /// Whether a peer's last `ACK` to us announced `DOORBELL`; beats
++    /// what the graph says.
++    capable: HashMap<String, bool>,
++    /// A doorbell died since the last `REQ_KEEPALIVE`.
++    lost: bool,
++    /// `PONG` deadline of the keepalive `PING` on the doorbell.
++    pong_timer: TimerHandle,
++}
++
++impl OnDemand {
++    pub(crate) fn new(timers: &mut Timers<TimerWhat>) -> Self {
++        let now = timers.now();
++        Self {
++            asleep: true,
++            idle_timer: timers.add(TimerWhat::OnDemandIdle),
++            hold_timer: timers.add(TimerWhat::OnDemandHold),
++            activity: false,
++            last_active: now,
++            woke_at: now,
++            held: VecDeque::new(),
++            doorbell: None,
++            racing: false,
++            refused: HashSet::new(),
++            capable: HashMap::new(),
++            lost: false,
++            pong_timer: timers.add(TimerWhat::OnDemandPong),
++        }
++    }
++
++    pub(crate) fn has_held(&self) -> bool {
++        !self.held.is_empty()
++    }
++
++    /// Directed unicast passed through ([`unicast`]); keeps it awake.
++    pub(crate) fn note_activity(&mut self) {
++        self.activity = true;
++    }
++
++    /// A peer's `ACK` told whether it can hold our doorbell.
++    pub(crate) fn learn(&mut self, name: &str, capable: bool) {
++        if self.capable.get(name) != Some(&capable) {
++            self.capable.insert(name.to_owned(), capable);
++        }
++    }
++}
++
++/// Whether a router-mode frame has a directed unicast destination: not
++/// multicast (`224/4`, `ff00::/8`), `255.255.255.255`, the broadcast address of
++/// a known IPv4 subnet, or IPv6 link-local. Only these wake an `OnDemand`
++/// daemon or keep it awake, in either direction, so multicast discovery
++/// (SSDP, MLD, LAN sync beacons) on a busy mesh cannot.
++pub(crate) fn unicast(data: &[u8], subnets: &SubnetTree) -> bool {
++    match ethertype(data) {
++        Some(ETH_P_IP) => {
++            let Some(&[a, b, c, d]) = data.get(30..34) else {
++                return false;
++            };
++            let dst = Ipv4Addr::new(a, b, c, d);
++            // 224/4 multicast and above (240/4, 255.255.255.255); an
++            // ownerless subnet is a `BroadcastSubnet`.
++            a < 224
++                && !subnets.lookup_ipv4(dst, |_| true).is_some_and(|(s, owner)| {
++                    owner.is_none()
++                        || matches!(*s, Subnet::V4 { addr, prefix, .. }
++                            if prefix <= 30 && dst.to_bits() == addr.to_bits() | (u32::MAX >> prefix))
++                })
++        }
++        // ff00::/8 multicast, fe80::/10 link-local.
++        Some(ETH_P_IPV6) => {
++            matches!(data.get(38..40), Some(&[a, b]) if a != 0xff && !(a == 0xfe && b & 0xc0 == 0x80))
++        }
++        _ => false,
++    }
++}
++
++/// `TCP 10.0.0.1:40000 -> 10.0.0.2:22` for the wake log: what woke the daemon.
++pub(crate) fn describe(data: &[u8]) -> String {
++    let v6 = |r: Range<usize>| {
++        let b: [u8; 16] = data.get(r)?.try_into().ok()?;
++        Some(IpAddr::from(b))
++    };
++    let (src, dst, proto, l4) = match (ethertype(data), data.get(14..)) {
++        (
++            Some(ETH_P_IP),
++            Some(
++                &[
++                    vihl,
++                    _,
++                    _,
++                    _,
++                    _,
++                    _,
++                    _,
++                    _,
++                    _,
++                    proto,
++                    _,
++                    _,
++                    s0,
++                    s1,
++                    s2,
++                    s3,
++                    d0,
++                    d1,
++                    d2,
++                    d3,
++                    ..,
++                ],
++            ),
++        ) => (
++            IpAddr::from([s0, s1, s2, s3]),
++            IpAddr::from([d0, d1, d2, d3]),
++            proto,
++            14 + usize::from(vihl & 0x0f) * 4,
++        ),
++        (Some(ETH_P_IPV6), _) => match (data.get(20), v6(22..38), v6(38..54)) {
++            (Some(&nh), Some(src), Some(dst)) => (src, dst, nh, 54),
++            _ => return "truncated IPv6 frame".into(),
++        },
++        (other, _) => return format!("non-IP or truncated frame (ethertype {other:04x?})"),
++    };
++    let name = match proto {
++        1 => "ICMP",
++        6 => "TCP",
++        17 => "UDP",
++        58 => "ICMPv6",
++        _ => return format!("IP proto {proto} {src} -> {dst}"),
++    };
++    match data.get(l4..l4 + 4) {
++        Some(&[a, b, c, d]) if proto == 6 || proto == 17 => {
++            let sport = u16::from_be_bytes([a, b]);
++            let dport = u16::from_be_bytes([c, d]);
++            format!(
++                "{name} {} -> {}",
++                SocketAddr::new(src, sport),
++                SocketAddr::new(dst, dport)
++            )
++        }
++        Some(&[t, ..]) if proto == 1 || proto == 58 => format!("{name} {src} -> {dst} type {t}"),
++        _ => format!("{name} {src} -> {dst}"),
++    }
++}
++
++impl Daemon {
++    /// Disarm the timers that would wake an idle daemon.
++    pub(super) fn ondemand_disarm_timers(&mut self) {
++        self.timers.del(&self.pingtimer);
++        self.timers.del(&self.age_timer);
++        self.timers.del(&self.periodictimer);
++        self.timers.del(&self.keyexpire_timer);
++    }
++
++    /// Arm the periodic timers, then turn the doorbell back into our meta
++    /// connection (`AWAKE`, no handshake) or, without one, dial every
++    /// outgoing slot.
++    pub(super) fn ondemand_wake(&mut self, why: &str) {
++        let now = self.timers.now();
++        let Some(od) = self.ondemand.as_mut() else {
++            return;
++        };
++        if !od.asleep {
++            return;
++        }
++        log::info!(target: LOG_TARGET, "Waking up: {why}");
++        od.asleep = false;
++        od.woke_at = now;
++        od.last_active = now;
++        od.activity = false;
++        od.racing = false;
++        let doorbell = od.doorbell.take();
++        let check = self.idle_check_interval();
++        if let Some(od) = &self.ondemand {
++            self.timers.set(&od.idle_timer, check);
++            self.timers.del(&od.pong_timer);
++        }
++        // The ping sweep reads a long gap as host suspend and would
++        // close the conns we are about to open.
++        self.last_periodic_run_time = clock::boottime();
++        self.timers.set(&self.pingtimer, PING_SWEEP);
++        self.timers.set(&self.age_timer, HOUSEKEEP_SWEEP);
++        self.timers.set(&self.periodictimer, PERIODIC_TICK);
++        self.timers.set(
++            &self.keyexpire_timer,
++            Duration::from_secs(u64::from(self.settings.keylifetime)),
++        );
++        match doorbell.filter(|&id| {
++            self.conns
++                .get(id)
++                .is_some_and(|c| c.dormant == Dormant::Mine)
++        }) {
++            Some(id) => {
++                let conn = self.conn_mut(id);
++                conn.dormant = Dormant::No;
++                conn.last_ping_time = now;
++                let mut nw = conn.send(format_args!("{}", Request::Awake));
++                nw |= self.activate(id);
++                if nw {
++                    self.maybe_set_write_any();
++                }
++            }
++            None => self.ondemand_race(),
++        }
++    }
++
++    /// Dial every idle `ConnectTo` slot at once. The first to reach
++    /// ACK is the closest by handshake RTT (a LAN peer beats a far
++    /// hub) and `ondemand_race_won` cancels the rest.
++    fn ondemand_race(&mut self) {
++        let oids: Vec<_> = self
++            .outgoings
++            .iter()
++            .filter(|(_, o)| o.origin == OutOrigin::ConfigConnectTo)
++            .map(|(oid, _)| oid)
++            .collect();
++        for oid in oids {
++            if let Some(o) = self.outgoings.get_mut(oid) {
++                o.timeout = 0;
++            }
++            self.setup_outgoing_connection(oid);
++        }
++    }
++
++    /// `id` (a `ConnectTo` conn) just reached ACK: drop the other
++    /// candidates, dialling or connected, and park their slots. One
++    /// meta connection is enough; data goes direct over UDP.
++    pub(super) fn ondemand_race_won(&mut self, id: ConnId) {
++        if self.ondemand.as_ref().is_none_or(|od| od.asleep) {
++            return;
++        }
++        let is_connect_to = |o: Option<OutgoingId>, outgoings: &SlotMap<OutgoingId, Outgoing>| {
++            o.and_then(|oid| outgoings.get(oid))
++                .is_some_and(|o| o.origin == OutOrigin::ConfigConnectTo)
++        };
++        if !self
++            .conns
++            .get(id)
++            .is_some_and(|c| is_connect_to(c.outgoing, &self.outgoings))
++        {
++            return;
++        }
++        let losers: Vec<ConnId> = self
++            .conns
++            .iter()
++            .filter(|&(cid, c)| cid != id && is_connect_to(c.outgoing, &self.outgoings))
++            .map(|(cid, _)| cid)
++            .collect();
++        for o in self.outgoings.values_mut() {
++            if o.origin == OutOrigin::ConfigConnectTo && o.state.conn() != Some(id) {
++                o.state = OutState::Idle;
++            }
++        }
++        for cid in losers {
++            // Cleared so `terminate` does not redial the slot.
++            if let Some(c) = self.conns.get_mut(cid) {
++                c.outgoing = None;
++            }
++            self.terminate(cid);
++        }
++        if let Some(c) = self.conns.get(id) {
++            log::info!(target: LOG_TARGET, "Using {} for meta traffic", c.name);
++        }
++    }
++
++    /// The last `ConnectTo` conn died while awake: race all candidates
++    /// again instead of retrying only the one that failed.
++    pub(super) fn ondemand_conn_lost(&mut self) {
++        if self.ondemand.as_ref().is_none_or(|od| od.asleep) {
++            return;
++        }
++        // Only an ACKed conn counts: `terminate` may have redialled
++        // the failed slot, which must not stop the race.
++        let any_left = self.conns.values().any(|c| {
++            c.active
++                && c.outgoing
++                    .and_then(|oid| self.outgoings.get(oid))
++                    .is_some_and(|o| o.origin == OutOrigin::ConfigConnectTo)
++        });
++        if !any_left {
++            self.ondemand_race();
++        }
++    }
++
++    /// Close every peer connection but the doorbell, park the outgoing
++    /// slots and disarm all timers. Control connections stay. The meta
++    /// connection to a peer that can hold our doorbell (the `ConnectTo`
++    /// race winner first) gets `DORMANT` instead of a close; without one,
++    /// the capable candidates race for it.
++    fn ondemand_sleep(&mut self) {
++        log::info!(target: LOG_TARGET,
++                   "No traffic for {} seconds, going to sleep", self.settings.idle_timeout);
++        let keep = self
++            .conns
++            .iter()
++            .filter(|(_, c)| c.active && c.peer_doorbell)
++            .max_by_key(|(_, c)| c.outgoing.is_some())
++            .map(|(id, _)| id);
++        // Asleep first: `terminate` must not re-race. Idle slots do
++        // not redial; dropping a `Backoff` handle cancels its timer.
++        if let Some(od) = self.ondemand.as_mut() {
++            od.asleep = true;
++            od.doorbell = None;
++            od.racing = false;
++            od.refused.clear();
++        }
++        for o in self.outgoings.values_mut() {
++            if keep.is_none() || o.state.conn() != keep {
++                o.state = OutState::Idle;
++            }
++        }
++        let peers: Vec<ConnId> = self
++            .conns
++            .iter()
++            .filter(|&(id, c)| !c.control && Some(id) != keep)
++            .map(|(id, _)| id)
++            .collect();
++        for id in peers {
++            self.terminate(id);
++        }
++        self.ondemand_disarm_timers();
++        if let Some(od) = self.ondemand.as_mut() {
++            od.held.clear();
++            self.timers.del(&od.idle_timer);
++            self.timers.del(&od.hold_timer);
++        }
++        match keep {
++            Some(id) => self.ondemand_ring_on(id),
++            None => self.ondemand_doorbell_race(),
++        }
++    }
++
++    /// Park the live meta conn `id` as our doorbell.
++    fn ondemand_ring_on(&mut self, id: ConnId) {
++        let conn = self.conn_mut(id);
++        let name = conn.name.clone();
++        let nw = conn.send(format_args!("{}", Request::Dormant));
++        self.park(id, Dormant::Mine);
++        if let Some(od) = self.ondemand.as_mut() {
++            od.doorbell = Some(id);
++            od.racing = false;
++        }
++        log::info!(target: LOG_TARGET, "Asking {name} to hold our doorbell");
++        if nw {
++            self.maybe_set_write_any();
++        }
++    }
++
++    /// Whether `name` can hold our doorbell: its last `ACK` to us says
++    /// so, or an edge pair in the graph carries `DOORBELL` both ways
++    /// (which only two capable ends produce, see `ConnOptions::DOORBELL`).
++    fn can_ring(&self, name: &str) -> bool {
++        if let Some(&known) = self.ondemand.as_ref().and_then(|od| od.capable.get(name)) {
++            return known;
++        }
++        let Some(&nid) = self.node_ids.get(name) else {
++            return false;
++        };
++        let bit = ConnOptions::DOORBELL.bits();
++        self.graph
++            .node_edges(nid)
++            .iter()
++            .filter_map(|&e| self.graph.edge(e))
++            .any(|e| {
++                e.options & bit != 0
++                    && e.reverse
++                        .and_then(|r| self.graph.edge(r))
++                        .is_some_and(|r| r.options & bit != 0)
++            })
++    }
++
++    /// Asleep and in want of a doorbell: dial the idle `ConnectTo` slots
++    /// of capable peers that have not refused. The first to answer the
++    /// handshake gets `DORMANT` ([`Self::ondemand_doorbell_ack`]).
++    fn ondemand_doorbell_race(&mut self) {
++        let Some(od) = self.ondemand.as_ref() else {
++            return;
++        };
++        let oids: Vec<OutgoingId> = self
++            .outgoings
++            .iter()
++            .filter(|(_, o)| {
++                o.origin == OutOrigin::ConfigConnectTo
++                    && matches!(o.state, OutState::Idle)
++                    && !od.refused.contains(&o.node_name)
++                    && self.can_ring(&o.node_name)
++            })
++            .map(|(oid, _)| oid)
++            .collect();
++        let in_flight = self.outgoings.values().any(|o| {
++            o.origin == OutOrigin::ConfigConnectTo
++                && !matches!(o.state, OutState::Idle)
++                && o.state.conn() != od.doorbell
++        });
++        let racing = !oids.is_empty() || in_flight;
++        if let Some(od) = self.ondemand.as_mut() {
++            od.racing = racing;
++        }
++        if !racing {
++            log::info!(target: LOG_TARGET, "No peer to hold our doorbell");
++            return;
++        }
++        for oid in oids {
++            self.setup_outgoing_connection(oid);
++        }
++    }
++
++    /// Close `id` without redialling its slot.
++    fn ondemand_drop(&mut self, id: ConnId) {
++        if let Some(oid) = self.conns.get_mut(id).and_then(|c| c.outgoing.take())
++            && let Some(o) = self.outgoings.get_mut(oid)
++            && o.state.conn() == Some(id)
++        {
++            o.state = OutState::Idle;
++        }
++        self.terminate(id);
++    }
++
++    /// The peer's `ACK` on a conn dialled while asleep (ours is still
++    /// unsent). The first capable one while racing becomes the doorbell:
++    /// `DORMANT` is queued before our `ACK` and the other candidates and
++    /// any older doorbell are closed. Anything else is closed; `false`.
++    pub(super) fn ondemand_doorbell_ack(&mut self, id: ConnId) -> bool {
++        let Some(conn) = self.conns.get(id) else {
++            return false;
++        };
++        let name = conn.name.clone();
++        let capable = conn.peer_doorbell;
++        let Some(od) = self.ondemand.as_mut() else {
++            return false;
++        };
++        if !capable || !od.racing {
++            if !capable {
++                log::info!(target: LOG_TARGET, "{name} cannot hold a doorbell");
++            }
++            self.ondemand_drop(id);
++            if self
++                .ondemand
++                .as_ref()
++                .is_some_and(|od| od.racing && od.doorbell.is_none())
++            {
++                self.ondemand_doorbell_race();
++            }
++            return false;
++        }
++        od.racing = false;
++        let old = od.doorbell.replace(id);
++        let conn = self.conn_mut(id);
++        conn.dormant = Dormant::Mine;
++        let _nw = conn.send(format_args!("{}", Request::Dormant));
++        log::info!(target: LOG_TARGET, "Asking {name} to hold our doorbell");
++        let is_connect_to = |o: Option<OutgoingId>, outgoings: &SlotMap<OutgoingId, Outgoing>| {
++            o.and_then(|oid| outgoings.get(oid))
++                .is_some_and(|o| o.origin == OutOrigin::ConfigConnectTo)
++        };
++        let losers: Vec<ConnId> = self
++            .conns
++            .iter()
++            .filter(|&(cid, c)| {
++                cid != id && (Some(cid) == old || is_connect_to(c.outgoing, &self.outgoings))
++            })
++            .map(|(cid, _)| cid)
++            .collect();
++        for o in self.outgoings.values_mut() {
++            if o.origin == OutOrigin::ConfigConnectTo && o.state.conn() != Some(id) {
++                o.state = OutState::Idle;
++            }
++        }
++        for cid in losers {
++            if let Some(c) = self.conns.get_mut(cid) {
++                c.outgoing = None;
++            }
++            self.terminate(cid);
++        }
++        self.maybe_set_write_any();
++        true
++    }
++
++    /// The relay's answer to our `DORMANT`. A refusal closes the conn;
++    /// asleep, the next capable candidate is tried.
++    pub(super) fn ondemand_dormant_reply(&mut self, id: ConnId, code: u32) {
++        let Some(conn) = self.conns.get(id) else {
++            return;
++        };
++        let name = conn.name.clone();
++        if code == DORMANT_HELD {
++            if conn.dormant == Dormant::Mine {
++                log::info!(target: LOG_TARGET, "{name} holds our doorbell");
++            }
++            return;
++        }
++        log::info!(target: LOG_TARGET, "{name} refused to hold our doorbell");
++        let Some(od) = self.ondemand.as_mut().filter(|od| od.asleep) else {
++            self.terminate(id);
++            return;
++        };
++        od.refused.insert(name);
++        if od.doorbell == Some(id) {
++            od.doorbell = None;
++            od.racing = true;
++        }
++        self.ondemand_drop(id);
++        if self
++            .ondemand
++            .as_ref()
++            .is_some_and(|od| od.racing && od.doorbell.is_none())
++        {
++            self.ondemand_doorbell_race();
++        }
++    }
++
++    /// `WAKE` from the relay holding our doorbell.
++    pub(super) fn ondemand_rung(&mut self, id: ConnId) {
++        let Some(conn) = self.conns.get(id) else {
++            return;
++        };
++        if conn.dormant != Dormant::Mine
++            || self
++                .ondemand
++                .as_ref()
++                .is_none_or(|od| od.doorbell != Some(id))
++        {
++            return;
++        }
++        let why = format!("woken by relay {}", conn.name);
++        self.ondemand_wake(&why);
++    }
++
++    /// `terminate` hook: if `id` was our doorbell, race for another one
++    /// (the dead one's slot is already being redialled, with backoff).
++    pub(super) fn ondemand_doorbell_closed(&mut self, id: ConnId) {
++        let Some(od) = self.ondemand.as_mut() else {
++            return;
++        };
++        if od.doorbell != Some(id) {
++            return;
++        }
++        od.doorbell = None;
++        od.lost = true;
++        self.timers.del(&od.pong_timer);
++        if od.asleep {
++            log::info!(target: LOG_TARGET, "Doorbell connection lost");
++            self.ondemand_doorbell_race();
++        }
++    }
++
++    /// `REQ_RETRY` while asleep (the network changed): race the capable
++    /// candidates again, the current doorbell's peer included; the
++    /// winner replaces the old doorbell, which serves until then.
++    /// Nothing wakes and no edge appears.
++    pub(super) fn ondemand_retry(&mut self) {
++        let Some(od) = self.ondemand.as_mut() else {
++            return;
++        };
++        od.refused.clear();
++        let doorbell = od.doorbell;
++        // Dials begun on the old network may hang: start them over.
++        let stale: Vec<ConnId> = self
++            .conns
++            .iter()
++            .filter(|&(cid, c)| !c.control && Some(cid) != doorbell)
++            .map(|(cid, _)| cid)
++            .collect();
++        for cid in stale {
++            self.ondemand_drop(cid);
++        }
++        if let Some(c) = doorbell.and_then(|id| self.conns.get_mut(id)) {
++            c.outgoing = None;
++        }
++        for o in self.outgoings.values_mut() {
++            if o.origin == OutOrigin::ConfigConnectTo {
++                o.timeout = 0;
++                o.state = OutState::Idle;
++            }
++        }
++        log::info!(target: LOG_TARGET, "Network changed, looking for the closest doorbell");
++        self.ondemand_doorbell_race();
++    }
++
++    /// `REQ_KEEPALIVE`: one `PING` on the doorbell, closed if no `PONG`
++    /// within `PingTimeout`. Without a doorbell, look for one. Answers
++    /// `1` if a doorbell was lost since the last call or there is none.
++    pub(super) fn ondemand_keepalive(&mut self) -> i32 {
++        let now = self.timers.now();
++        let timeout = Duration::from_secs(u64::from(self.settings.pingtimeout));
++        let Some(od) = self.ondemand.as_mut() else {
++            return 0;
++        };
++        let lost = mem::take(&mut od.lost);
++        if !od.asleep {
++            return i32::from(lost);
++        }
++        let Some(id) = od.doorbell else {
++            if !od.racing {
++                self.ondemand_doorbell_race();
++            }
++            return 1;
++        };
++        self.timers.set(&od.pong_timer, timeout);
++        let Some(conn) = self.conns.get_mut(id) else {
++            return 1;
++        };
++        conn.pinged = true;
++        conn.last_ping_sent = Some(now);
++        if conn.send(format_args!("{}", Request::Ping)) {
++            self.maybe_set_write_any();
++        }
++        i32::from(lost)
++    }
++
++    /// The keepalive `PING` went unanswered: the doorbell is dead (a
++    /// NAT dropped its mapping, the relay vanished).
++    pub(super) fn on_ondemand_pong(&mut self) {
++        let Some(id) = self.ondemand.as_ref().and_then(|od| od.doorbell) else {
++            return;
++        };
++        if let Some(conn) = self.conns.get(id)
++            && conn.pinged
++        {
++            log::info!(target: LOG_TARGET,
++                       "{} did not answer the doorbell keepalive", conn.name);
++            self.terminate(id);
++        }
++    }
++
++    /// A quarter of `IdleTimeout`, at least 1s: sleep starts at most
++    /// 25% late, and an awake daemon checks rarely.
++    fn idle_check_interval(&self) -> Duration {
++        Duration::from_secs(u64::from(self.settings.idle_timeout / 4).max(1))
++    }
++
++    /// A peer's packet was delivered to the device; directed unicast
++    /// (not multicast or broadcast) counts as activity.
++    pub(super) fn ondemand_inbound(&mut self, frame: &[u8]) {
++        if let Some(od) = self.ondemand.as_mut()
++            && unicast(frame, &self.subnets)
++        {
++            od.note_activity();
++        }
++    }
++
++    /// Sleep after `IdleTimeout` without directed unicast in either
++    /// direction. Multicast and broadcast (discovery beacons, MLD, SSDP)
++    /// never count, so a chatty mesh cannot keep the radio up.
++    pub(super) fn on_ondemand_idle(&mut self) {
++        let now = self.timers.now();
++        let idle = Duration::from_secs(u64::from(self.settings.idle_timeout));
++        let check = self.idle_check_interval();
++        let Some(od) = self.ondemand.as_mut() else {
++            return;
++        };
++        if mem::take(&mut od.activity) || od.has_held() {
++            od.last_active = now;
++        }
++        let quiet = now.saturating_duration_since(od.last_active);
++        let Some(left) = idle.checked_sub(quiet).filter(|d| !d.is_zero()) else {
++            self.ondemand_sleep();
++            return;
++        };
++        let next = check.min(left);
++        self.timers.set(&od.idle_timer, next);
++    }
++
++    /// Whether a device packet with this route must wait. A packet to a
++    /// remote owner waits for the tunnel key unless it can ride the
++    /// direct meta connection (the `PACKET 17` path in
++    /// `send_sptps_packet`); an unroutable one waits only while the
++    /// first connection after waking comes up.
++    pub(super) fn must_wait(
++        &self,
++        result: &RouteResult<NodeId>,
++        len: usize,
++        unroutable_ok: bool,
++    ) -> bool {
++        match *result {
++            RouteResult::Forward { to } if to != self.myself => {
++                let tunnel = self.dp.tunnels.get(&to);
++                if tunnel.is_some_and(|t| t.status.validkey) {
++                    return false;
++                }
++                let direct = self.nodes.get(&to).is_some_and(|ns| ns.conn.is_some());
++                !(direct && len > usize::from(tunnel.map_or(0, TunnelState::minmtu)))
++            }
++            RouteResult::Unreachable { .. } => unroutable_ok,
++            _ => false,
++        }
++    }
++
++    /// Kick the key exchange a waiting packet needs.
++    pub(super) fn kick_tunnel(&mut self, result: &RouteResult<NodeId>) -> bool {
++        match *result {
++            RouteResult::Forward { to } => self.try_tx(to, true),
++            _ => false,
++        }
++    }
++
++    /// Device-packet hook in `forward_packet`, after routing. Wakes the
++    /// daemon on unicast traffic; `true` means the packet was held.
++    pub(super) fn ondemand_intercept(
++        &mut self,
++        result: &RouteResult<NodeId>,
++        data: &[u8],
++        nw: &mut bool,
++    ) -> bool {
++        if !unicast(data, &self.subnets) {
++            return false;
++        }
++        if self.ondemand.as_ref().is_some_and(|od| od.asleep) {
++            self.ondemand_wake(&format!("packet from the device: {}", describe(data)));
++        }
++        if let Some(od) = self.ondemand.as_mut() {
++            od.note_activity();
++        }
++        let now = self.timers.now();
++        let Some(od) = self.ondemand.as_ref() else {
++            return false;
++        };
++        let in_window = now < od.woke_at + HOLD_TIMEOUT;
++        if od.held.len() >= HOLD_MAX || !self.must_wait(result, data.len(), in_window) {
++            return false;
++        }
++        *nw |= self.kick_tunnel(result);
++        let deadline = now + HOLD_TIMEOUT;
++        if let Some(od) = self.ondemand.as_mut() {
++            if od.held.is_empty() {
++                self.timers.set(&od.hold_timer, HOLD_TIMEOUT);
++            }
++            od.held.push_back(Held {
++                deadline,
++                frame: data.into(),
++            });
++        }
++        true
++    }
++
++    /// Re-route held packets: send what can go, keep what still waits,
++    /// and give expired ones the normal (ICMP/drop) treatment. Runs
++    /// after each loop turn while anything is held, and on the hold
++    /// timer.
++    pub(super) fn ondemand_flush(&mut self) {
++        let Some(od) = self.ondemand.as_mut() else {
++            return;
++        };
++        let held = mem::take(&mut od.held);
++        let now = self.timers.now();
++        let mut keep = VecDeque::new();
++        let mut nw = false;
++        for mut h in held {
++            let result = self.route_ip(&h.frame);
++            if now < h.deadline && self.must_wait(&result, h.frame.len(), true) {
++                nw |= self.kick_tunnel(&result);
++                keep.push_back(h);
++            } else {
++                nw |= self.dispatch_route_result(result, &mut h.frame, None);
++            }
++        }
++        if let Some(od) = self.ondemand.as_mut() {
++            match keep.front() {
++                Some(h) => self
++                    .timers
++                    .set(&od.hold_timer, h.deadline.saturating_duration_since(now)),
++                None => self.timers.del(&od.hold_timer),
++            }
++            od.held = keep;
++        }
++        if nw {
++            self.maybe_set_write_any();
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn v4(dst: [u8; 4]) -> Vec<u8> {
++        let mut f = vec![0u8; 34];
++        f[12..14].copy_from_slice(&ETH_P_IP.to_be_bytes());
++        f[30..34].copy_from_slice(&dst);
++        f
++    }
++
++    fn v6(dst: [u8; 2]) -> Vec<u8> {
++        let mut f = vec![0u8; 54];
++        f[12..14].copy_from_slice(&ETH_P_IPV6.to_be_bytes());
++        f[38..40].copy_from_slice(&dst);
++        f
++    }
++
++    /// The tree a node sees: its own /32, a /16 owned by a peer, and the
++    /// built-in broadcast subnets.
++    fn tree() -> SubnetTree {
++        let mut t = SubnetTree::new();
++        t.add("10.66.42.42/32".parse().unwrap(), "phone".into());
++        t.add("10.66.0.0/16".parse().unwrap(), "hub".into());
++        for s in ["255.255.255.255", "224.0.0.0/4", "ff00::/8"] {
++            t.add_broadcast(s.parse().unwrap());
++        }
++        t
++    }
++
++    #[test]
++    fn only_directed_unicast_counts() {
++        let t = tree();
++        assert!(unicast(&v4([10, 66, 42, 42]), &t));
++        assert!(unicast(&v4([10, 66, 0, 1]), &t));
++        assert!(
++            unicast(&v4([192, 0, 2, 1]), &t),
++            "unknown dst is still unicast"
++        );
++        assert!(!unicast(&v4([10, 66, 255, 255]), &t), "subnet broadcast");
++        assert!(!unicast(&v4([224, 0, 0, 22]), &t), "IGMP");
++        assert!(!unicast(&v4([239, 255, 255, 250]), &t), "SSDP");
++        assert!(!unicast(&v4([255, 255, 255, 255]), &t));
++        assert!(unicast(&v6([0x00, 0x42]), &t));
++        assert!(!unicast(&v6([0xff, 0x12]), &t), "LAN discovery multicast");
++        assert!(!unicast(&v6([0xff, 0x02]), &t), "MLD");
++        assert!(!unicast(&v6([0xfe, 0x80]), &t), "link-local");
++        assert!(unicast(&v6([0xfe, 0xc0]), &t));
++        assert!(!unicast(&v4([10, 0, 0, 1])[..20], &t), "truncated");
++    }
++
++    #[test]
++    fn describe_names_the_flow() {
++        let mut f = vec![0u8; 38];
++        f[12..14].copy_from_slice(&ETH_P_IP.to_be_bytes());
++        f[14] = 0x45;
++        f[23] = 6;
++        f[26..30].copy_from_slice(&[10, 243, 0, 113]);
++        f[30..34].copy_from_slice(&[10, 243, 0, 1]);
++        f[34..38].copy_from_slice(&[0xa1, 0xc1, 0, 22]);
++        assert_eq!(describe(&f), "TCP 10.243.0.113:41409 -> 10.243.0.1:22");
++        f[23] = 1;
++        f[34] = 8;
++        assert_eq!(describe(&f), "ICMP 10.243.0.113 -> 10.243.0.1 type 8");
++        let mut g = vec![0u8; 58];
++        g[12..14].copy_from_slice(&ETH_P_IPV6.to_be_bytes());
++        g[20] = 17;
++        g[37] = 1;
++        g[38] = 0x20;
++        g[39] = 0x01;
++        g[54..58].copy_from_slice(&[0x14, 0xe9, 0, 53]);
++        assert_eq!(describe(&g), "UDP [::1]:5353 -> [2001::]:53");
++    }
++}
+diff --git a/crates/tincd/src/daemon/periodic.rs b/crates/tincd/src/daemon/periodic.rs
+index f3973107..202a771b 100644
+--- a/crates/tincd/src/daemon/periodic.rs
++++ b/crates/tincd/src/daemon/periodic.rs
+@@ -16,6 +16,8 @@ use std::io;
+ use std::net::SocketAddr;
+ use std::time::{Duration, Instant, SystemTime};
+ 
++use super::dormant::DORMANT_TIMEOUT;
++
+ use crate::outgoing::OutState;
+ use crate::script::{ScriptEnv, ScriptResult};
+ use crate::{invitation_serve, log_tap, reload, script};
+@@ -116,6 +118,18 @@ impl Daemon {
+                 continue;
+             }
+ 
++            // A doorbell is never pinged from here: the relay waits for the
++            // sleeper's keepalive, and an asleep sleeper runs no sweep.
++            if conn.dormant.parked() {
++                if stale > DORMANT_TIMEOUT {
++                    log::info!(target: "tincd::conn",
++                               "No keepalive from dormant {} ({}) in {} seconds",
++                               conn.name, conn.hostname, stale.as_secs());
++                    self.terminate(id);
++                }
++                continue;
++            }
++
+             // not yet stale
+             if stale <= pingtimeout {
+                 continue;
+@@ -553,8 +567,13 @@ impl Daemon {
+     /// Network-came-back button (SIGALRM, `tinc retry`): zero outgoing backoff,
+     /// fire retry timers now, and kick the ping sweep so connects stuck on a
+     /// pre-suspend fd are reaped this turn. Otherwise a laptop suspended past
+-    /// `MaxTimeout` waits up to 15 minutes.
++    /// `MaxTimeout` waits up to 15 minutes. A sleeping `OnDemand` daemon
++    /// stays asleep and only looks for the closest doorbell again.
+     pub(super) fn on_retry(&mut self) {
++        if self.ondemand.as_ref().is_some_and(|od| od.asleep) {
++            self.ondemand_retry();
++            return;
++        }
+         // Zero backoff and wake waiting slots. Dialing ones are left alone.
+         for outgoing in self.outgoings.values_mut() {
+             outgoing.timeout = 0;
+@@ -626,7 +645,7 @@ impl Daemon {
+         self.settings = settings;
+ 
+         if let Some(dns) = &mut self.dns {
+-            dns.aliases = setup::load_aliases(&self.hosts);
++            (dns.aliases, dns.hosts) = setup::load_host_names(&self.hosts);
+         }
+ 
+         // Operator may have run `tinc invite` since boot.
+diff --git a/crates/tincd/src/daemon/settings.rs b/crates/tincd/src/daemon/settings.rs
+index 3055d710..33de7aa9 100644
+--- a/crates/tincd/src/daemon/settings.rs
++++ b/crates/tincd/src/daemon/settings.rs
+@@ -238,6 +238,13 @@ pub struct DaemonSettings {
+     /// unreachable. For laptops that don't want a configured-but-
+     /// unconnected tun0 hanging around. Non-reloadable.
+     pub device_standby: bool,
++    /// `OnDemand` (Rust extension). No meta connections until the
++    /// device has a packet for the VPN; asleep again after
++    /// `idle_timeout`. Router mode only. Non-reloadable.
++    pub on_demand: bool,
++    /// `IdleTimeout` seconds without data traffic before an
++    /// `OnDemand` daemon goes back to sleep. Default 300.
++    pub idle_timeout: u32,
+ 
+     /// `UPnP = yes|udponly|no`. When
+     /// not `No`, spawns a background thread that asks the LAN gateway
+@@ -312,6 +319,7 @@ impl DaemonSettings {
+             "Proxy" => proxy,
+             "UDPRcvBuf/UDPSndBuf/FWMark/BindToInterface" => sockopts,
+             "DeviceStandby" => device_standby,
++            "OnDemand" => on_demand,
+             "UPnP" => upnp,
+             "UPnPDiscoverWait" => upnp_discover_wait,
+             "UPnPRefreshPeriod" => upnp_refresh_period,
+@@ -368,6 +376,8 @@ impl Default for DaemonSettings {
+             global_pmtu: None,
+             global_weight: None,
+             device_standby: false,
++            on_demand: false,
++            idle_timeout: 300,
+             upnp: UpnpMode::No,
+             upnp_discover_wait: 5,
+             upnp_refresh_period: 60,
+@@ -405,6 +415,9 @@ fn parse_reloadable(config: &tinc_conf::Config, settings: &mut DaemonSettings) {
+     cfg_int!(config, "MaxTimeout", u32, |v| if v >= 1 {
+         settings.maxtimeout = v.min(MAX_DURATION_SECS);
+     });
++    cfg_int!(config, "IdleTimeout", u32, |v| {
++        settings.idle_timeout = v.clamp(1, MAX_DURATION_SECS);
++    });
+     cfg_bool!(config, "DecrementTTL" => settings.decrement_ttl);
+     cfg_bool!(config, "TunnelServer" => settings.tunnelserver);
+     cfg_bool!(config, "StrictSubnets" => settings.strictsubnets);
+@@ -706,6 +719,20 @@ pub(crate) fn load_settings(config: &tinc_conf::Config) -> Result<DaemonSettings
+     // fires at setup vs first-peer.
+     cfg_bool!(config, "DeviceStandby" => settings.device_standby);
+ 
++    // OnDemand. Non-reloadable: the timers start disarmed at setup.
++    cfg_bool!(config, "OnDemand" => settings.on_demand);
++    if settings.on_demand {
++        if settings.routing_mode != RoutingMode::Router {
++            return Err(SetupError::Config("OnDemand requires Mode = router".into()));
++        }
++        // Shard workers poll every 100 ms (asleep must mean asleep) and
++        // deliver packets past the idle accounting.
++        if settings.shards.is_some_and(|n| n > 1) {
++            log::warn!(target: "tincd", "OnDemand: ignoring Shards, using 1");
++        }
++        settings.shards = Some(1);
++    }
++
+     // UPnP. Non-reloadable (thread spawned once at setup).
+     if let Some(e) = config.lookup("UPnP").next() {
+         match UpnpMode::from_config(e.get_str()) {
+diff --git a/crates/tincd/src/daemon/setup.rs b/crates/tincd/src/daemon/setup.rs
+index e340195d..dbb04562 100644
+--- a/crates/tincd/src/daemon/setup.rs
++++ b/crates/tincd/src/daemon/setup.rs
+@@ -30,7 +30,7 @@ use tinc_proto::Subnet;
+ use crate::clock;
+ use crate::compress;
+ use crate::control::{ControlSocket, generate_cookie, write_pidfile};
+-use crate::dispatch::myself_options_from_config;
++use crate::dispatch::{ConnOptions, myself_options_from_config};
+ #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))]
+ use crate::egress::Portable;
+ use crate::egress::UdpEgress;
+@@ -49,8 +49,11 @@ use crate::shard::runtime::{ShardRuntime, resolve as resolve_shards};
+ use crate::subnet_tree::SubnetTree;
+ 
+ use super::DataPlane;
++use super::dns_forward::DnsForward;
++use super::dormant::Doorbells;
+ use super::intervals::HOUSEKEEP_SWEEP;
+ use super::intervals::PERIODIC_TICK;
++use super::ondemand::OnDemand;
+ use super::settings::{
+     DaemonSettings, RoutingMode, load_settings, parse_bind_addr, parse_connect_to_from_config,
+     parse_subnets_from_config,
+@@ -462,11 +465,30 @@ pub(super) fn read_daemon_config(
+     Ok((config, name, hosts))
+ }
+ 
+-pub(super) fn load_aliases(hosts: &HostDirs) -> HashMap<String, String> {
++/// What the DNS stub reads from hosts/: `Alias =` lines (lowercased alias →
++/// node) and host-prefix `Subnet =` lines (lowercased node → subnets).
++pub(super) type HostNames = (HashMap<String, String>, HashMap<String, Vec<Subnet>>);
++
++pub(super) fn load_host_names(hosts: &HostDirs) -> HostNames {
+     let nodes = hosts.names().unwrap_or_default();
+     let mut aliases = HashMap::new();
++    let mut subnets = HashMap::new();
+     for node in &nodes {
+-        for e in keys::read_host_config(hosts, node).lookup("Alias") {
++        let host = keys::read_host_config(hosts, node);
++        let own: Vec<Subnet> = host
++            .lookup("Subnet")
++            .filter_map(|e| e.get_str().parse().ok())
++            .filter(|s| {
++                matches!(
++                    s,
++                    Subnet::V4 { prefix: 32, .. } | Subnet::V6 { prefix: 128, .. }
++                )
++            })
++            .collect();
++        if !own.is_empty() {
++            subnets.insert(node.to_ascii_lowercase(), own);
++        }
++        for e in host.lookup("Alias") {
+             let alias = e.value.trim_matches('.').to_ascii_lowercase();
+             let problem = if alias.is_empty() || alias.contains('.') {
+                 "invalid"
+@@ -485,7 +507,7 @@ pub(super) fn load_aliases(hosts: &HostDirs) -> HashMap<String, String> {
+                        "hosts/{node}: Alias = {}: {problem}, ignored", e.value);
+         }
+     }
+-    aliases
++    (aliases, subnets)
+ }
+ 
+ fn load_dns_config(
+@@ -519,16 +541,28 @@ fn load_dns_config(
+                          .chain(a6.map(|a| a.to_string()))
+                          .collect::<Vec<_>>()
+                          .join(" + "));
+-            let aliases = load_aliases(hosts);
++            let (aliases, host_subnets) = load_host_names(hosts);
+             if !aliases.is_empty() {
+                 log::info!(target: "tincd::dns", "{} aliases loaded", aliases.len());
+             }
+-            Ok(Some(DnsConfig {
++            let mut cfg = DnsConfig {
+                 dns_addr4: a4,
+                 dns_addr6: a6,
+                 suffix,
+                 aliases,
+-            }))
++                forward: Vec::new(),
++                hosts: host_subnets,
++            };
++            let forward: Vec<&str> = config
++                .lookup("DNSForward")
++                .map(tinc_conf::Entry::get_str)
++                .collect();
++            cfg.set_forward(&forward).map_err(|bad| {
++                SetupError::Config(format!(
++                    "DNSForward = {bad}: not an IP[:port] other than DNSAddress"
++                ))
++            })?;
++            Ok(Some(cfg))
+         }
+         (true, None) => Err(SetupError::Config(
+             "DNSAddress set but DNSSuffix missing".into(),
+@@ -884,6 +918,9 @@ impl Daemon {
+             log::info!(target: "tincd", "Invitation key loaded");
+         }
+ 
++        let ondemand = settings.on_demand.then(|| OnDemand::new(&mut timers));
++        let doorbells = Doorbells::new(&mut timers);
++
+         log::info!(target: "tincd", "Ready");
+ 
+         let mut daemon = Self {
+@@ -903,7 +940,13 @@ impl Daemon {
+             confbase: confbase.to_path_buf(),
+             hosts,
+             cmdline_conf: cmdline_conf.clone(),
+-            myself_options: myself_options_from_config(&config),
++            // Every router-mode node can hold doorbells, except an
++            // `OnDemand` one: it closes its connections when it sleeps.
++            myself_options: if settings.on_demand || settings.routing_mode != RoutingMode::Router {
++                myself_options_from_config(&config)
++            } else {
++                myself_options_from_config(&config) | ConnOptions::DOORBELL
++            },
+             my_udp_port,
+             graph,
+             node_ids,
+@@ -946,6 +989,7 @@ impl Daemon {
+             mac_cap_warned: false,
+             age_subnets_timer: None,
+             dns,
++            dns_fwd: DnsForward::default(),
+             settings,
+             // Set true by `device_enable()` after this struct is
+             // built (when `!device_standby`); else false until the
+@@ -974,6 +1018,8 @@ impl Daemon {
+             tx_snap: None,
+             shards: shard_runtime,
+             tunnel_handles: IntHashMap::default(),
++            ondemand,
++            doorbells,
+         };
+ 
+         // proxy host pre-resolve. Non-blocking; literal IPs
+@@ -981,6 +1027,10 @@ impl Daemon {
+         // the very first dial without waiting one tick.
+         daemon.request_proxy_resolve();
+ 
++        // Asleep from the start: `add_outgoing` below only registers.
++        if daemon.ondemand.is_some() {
++            daemon.ondemand_disarm_timers();
++        }
+         for peer in connect_to {
+             daemon.add_outgoing(peer, OutOrigin::ConfigConnectTo);
+         }
+@@ -1141,7 +1191,7 @@ mod tests {
+         .unwrap();
+         fs::write(hosts.join("bob"), "Alias = db\nAlias = mail\n").unwrap();
+ 
+-        let a = load_aliases(&HostDirs::new(dir.path(), None));
++        let (a, _) = load_host_names(&HostDirs::new(dir.path(), None));
+         // node name wins, duplicate goes to sorted-first alice
+         assert_eq!(a.get("web").unwrap(), "alice");
+         assert_eq!(a.get("db").unwrap(), "alice");
+diff --git a/crates/tincd/src/dispatch.rs b/crates/tincd/src/dispatch.rs
+index 76d3d4bc..3b2b0026 100644
+--- a/crates/tincd/src/dispatch.rs
++++ b/crates/tincd/src/dispatch.rs
+@@ -38,6 +38,12 @@ bitflags::bitflags! {
+         const PMTU_DISCOVERY = 0x0004;
+         /// `OPTION_CLAMP_MSS`: default on.
+         const CLAMP_MSS      = 0x0008;
++        /// tincr only: holds doorbells of sleeping `OnDemand` nodes
++        /// (`docs/design/DESIGN-wakeup.md`); below the `PROT_MINOR` byte,
++        /// far from C's bits. Kept on a connection only if both ends set
++        /// it: C ORs the peer's bit into its own edge, so only an edge pair
++        /// carrying it both ways proves both endpoints capable.
++        const DOORBELL       = 0x0080_0000;
+     }
+ }
+ 
+@@ -142,6 +148,12 @@ pub(crate) enum CtlReq {
+     Log = 15,
+     /// tincr only: which node the daemon would route an address to.
+     LookupAddr = 16,
++    /// tincr only: replace `DNSForward`; the arguments are the new list.
++    DnsForward = 17,
++    /// tincr only: `OnDemand` doorbell keepalive (one `PING` on it now).
++    /// Acked `0` if the doorbell stayed up since the previous keepalive,
++    /// `1` if it was lost meanwhile or there is none.
++    Keepalive = 18,
+ }
+ 
+ impl CtlReq {
+@@ -164,6 +176,8 @@ impl CtlReq {
+             14 => Self::Pcap,
+             15 => Self::Log,
+             16 => Self::LookupAddr,
++            17 => Self::DnsForward,
++            18 => Self::Keepalive,
+             _ => return None,
+         })
+     }
+@@ -193,6 +207,8 @@ pub(crate) const REQ_DUMP_TRAFFIC: CtlReq = CtlReq::DumpTraffic;
+ pub(crate) const REQ_LOG: CtlReq = CtlReq::Log;
+ pub(crate) const REQ_PCAP: CtlReq = CtlReq::Pcap;
+ pub(crate) const REQ_LOOKUP_ADDR: CtlReq = CtlReq::LookupAddr;
++pub(crate) const REQ_DNS_FORWARD: CtlReq = CtlReq::DnsForward;
++pub(crate) const REQ_KEEPALIVE: CtlReq = CtlReq::Keepalive;
+ /// Reply-only sentinel, never a request — stays a bare `i32`, not a
+ /// `CtlReq` variant.
+ const REQ_INVALID: i32 = -1;
+@@ -246,6 +262,11 @@ pub(crate) enum DispatchResult {
+     SetDebug(Option<i32>),
+     /// Reply is a one-row dump `SUBNET OWNER`, empty on a miss.
+     LookupAddr(Option<IpAddr>),
++    /// `REQ_DNS_FORWARD`: the new upstreams, unparsed. Acked `0`, `-1` for
++    /// a bad value (nothing changes), `-2` when the DNS stub is off.
++    DnsForward(Vec<String>),
++    /// `REQ_KEEPALIVE`.
++    Keepalive,
+     /// Handler failed; caller drops the connection.
+     Drop,
+ }
+@@ -293,9 +314,11 @@ pub(crate) fn check_gate(conn: &Connection, line: &[u8]) -> Result<Request, Disp
+ 
+     let req = Request::from_id(reqno).ok_or(DispatchError::UnknownRequest)?;
+ 
+-    // `None` = all requests allowed.
++    // `None` = all requests allowed. `DORMANT` may stand right before the
++    // `ACK` it modifies (an `OnDemand` node dialling while asleep).
+     if let Some(allowed) = conn.allow_request
+         && allowed != req
++        && !(allowed == Request::Ack && req == Request::Dormant)
+     {
+         return Err(DispatchError::Unauthorized);
+     }
+@@ -758,6 +781,9 @@ pub(crate) fn send_ack(
+     {
+         opts |= ConnOptions::CLAMP_MSS;
+     }
++    if myself_options.contains(ConnOptions::DOORBELL) {
++        opts |= ConnOptions::DOORBELL;
++    }
+     conn.options = opts;
+ 
+     // Per-host > global > RTT (fallback, not min).
+@@ -920,6 +946,7 @@ pub(crate) fn handle_control(conn: &mut Connection, line: &[u8]) -> (DispatchRes
+         Some(REQ_DUMP_SUBNETS) => (DispatchResult::DumpSubnets, false),
+         Some(REQ_DUMP_CONNECTIONS) => (DispatchResult::DumpConnections, false),
+         Some(REQ_RETRY) => (DispatchResult::Retry, false),
++        Some(REQ_KEEPALIVE) => (DispatchResult::Keepalive, false),
+         Some(REQ_PURGE) => (DispatchResult::Purge, false),
+         Some(REQ_SET_DEBUG) => {
+             // Level is the 3rd token; negative values are a valid
+@@ -941,6 +968,15 @@ pub(crate) fn handle_control(conn: &mut Connection, line: &[u8]) -> (DispatchRes
+             let addr = nth_token(line, 2).and_then(|s| s.parse().ok());
+             (DispatchResult::LookupAddr(addr), false)
+         }
++        Some(REQ_DNS_FORWARD) => {
++            let values = line
++                .split(u8::is_ascii_whitespace)
++                .filter(|t| !t.is_empty())
++                .skip(2)
++                .map(|t| String::from_utf8_lossy(t).into_owned())
++                .collect();
++            (DispatchResult::DnsForward(values), false)
++        }
+         Some(REQ_LOG) => {
+             // Level is the 3rd token, default 0 if missing. Colorize
+             // (4th) ignored: we send bare `args()` from log_tap, no
+diff --git a/crates/tincd/src/dns.rs b/crates/tincd/src/dns.rs
+index 16da7dd4..cb7543e8 100644
+--- a/crates/tincd/src/dns.rs
++++ b/crates/tincd/src/dns.rs
+@@ -8,12 +8,16 @@
+ //! Answers:
+ //! - **A / AAAA** for `<node>.<suffix>`: every `/32` (v4) or `/128`
+ //!   (v6) the node advertises. A `Subnet=10.0.0.0/24` is a route,
+-//!   not an identity — return all host-prefix subnets.
++//!   not an identity — return all host-prefix subnets. Nodes not in the
++//!   live tree yet are answered from their hosts/ file.
+ //! - **PTR** for `*.in-addr.arpa` / `*.ip6.arpa`: reverse-lookup in
+ //!   the subnet tree so `who`/`journalctl` show node names.
+-//! - **NXDOMAIN otherwise.** No forwarding to real resolvers; split-DNS via
+-//!   systemd-resolved (`~suffix` routing-only domain) means the OS
+-//!   only sends our suffix here.
++//! - **NXDOMAIN otherwise**, unless `DNSForward` is set: then queries
++//!   for other names (see [`owns`]) are relayed over UDP to those
++//!   servers and the answer comes back from `DNSAddress`. For OSes
++//!   without split DNS (Android sends every lookup to the VPN's DNS
++//!   server); with systemd-resolved's `~suffix` routing-only domain
++//!   only our suffix arrives here.
+ //!
+ //! OS integration is `tinc-up`'s job (`resolvectl dns/domain`).
+ //!
+@@ -24,12 +28,12 @@
+ #![forbid(unsafe_code)]
+ 
+ use std::collections::HashMap;
+-use std::net::{Ipv4Addr, Ipv6Addr};
++use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+ 
+ use zerocopy::IntoBytes;
+ 
+-use crate::packet::ETH_P_IP;
+ use crate::packet::len_u16;
++use crate::packet::{ETH_P_IP, ethertype};
+ use crate::packet::{Ipv4Hdr, Ipv4Pseudo, Ipv6Hdr, Ipv6Pseudo, inet_checksum};
+ use crate::subnet_tree::SubnetTree;
+ use crate::wire::{array, be16};
+@@ -56,6 +60,33 @@ pub(crate) struct DnsConfig {
+     /// `Alias = <name>` lines from hosts/ files, lowercased alias →
+     /// node name. Answered like the node name itself.
+     pub aliases: HashMap<String, String>,
++    /// `DNSForward` upstreams for names the stub does not own. Empty =
++    /// NXDOMAIN for them. Replaced at runtime by the control request.
++    pub forward: Vec<SocketAddr>,
++    /// Host-prefix `Subnet =` lines from hosts/ files, lowercased node →
++    /// subnets. Answers for nodes not (yet) in the live subnet tree.
++    pub hosts: HashMap<String, Vec<Subnet>>,
++}
++
++impl DnsConfig {
++    /// Replace the `DNSForward` upstreams. On `Err(value)`, the first value
++    /// that is not an `IP[:port]` or is a `DNSAddress` itself (a forwarding
++    /// loop), nothing changes.
++    pub(crate) fn set_forward<S: AsRef<str>>(&mut self, values: &[S]) -> Result<(), String> {
++        let mut forward = Vec::with_capacity(values.len());
++        for v in values {
++            let v = v.as_ref();
++            let addr = parse_upstream(v)
++                .filter(|a| match a.ip() {
++                    IpAddr::V4(ip) => Some(ip) != self.dns_addr4,
++                    IpAddr::V6(ip) => Some(ip) != self.dns_addr6,
++                })
++                .ok_or_else(|| v.to_owned())?;
++            forward.push(addr);
++        }
++        self.forward = forward;
++        Ok(())
++    }
+ }
+ 
+ // Wire constants (RFC 1035).
+@@ -116,6 +147,69 @@ pub(crate) fn match_v4(data: &[u8], dns_addr: Ipv4Addr) -> Option<(Ipv4Addr, u16
+     Some((src, sport, data.get(ETHER_SIZE + IP4_SIZE + UDP_SIZE..)?))
+ }
+ 
++/// Who sent a query to `DNSAddress`, and to which of its addresses.
++#[derive(Debug, Clone, Copy)]
++pub(crate) enum Client {
++    V4 {
++        dns: Ipv4Addr,
++        src: Ipv4Addr,
++        sport: u16,
++    },
++    V6 {
++        dns: Ipv6Addr,
++        src: Ipv6Addr,
++        sport: u16,
++    },
++}
++
++impl Client {
++    /// `reply` as a frame from `DNSAddress:53` back to the client.
++    /// `original` supplies the (swapped) MACs; its first 14 bytes suffice.
++    #[must_use]
++    pub(crate) fn wrap(&self, original: &[u8], reply: &[u8]) -> Vec<u8> {
++        match self {
++            Self::V4 { dns, src, sport } => wrap_v4(original, reply, *dns, *src, *sport),
++            Self::V6 { dns, src, sport } => wrap_v6(original, reply, dns, src, *sport),
++        }
++    }
++}
++
++/// [`match_v4`] or [`match_v6`] against whichever `DNSAddress`es are set.
++#[must_use]
++pub(crate) fn match_query<'a>(data: &'a [u8], cfg: &DnsConfig) -> Option<(Client, &'a [u8])> {
++    if let Some(dns) = cfg.dns_addr4
++        && let Some((src, sport, q)) = match_v4(data, dns)
++    {
++        return Some((Client::V4 { dns, src, sport }, q));
++    }
++    let dns = cfg.dns_addr6?;
++    let (src, sport, q) = match_v6(data, &dns)?;
++    Some((Client::V6 { dns, src, sport }, q))
++}
++
++/// Whether a frame is addressed to a `DNSAddress`, any protocol or port.
++/// Such packets never wake an `OnDemand` daemon: the stub is local.
++#[must_use]
++pub(crate) fn to_dns_addr(data: &[u8], cfg: &DnsConfig) -> bool {
++    match ethertype(data) {
++        Some(ETH_P_IP) => cfg
++            .dns_addr4
++            .is_some_and(|a| array::<4>(data, ETHER_SIZE + 16).is_some_and(|d| *d == a.octets())),
++        Some(ETH_P_IPV6) => cfg
++            .dns_addr6
++            .is_some_and(|a| array::<16>(data, ETHER_SIZE + 24).is_some_and(|d| *d == a.octets())),
++        _ => false,
++    }
++}
++
++/// A `DNSForward` value: `IP` (port 53), `IP:port` or `[IPv6]:port`.
++#[must_use]
++pub(crate) fn parse_upstream(s: &str) -> Option<SocketAddr> {
++    s.parse()
++        .ok()
++        .or_else(|| s.parse::<IpAddr>().ok().map(|ip| SocketAddr::new(ip, 53)))
++}
++
+ /// IPv6 equivalent of [`match_v4`]. Only matches with no extension
+ /// headers (`nxt == UDP` directly). The kernel's resolver doesn't
+ /// emit them.
+@@ -369,63 +463,38 @@ pub(crate) fn answer(
+             ));
+         }
+         let node = cfg.aliases.get(node).map_or(node, String::as_str);
+-        // Walk the subnet tree, collect host-prefix subnets owned by
+-        // `node`. Case-insensitive owner compare: tinc names are
+-        // case-preserved on disk but `check_id` allows both, and the
+-        // lowercased qname won't match `Alice` otherwise.
++        // Host-prefix subnets of `node` in the live tree; for a node the graph
++        // has not shown (an `OnDemand` daemon asleep since start knows no
++        // peers), the ones in its hosts/ file. Case-insensitive owner compare:
++        // tinc names are case-preserved on disk but `check_id` allows both,
++        // and the lowercased qname won't match `Alice` otherwise.
++        let mut seen = false;
+         let mut answers: Vec<Vec<u8>> = Vec::new();
+         for (subnet, owner) in subnets.iter() {
+-            if !owner.eq_ignore_ascii_case(node) {
+-                continue;
+-            }
+-            match (q.qtype, subnet) {
+-                (
+-                    TYPE_A,
+-                    Subnet::V4 {
+-                        addr, prefix: 32, ..
+-                    },
+-                ) => {
+-                    answers.push(build_rr(q.qname_wire, TYPE_A, &addr.octets()));
+-                }
+-                (
+-                    TYPE_AAAA,
+-                    Subnet::V6 {
+-                        addr, prefix: 128, ..
+-                    },
+-                ) => {
+-                    answers.push(build_rr(q.qname_wire, TYPE_AAAA, &addr.octets()));
+-                }
+-                _ => {}
++            if owner.eq_ignore_ascii_case(node) {
++                seen = true;
++                answers.extend(host_rr(&q, subnet));
+             }
+         }
++        if !seen && let Some(own) = cfg.hosts.get(&node.to_ascii_lowercase()) {
++            seen = true;
++            answers.extend(own.iter().filter_map(|s| host_rr(&q, s)));
++        }
+         // Name found but no record of the requested type is NOERROR/ANCOUNT=0 (RFC
+         // 2308 NODATA), not NXDOMAIN; resolvers cache the two differently. Node
+         // existence isn't tracked apart from subnets, so approximate: NXDOMAIN if the
+-        // node has no subnets at all, NODATA otherwise.
+-        if answers.is_empty() {
+-            // Second walk to distinguish NX from NODATA: did we see
+-            // the node at all (any subnet, any family)? Compare
+-            // against `myname` too — we have no subnets of our own
+-            // until tinc-up runs and a peer ADD_SUBNETs us, but `dig
+-            // <myname>` should still NODATA not NX.
+-            let exists = node.eq_ignore_ascii_case(myname)
+-                || subnets
+-                    .iter()
+-                    .any(|(_, owner)| owner.eq_ignore_ascii_case(node));
+-            let rcode = if exists { 0 } else { RCODE_NXDOMAIN };
+-            return Some(build_response(
+-                q.id,
+-                q.rd,
+-                rcode,
+-                q.qname_wire,
+-                q.qtype,
+-                &[],
+-            ));
+-        }
++        // node has no subnets at all, NODATA otherwise. `myname` exists even
++        // before tinc-up runs and a peer ADD_SUBNETs us: `dig <myname>` NODATA.
++        let exists = seen || node.eq_ignore_ascii_case(myname);
++        let rcode = if answers.is_empty() && !exists {
++            RCODE_NXDOMAIN
++        } else {
++            0
++        };
+         return Some(build_response(
+             q.id,
+             q.rd,
+-            0,
++            rcode,
+             q.qname_wire,
+             q.qtype,
+             &answers,
+@@ -450,10 +519,41 @@ pub(crate) fn answer(
+     ))
+ }
+ 
++/// The A or AAAA record `q` asks for, if `subnet` is a host route of that family.
++fn host_rr(q: &ParsedQuery<'_>, subnet: &Subnet) -> Option<Vec<u8>> {
++    match (q.qtype, subnet) {
++        (
++            TYPE_A,
++            Subnet::V4 {
++                addr, prefix: 32, ..
++            },
++        ) => Some(build_rr(q.qname_wire, TYPE_A, &addr.octets())),
++        (
++            TYPE_AAAA,
++            Subnet::V6 {
++                addr, prefix: 128, ..
++            },
++        ) => Some(build_rr(q.qname_wire, TYPE_AAAA, &addr.octets())),
++        _ => None,
++    }
++}
++
+ /// PTR: arpa qname → owner of the exact /32 or /128. Unlike the A/AAAA
+ /// path, no `cfg.suffix` strip — the arpa namespace is its own thing.
+ fn answer_ptr(q: &ParsedQuery<'_>, cfg: &DnsConfig, subnets: &SubnetTree) -> Vec<u8> {
+-    let owner = if let Some(ip) = parse_ptr_v4(&q.qname) {
++    let Some(owner) = ptr_owner(&q.qname, subnets) else {
++        return build_error(q.id, q.rd, RCODE_NXDOMAIN, q.qname_wire, q.qtype);
++    };
++    // RDATA is the wire-encoded `<owner>.<suffix>.`
++    let target = format!("{owner}.{}", cfg.suffix);
++    let rdata = encode_name(&target);
++    let rr = build_rr(q.qname_wire, TYPE_PTR, &rdata);
++    build_response(q.id, q.rd, 0, q.qname_wire, TYPE_PTR, &[rr])
++}
++
++/// Lowercased owner of the exact /32 or /128 an arpa `qname` names.
++fn ptr_owner(qname: &str, subnets: &SubnetTree) -> Option<String> {
++    let owner = if let Some(ip) = parse_ptr_v4(qname) {
+         // Reverse: lookup the EXACT /32 in the tree. `lookup_
+         // ipv4` does longest-prefix-match, which would let a /24
+         // answer for any host in it — wrong for PTR. Filter the
+@@ -467,7 +567,7 @@ fn answer_ptr(q: &ParsedQuery<'_>, cfg: &DnsConfig, subnets: &SubnetTree) -> Vec
+                 None
+             }
+         })
+-    } else if let Some(ip) = parse_ptr_v6(&q.qname) {
++    } else if let Some(ip) = parse_ptr_v6(qname) {
+         subnets.lookup_ipv6(&ip, |_| true).and_then(|(s, o)| {
+             if let Subnet::V6 { prefix: 128, .. } = s {
+                 o
+@@ -478,14 +578,26 @@ fn answer_ptr(q: &ParsedQuery<'_>, cfg: &DnsConfig, subnets: &SubnetTree) -> Vec
+     } else {
+         None
+     };
+-    let Some(owner) = owner else {
+-        return build_error(q.id, q.rd, RCODE_NXDOMAIN, q.qname_wire, q.qtype);
++    owner.map(str::to_ascii_lowercase)
++}
++
++/// Whether the stub answers this query itself instead of forwarding it
++/// to `DNSForward`: a name at or under the suffix, a PTR for an address
++/// a node owns, or anything [`answer`] errors on or drops.
++#[must_use]
++pub(crate) fn owns(dns: &[u8], cfg: &DnsConfig, subnets: &SubnetTree) -> bool {
++    let Some(Ok(q)) = parse_query(dns) else {
++        return true;
+     };
+-    // RDATA is the wire-encoded `<owner>.<suffix>.`
+-    let target = format!("{}.{}", owner.to_ascii_lowercase(), cfg.suffix);
+-    let rdata = encode_name(&target);
+-    let rr = build_rr(q.qname_wire, TYPE_PTR, &rdata);
+-    build_response(q.id, q.rd, 0, q.qname_wire, TYPE_PTR, &[rr])
++    let under_suffix = q
++        .qname
++        .len()
++        .checked_sub(cfg.suffix.len())
++        .and_then(|cut| Some((q.qname.get(..cut)?, q.qname.get(cut..)?)))
++        .is_some_and(|(head, tail)| {
++            tail.eq_ignore_ascii_case(&cfg.suffix) && (head.is_empty() || head.ends_with('.'))
++        });
++    under_suffix || (q.qtype == TYPE_PTR && ptr_owner(&q.qname, subnets).is_some())
+ }
+ 
+ /// One Resource Record. NAME echoed verbatim (wire format) — no
+@@ -681,6 +793,8 @@ mod tests {
+             dns_addr6: None,
+             suffix: "tinc.internal".into(),
+             aliases: HashMap::new(),
++            forward: Vec::new(),
++            hosts: HashMap::new(),
+         }
+     }
+ 
+@@ -940,6 +1054,26 @@ mod tests {
+         assert_eq!(u16::from_be_bytes([resp[6], resp[7]]), 1);
+     }
+ 
++    /// A node the graph has not shown is answered from its hosts/ file; once
++    /// the live tree has it, the tree wins.
++    #[test]
++    fn answer_falls_back_to_hosts_file() {
++        let mut c = cfg();
++        c.hosts
++            .insert("bob".into(), vec![sn("10.0.0.9"), sn("10.0.0.0/24")]);
++        let q = mk_query("bob.tinc.internal", TYPE_A);
++
++        let resp = answer(&q, &c, &SubnetTree::new(), "myself").unwrap();
++        assert_eq!(u16::from_be_bytes([resp[6], resp[7]]), 1);
++        assert_eq!(&resp[resp.len() - 4..], &[10, 0, 0, 9]);
++
++        let mut t = SubnetTree::new();
++        t.add(sn("10.0.0.7"), "bob".into());
++        let resp = answer(&q, &c, &t, "myself").unwrap();
++        assert_eq!(u16::from_be_bytes([resp[6], resp[7]]), 1);
++        assert_eq!(&resp[resp.len() - 4..], &[10, 0, 0, 7]);
++    }
++
+     #[test]
+     fn answer_ptr_v4() {
+         let mut t = SubnetTree::new();
+@@ -970,6 +1104,49 @@ mod tests {
+         );
+     }
+ 
++    /// What stays local with `DNSForward` set: the suffix zone and PTRs of
++    /// host subnets. Everything else goes upstream.
++    #[test]
++    fn owns_suffix_and_host_ptrs_only() {
++        let mut t = SubnetTree::new();
++        t.add(sn("10.0.0.5"), "alice".into());
++        t.add(sn("10.1.0.0/24"), "bob".into());
++        let c = cfg();
++        let owns = |name: &str, qtype| owns(&mk_query(name, qtype), &c, &t);
++        assert!(owns("alice.tinc.internal", TYPE_A));
++        assert!(owns("Nobody.TINC.internal", TYPE_AAAA));
++        assert!(owns("tinc.internal", TYPE_A));
++        assert!(owns("x.alice.tinc.internal", 65));
++        assert!(owns("5.0.0.10.in-addr.arpa", TYPE_PTR));
++        assert!(!owns("example.com", TYPE_A));
++        assert!(!owns("eviltinc.internal", TYPE_A));
++        assert!(!owns("5.0.1.10.in-addr.arpa", TYPE_PTR));
++        assert!(!owns("8.8.8.8.in-addr.arpa", TYPE_PTR));
++        // Unparseable: answered (FORMERR) or dropped locally, never relayed.
++        assert!(super::owns(&[0x12, 0x34, 0x01, 0x00, 0, 2], &c, &t));
++    }
++
++    #[test]
++    fn parse_upstream_forms() {
++        assert_eq!(
++            parse_upstream("192.0.2.1"),
++            Some("192.0.2.1:53".parse().unwrap())
++        );
++        assert_eq!(
++            parse_upstream("192.0.2.1:5353"),
++            Some("192.0.2.1:5353".parse().unwrap())
++        );
++        assert_eq!(
++            parse_upstream("2001:db8::1"),
++            Some("[2001:db8::1]:53".parse().unwrap())
++        );
++        assert_eq!(
++            parse_upstream("[2001:db8::1]:54"),
++            Some("[2001:db8::1]:54".parse().unwrap())
++        );
++        assert_eq!(parse_upstream("resolver"), None);
++    }
++
+     #[test]
+     fn answer_ptr_v6() {
+         let mut t = SubnetTree::new();
+diff --git a/crates/tincd/src/event/timer.rs b/crates/tincd/src/event/timer.rs
+index e3806f0a..67c571c5 100644
+--- a/crates/tincd/src/event/timer.rs
++++ b/crates/tincd/src/event/timer.rs
+@@ -138,6 +138,18 @@ impl<W: Copy> Timers<W> {
+         debug_assert!(prev.is_none(), "seq tiebreak collided — impossible");
+     }
+ 
++    /// Disarm without freeing the slot; `set` re-arms it.
++    pub(crate) fn del(&mut self, h: &TimerHandle) {
++        if let Some(key) = self
++            .slots
++            .get_mut(h.idx)
++            .and_then(Option::as_mut)
++            .and_then(|slot| slot.at.take())
++        {
++            self.by_deadline.remove(&key);
++        }
++    }
++
+     /// Free the slots of dropped handles.
+     fn reap(&mut self) {
+         let dropped = self.dropped.take();
+@@ -388,6 +400,23 @@ mod tests {
+         assert!(!t.is_idle());
+     }
+ 
++    /// `del` leaves nothing armed (poll may block forever) but keeps
++    /// the handle usable.
++    #[test]
++    fn del_disarms_keeps_slot() {
++        let mut t = Timers::new();
++        let ping = t.add_after(What::Ping, Duration::from_secs(1));
++        t.del(&ping);
++        assert!(t.is_idle());
++        assert_eq!(t.next_timeout(), None);
++        t.del(&ping);
++        t.set(&ping, Duration::from_millis(1));
++        sleep(Duration::from_millis(5));
++        let mut out = Vec::new();
++        t.tick(&mut out);
++        assert_eq!(out, vec![What::Ping]);
++    }
++
+     /// Multiple timers, mixed expiry. Drains all <= now in one tick.
+     /// It's a loop, not a single pop.
+     #[test]

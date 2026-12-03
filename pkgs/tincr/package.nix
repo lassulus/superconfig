@@ -48,6 +48,11 @@ lib.throwIf (srcHas "crates/tincd/src/udp_path.rs" "fn release_unanswered_seen("
   lib.throwIf
   (srcHas "crates/tincd/src/pmtu.rs" "fn lift_mtu_to_minmtu(")
   "pkgs/tincr: the pinned tincr floors provisional MTUs, remove provisional-mtu-floor.patch"
+  # OnDemand mode + wake doorbell from Lassulus/tincr android-ondemand; the
+  # relay side lets sleeping phones park a doorbell here (massulus).
+  lib.throwIf
+  (srcHas "crates/tincd/src/daemon.rs" "mod dormant;")
+  "pkgs/tincr: the pinned tincr has the OnDemand doorbell, remove ondemand.patch"
   rustPlatform.buildRustPackage
   {
     pname = "tincr";
@@ -60,6 +65,7 @@ lib.throwIf (srcHas "crates/tincd/src/udp_path.rs" "fn release_unanswered_seen("
       ./advertise-nat-udp-port.patch
       ./readvertise-roamed-udp.patch
       ./provisional-mtu-floor.patch
+      ./ondemand.patch
     ];
 
     cargoHash = "sha256-LHBxEDVKv65CfVN40CKghbcBkevi688VhzjO3rw4GoQ=";
