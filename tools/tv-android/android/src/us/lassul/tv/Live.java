@@ -1,12 +1,11 @@
-package us.lassul.assist;
+package us.lassul.tv;
 
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Tells the screens, the TV page and TvService that the call state, the TV or a conversation
- * changed, so they redraw while a call runs. Main thread only; the app's screens and services
- * share the process.
+ * Tells the TV screens and TvService that the TV changed, so they redraw. Main thread only; the
+ * app's screens and services share the process.
  */
 final class Live {
     private static final List<Runnable> watchers = new ArrayList<>();

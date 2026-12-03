@@ -1,4 +1,4 @@
-package us.lassul.assist;
+package us.lassul.tv;
 
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -23,10 +23,11 @@ import android.os.PowerManager;
  * buttons), and a wake and a Wi-Fi lock while it plays.
  */
 public class TvService extends Service {
-    static final String ACTION_AUDIO = "us.lassul.assist.TV_AUDIO";
-    static final String ACTION_PLAY = "us.lassul.assist.TV_PLAY";
-    static final String ACTION_PAUSE = "us.lassul.assist.TV_PAUSE";
-    static final String ACTION_STOP = "us.lassul.assist.TV_STOP";
+    static final String TAG = "TV";
+    static final String ACTION_AUDIO = "us.lassul.tv.AUDIO";
+    static final String ACTION_PLAY = "us.lassul.tv.PLAY";
+    static final String ACTION_PAUSE = "us.lassul.tv.PAUSE";
+    static final String ACTION_STOP = "us.lassul.tv.STOP";
     private static final String CHANNEL = "tv";
     private static final int NOTIFICATION = 2;
 
@@ -52,13 +53,13 @@ public class TvService extends Service {
         session.setSessionActivity(showVideo());
         session.setActive(true);
         wake = getSystemService(PowerManager.class)
-                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "assist:tv");
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "tv");
         wake.setReferenceCounted(false);
         // HIGH_PERF is what media players still ask for to stream with the display off.
         @SuppressWarnings("deprecation")
         int mode = WifiManager.WIFI_MODE_FULL_HIGH_PERF;
         wifi = getApplicationContext().getSystemService(WifiManager.class)
-                .createWifiLock(mode, "assist:tv");
+                .createWifiLock(mode, "tv");
         wifi.setReferenceCounted(false);
         Live.watch(redraw);
     }
@@ -163,9 +164,6 @@ public class TvService extends Service {
     private String status() {
         if (Tv.paused()) {
             return "Paused";
-        }
-        if (CallService.running()) {
-            return "Silent during the call";
         }
         return Tv.showing() ? "Playing" : "Audio only";
     }

@@ -15,16 +15,12 @@ import android.os.IBinder;
  * Keeps the app in the foreground while the page's call runs, so Android leaves its mic and
  * audio alone; the WebView stays MainActivity's. Started by the page's callStarted(), stopped by
  * callEnded(). The microphone type needs RECORD_AUDIO already granted; MainActivity starts the
- * service again once it is. The TV goes silent while it runs (Tv.muted()).
+ * service again once it is.
  */
 public class CallService extends Service {
     static final String TAG = "Assist";
-    // Main thread, like Live.
+    // Main thread.
     private static boolean running;
-
-    static boolean running() {
-        return running;
-    }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
@@ -46,7 +42,6 @@ public class CallService extends Service {
         startForeground(1, notification, type);
         if (!running) {
             running = true;
-            Live.changed();
         }
         return START_NOT_STICKY;
     }
@@ -54,7 +49,6 @@ public class CallService extends Service {
     @Override
     public void onDestroy() {
         running = false;
-        Live.changed();
         super.onDestroy();
     }
 

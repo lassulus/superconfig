@@ -1,4 +1,5 @@
 {
+  lib,
   stdenvNoCC,
   androidenv,
   fetchurl,
@@ -6,6 +7,11 @@
   jdk17_headless,
   unzip,
   zip,
+  # tools/tv-android builds its app with this too.
+  pname ? "assist-android",
+  appSrc ? ./.,
+  # androidx.webkit, for passkeys in a WebView.
+  webkit ? true,
   # CI sets them per run; Android only installs updates with a higher versionCode.
   versionCode ? 3,
   versionName ? "3",
@@ -32,16 +38,16 @@ let
   # (passkeys in the WebView). Of its dependencies only androidx.core is
   # needed at runtime (WebViewFeatureInternal uses PackageInfoCompat); the
   # annotation and jspecify ones are compile-time only.
-  aars = [
+  aars = lib.optionals webkit [
     (maven "androidx/webkit/webkit/1.18.0/webkit-1.18.0.aar" "sha256-8VoL19UfS7jf/dOiz1gp+afemtS6JoL6hdYZAyBQWB8=")
     (maven "androidx/core/core/1.1.0/core-1.1.0.aar" "sha256-dsfPvllv48CaaYO/HInoiSmcCKyaO1LOUYKgiNBWZH4=")
   ];
 in
 # Unsigned release APK; tools/assist/flake-module.nix has the signer.
 stdenvNoCC.mkDerivation {
-  pname = "assist-android";
+  inherit pname;
+  src = appSrc;
   version = versionName;
-  src = ./.;
   nativeBuildInputs = [
     imagemagick
     jdk17_headless
@@ -60,7 +66,7 @@ stdenvNoCC.mkDerivation {
       --min-sdk-version 34 --target-sdk-version 36 \
       --version-code ${toString versionCode} --version-name ${versionName}
 
-    mkdir libs
+    mkdir -p libs
     for aar in ${toString aars}; do
       unzip -p $aar classes.jar > libs/$(stripHash $aar).jar
     done
@@ -68,13 +74,13 @@ stdenvNoCC.mkDerivation {
       -bootclasspath ${androidJar} -cp "$(echo libs/*.jar | tr ' ' :)" \
       -d classes $(find src -name '*.java')
     ${buildTools}/d8 --release --min-api 34 --lib ${androidJar} --output . \
-      $(find classes -name '*.class') libs/*.jar
+      $(find classes -name '*.class') $(find libs -name '*.jar')
     touch -d @315532800 classes*.dex
     TZ=UTC zip -X -D unsigned.apk classes*.dex
     runHook postBuild
   '';
   installPhase = ''
-    install -Dm444 unsigned.apk $out/assist-android-unsigned.apk
+    install -Dm444 unsigned.apk $out/${pname}-unsigned.apk
   '';
   passthru = { inherit buildTools; };
 }

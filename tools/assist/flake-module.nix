@@ -15,8 +15,8 @@
     in
     {
       # The Android app Assist: the Hermes Webapp in a WebView whose GPT-Live
-      # call goes on in the background; the assist gesture starts one. Also the
-      # glotz TV player (long press on the launcher icon). Unsigned.
+      # call goes on in the background; the assist gesture starts one.
+      # Unsigned; the glotz TV player is its own app (tools/tv-android).
       packages.assist-android = android;
 
       # Aligns and signs the APK with the keystore from

@@ -1,4 +1,4 @@
-package us.lassul.assist;
+package us.lassul.tv;
 
 import android.app.Activity;
 import android.graphics.Insets;

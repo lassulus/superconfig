@@ -1,4 +1,4 @@
-package us.lassul.assist;
+package us.lassul.tv;
 
 import android.content.ActivityNotFoundException;
 import android.content.BroadcastReceiver;
@@ -160,9 +160,9 @@ final class Tv {
         return paused;
     }
 
-    /** Silent: paused, or a call runs (CallService.running()). */
+    /** Silent: paused. */
     static boolean muted() {
-        return paused || CallService.running();
+        return paused;
     }
 
     static boolean showing() {
@@ -322,10 +322,10 @@ final class Tv {
         applied = state;
         view.evaluateJavascript("(() => {"
                 + " for (const video of document.querySelectorAll('video')) video.muted = " + muted + ";"
-                + " let style = document.getElementById('assist-pip');"
+                + " let style = document.getElementById('tv-pip');"
                 + " if (!style) {"
                 + " style = document.createElement('style');"
-                + " style.id = 'assist-pip';"
+                + " style.id = 'tv-pip';"
                 + " style.textContent = '" + PIP_CSS + "';"
                 + " document.head.append(style);"
                 + " }"
@@ -381,7 +381,7 @@ final class Tv {
                 page.getContext().startActivity(new Intent(Intent.ACTION_VIEW, link)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             } catch (ActivityNotFoundException error) {
-                Log.w(CallService.TAG, "no app for " + link);
+                Log.w(TvService.TAG, "no app for " + link);
             }
             return true;
         }
@@ -392,7 +392,7 @@ final class Tv {
             if (page != view) {
                 return true;
             }
-            Log.w(CallService.TAG, "TV renderer gone, crashed: " + detail.didCrash());
+            Log.w(TvService.TAG, "TV renderer gone, crashed: " + detail.didCrash());
             Context context = base.getApplicationContext();
             TvActivity shown = screen;
             ViewGroup frame = (ViewGroup) view.getParent();

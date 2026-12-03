@@ -1,4 +1,4 @@
-package us.lassul.assist;
+package us.lassul.tv;
 
 import android.app.Activity;
 import android.graphics.Color;
@@ -53,7 +53,7 @@ public class SettingsActivity extends Activity {
         help.setPadding(0, pad, 0, 0);
         help.setTextColor(Color.parseColor("#8a8a8a"));
         help.setText("The TV URL is the TV page with its secret path, https://glotz.lassul.us/…/;"
-                + " sharing a glotz.lassul.us link with Assist sets it too.");
+                + " sharing a glotz.lassul.us link with TV sets it too.");
         layout.addView(help);
 
         ScrollView scroll = new ScrollView(this);
