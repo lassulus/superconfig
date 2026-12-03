@@ -53,6 +53,7 @@ let
         patches = (old.patches or [ ]) ++ [
           (hermesPatch ./hermes-voice-parallel-turns.patch "webapp" "^b/apps/")
           (hermesPatch ./hermes-assist-hooks.patch "webapp" "^b/apps/")
+          (hermesPatch ./hermes-voice-start-chime.patch "webapp" "^b/apps/")
         ];
       })
     else
@@ -87,7 +88,8 @@ let
   # can be diagnosed (local, not upstream).
   # The Assist Android app (tools/assist) hosts the Webapp: a GPT-Live call
   # tells it to keep the app in the foreground, and its assist gesture starts
-  # a call (hermes-assist-hooks.patch, local).
+  # a call (hermes-assist-hooks.patch, local). A rising chime marks the
+  # moment a GPT-Live call listens (hermes-voice-start-chime.patch, local).
   package =
     self.inputs.hermes-agent.packages.${pkgs.stdenv.hostPlatform.system}.default.override
       (old: {

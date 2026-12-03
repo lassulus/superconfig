@@ -1,0 +1,22 @@
+diff --git a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts
+index ed03ba8..9cb303a 100644
+--- a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts
++++ b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts
+@@ -9,6 +9,7 @@ import {
+   VoiceLiveSession
+ } from '@/lib/voice-live'
+ import { isVoiceStopCommand } from '@/lib/voice-stop-word'
++import { playWakeSound } from '@/lib/wake-sound'
+ import { notify, notifyError } from '@/store/notifications'
+ import { onVoiceTaskEvent, type VoiceTaskEvent } from '@/store/voice-tasks'
+ 
+@@ -575,6 +576,9 @@ export function useVoiceLiveConversation({
+       }
+ 
+       refreshStatus()
++      // The session is up and the mic open: chime, so a call started
++      // without looking (headset button, assist gesture) is audible.
++      playWakeSound()
+     } catch (error) {
+       if (sessionRef.current === session) {
+         sessionRef.current = null
