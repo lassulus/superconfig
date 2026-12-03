@@ -600,6 +600,7 @@
         jellyseerr = "/var/lib/private/jellyseerr/config/db/db.sqlite3";
         sabnzbd = "/var/lib/sabnzbd/admin/history1.db";
         gamarr = "/var/lib/gamarr/gamarr.db";
+        bazarr = "${config.services.bazarr.dataDir}/db/bazarr.db";
         bookshelf = "${config.services.readarr.dataDir}/readarr.db";
         audiobookshelf = "/var/lib/${config.services.audiobookshelf.dataDir}/config/absdatabase.sqlite";
       };
@@ -611,6 +612,8 @@
         "/var/lib/private/jellyseerr"
         "/var/lib/sabnzbd"
         "/var/lib/gamarr"
+        # its settings live in config/config.yaml, set in the UI or API
+        config.services.bazarr.dataDir
         config.services.readarr.dataDir
         "/var/lib/${config.services.audiobookshelf.dataDir}"
       ];
@@ -633,6 +636,10 @@
         "/var/lib/sabnzbd/logs"
         "/var/lib/gamarr/logs"
         "/var/lib/gamarr/MediaCover"
+        "${config.services.bazarr.dataDir}/log"
+        "${config.services.bazarr.dataDir}/cache"
+        "${config.services.bazarr.dataDir}/backup"
+        "${config.services.bazarr.dataDir}/db/bazarr.db*"
         "${config.services.readarr.dataDir}/MediaCover"
         "${config.services.readarr.dataDir}/logs"
         "/var/lib/${config.services.audiobookshelf.dataDir}/config/absdatabase.sqlite*"
