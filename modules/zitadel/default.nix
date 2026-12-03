@@ -11,6 +11,34 @@ let
   # Written by zitadel's setup when it creates the first instance.
   patFile = "/var/lib/zitadel/reconcile.pat";
 
+  # Android signs passkey assertions from an app with the origin
+  # android:apk-key-hash:<base64url(sha256 of the signing cert)>, not the
+  # instance's https origin. Colon hex fingerprint -> that origin.
+  androidOrigin =
+    fingerprint:
+    let
+      hex = lib.replaceStrings [ ":" ] [ "" ] fingerprint;
+      bytes = lib.genList (i: lib.fromHexString (builtins.substring (i * 2) 2 hex)) (
+        builtins.stringLength hex / 2
+      );
+      alphabet = lib.stringToCharacters "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+      group =
+        i:
+        let
+          g = lib.sublist (i * 3) 3 bytes;
+          v = builtins.foldl' (a: b: a * 256 + b) 0 (g ++ lib.genList (_: 0) (3 - builtins.length g));
+        in
+        lib.concatMapStrings (d: builtins.elemAt alphabet (lib.mod (v / d) 64)) (
+          lib.take (builtins.length g + 1) [
+            262144
+            4096
+            64
+            1
+          ]
+        );
+    in
+    "android:apk-key-hash:" + lib.concatStrings (lib.genList group ((builtins.length bytes + 2) / 3));
+
   reconcileConfig = pkgs.writeText "zitadel-reconcile.json" (
     builtins.toJSON {
       url = "http://127.0.0.1:${toString zitadel.settings.Port}";
@@ -332,6 +360,15 @@ in
         assertion = (idp.type == "oidc") == (idp.issuer != null);
         message = "lass.zitadel.idps.${name}.issuer is needed for, and only for, type = \"oidc\"";
       }) cfg.idps;
+
+    services.zitadel.settings.WebAuthNOrigins = lib.unique (
+      lib.concatMap (
+        project:
+        lib.concatMap (
+          app: lib.optionals (app.android != null) (map androidOrigin app.android.sha256CertFingerprints)
+        ) (lib.attrValues project.apps)
+      ) (lib.attrValues cfg.projects)
+    );
 
     services.zitadel.steps.FirstInstance = {
       PatPath = patFile;

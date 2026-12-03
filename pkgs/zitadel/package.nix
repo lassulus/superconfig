@@ -134,6 +134,10 @@ buildGoModule (finalAttrs: {
 
   src = zitadelRepo;
 
+  # WebAuthNOrigins: origins accepted next to the instance's own, for apps
+  # using its passkeys (android:apk-key-hash:...).
+  patches = [ ./webauthn-extra-origins.patch ];
+
   nativeBuildInputs = [
     dart-sass
     statik

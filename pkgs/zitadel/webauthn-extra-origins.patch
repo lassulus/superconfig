@@ -1,0 +1,56 @@
+diff --git a/cmd/start/config.go b/cmd/start/config.go
+index 1ddc9c7..1feec7f 100644
+--- a/cmd/start/config.go
++++ b/cmd/start/config.go
+@@ -56,6 +56,7 @@ type Config struct {
+ 	HTTP2HostHeader     string
+ 	HTTP1HostHeader     string
+ 	WebAuthNName        string
++	WebAuthNOrigins     []string
+ 	Database            database.Config
+ 	Caches              *connector.CachesConfig
+ 	Tracing             *instrumentation.LegacyTraceConfig
+diff --git a/cmd/start/start.go b/cmd/start/start.go
+index c2a5066..af2f5a9 100644
+--- a/cmd/start/start.go
++++ b/cmd/start/start.go
+@@ -258,6 +258,7 @@ func startZitadel(ctx context.Context, config *Config, masterKey string, server
+ 	webAuthNConfig := &webauthn.Config{
+ 		DisplayName:    config.WebAuthNName,
+ 		ExternalSecure: config.ExternalSecure,
++		ExtraOrigins:   config.WebAuthNOrigins,
+ 	}
+ 
+ 	httpClient := config.HTTPClient.NewClient()
+diff --git a/internal/webauthn/webauthn.go b/internal/webauthn/webauthn.go
+index 10d6fc5..ce4357c 100644
+--- a/internal/webauthn/webauthn.go
++++ b/internal/webauthn/webauthn.go
+@@ -18,6 +18,9 @@ import (
+ type Config struct {
+ 	DisplayName    string
+ 	ExternalSecure bool
++	// ExtraOrigins are accepted next to the instance's own origin, e.g. the
++	// android:apk-key-hash:... origin of an app using the instance's passkeys.
++	ExtraOrigins   []string
+ }
+ 
+ type webUser struct {
+@@ -198,7 +201,7 @@ func (w *Config) configFromContext(ctx context.Context) *webauthn.Config {
+ 	return &webauthn.Config{
+ 		RPDisplayName: w.DisplayName,
+ 		RPID:          domainCtx.RequestedDomain(),
+-		RPOrigins:     []string{domainCtx.Origin()},
++		RPOrigins:     append([]string{domainCtx.Origin()}, w.ExtraOrigins...),
+ 	}
+ }
+ 
+@@ -206,7 +209,7 @@ func (w *Config) config(id, origin string) *webauthn.Config {
+ 	return &webauthn.Config{
+ 		RPDisplayName: w.DisplayName,
+ 		RPID:          id,
+-		RPOrigins:     []string{origin},
++		RPOrigins:     append([]string{origin}, w.ExtraOrigins...),
+ 	}
+ }
+ 
