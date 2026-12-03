@@ -24,8 +24,7 @@
         <meta-data
             android:name="asset_statements"
             android:resource="@string/asset_statements" />
-        <!-- The Hermes Webapp; long press on the launcher icon opens the TV
-             (res/xml/shortcuts.xml). Also the assist gesture and the headset's voice
+        <!-- The Hermes Webapp. Also the assist gesture and the headset's voice
              button (HFP AT+BVRA=1 makes HeadsetService send VOICE_COMMAND),
              which start a call. One instance, never recreated by a rotation:
              that would drop the call. -->
@@ -46,9 +45,6 @@
                 <action android:name="android.intent.action.VOICE_COMMAND" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
-            <meta-data
-                android:name="android.app.shortcuts"
-                android:resource="@xml/shortcuts" />
         </activity>
         <!-- The TV channel (tools/tv) in its own task, so it can shrink to
              picture-in-picture alone. Opened or shared glotz.lassul.us (or old tv.lassul.us) links
@@ -64,6 +60,11 @@
             android:resizeableActivity="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density"
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+            <!-- Its own "TV" icon in the launcher. -->
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
