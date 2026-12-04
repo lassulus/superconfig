@@ -97,6 +97,8 @@ let audioOnly = params.has("audio");
 
 // chosen subtitles as {lang, label}, or null for off
 let subtitleChoice = JSON.parse(localStorage.getItem("subtitles") ?? "null");
+// the last choice other than off, what toggleSubtitles turns back on
+let lastSubtitles = JSON.parse(localStorage.getItem("lastSubtitles") ?? "null");
 
 // index of the chosen track in e's subtitles, by label first, then language
 function subtitleIndex(e) {
@@ -125,14 +127,35 @@ function updateCC() {
   $("cc").textContent = i < 0 ? "CC: off" : `CC: ${subs[i].label}`;
 }
 
+function chooseSubtitles(choice) {
+  subtitleChoice = choice;
+  localStorage.setItem("subtitles", JSON.stringify(choice));
+  if (choice) {
+    lastSubtitles = choice;
+    localStorage.setItem("lastSubtitles", JSON.stringify(choice));
+  }
+  for (const v of [active, standby]) showSubtitles(v);
+  updateCC();
+}
+
+const trackChoice = (s) => ({ lang: s.lang, label: s.label });
+
+// the next track, after the last one off
 function cycleSubtitles() {
   const subs = active.entry?.subtitles ?? [];
   const i = subtitleIndex(active.entry) + 1;
-  subtitleChoice =
-    i < subs.length ? { lang: subs[i].lang, label: subs[i].label } : null;
-  localStorage.setItem("subtitles", JSON.stringify(subtitleChoice));
-  for (const v of [active, standby]) showSubtitles(v);
-  updateCC();
+  chooseSubtitles(i < subs.length ? trackChoice(subs[i]) : null);
+}
+
+// off while a track shows, else the last choice, or the first track if this
+// item has nothing matching it
+function toggleSubtitles() {
+  const subs = active.entry?.subtitles ?? [];
+  if (subtitleIndex(active.entry) >= 0) return chooseSubtitles(null);
+  if (subs.length === 0) return;
+  subtitleChoice = lastSubtitles;
+  const i = subtitleIndex(active.entry);
+  chooseSubtitles(trackChoice(subs[Math.max(i, 0)]));
 }
 
 function load(video, e) {
@@ -607,10 +630,14 @@ $("add").addEventListener("click", () => {
 });
 $("queue").addEventListener("submit", queueURL);
 $("suggest").addEventListener("submit", suggestChannel);
+// keys: d debug overlay, f fullscreen, s subtitles on/off, c next subtitles
+// (tv-play on styx presses s and c in the TV's kiosk for Home Assistant)
 document.addEventListener("keydown", (ev) => {
   if (ev.target.tagName === "INPUT") return;
   if (ev.key === "d") $("debug").hidden = !$("debug").hidden;
   if (ev.key === "f") toggleFullscreen();
+  if (ev.key === "s") toggleSubtitles();
+  if (ev.key === "c") cycleSubtitles();
 });
 for (const ev of ["mousemove", "touchstart"])
   document.addEventListener(ev, showInfo, { passive: true });
