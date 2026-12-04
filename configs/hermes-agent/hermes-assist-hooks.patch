@@ -202,12 +202,12 @@ index 0000000000..73d721d4f0
 +  })
 +})
 diff --git a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts
-index ac14fceb51..eab73dfd2c 100644
+index 96abb920ca..1eb219b21b 100644
 --- a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts
 +++ b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts
-@@ -218,6 +218,9 @@ export function useVoiceLiveConversation({
-   const delegatesInFlightRef = useRef(0)
-   const earlyResultsRef = useRef(new Map<string, string>())
+@@ -222,6 +222,9 @@ export function useVoiceLiveConversation({
+   // Side turns this call no longer holds (it ended), by task id: their result is only logged.
+   const closedTasksRef = useRef(new Map<string, VoiceTask>())
    const wasEnabledRef = useRef(enabled)
 +  // Whether this conversation told the Assist app (lib/assist) a call runs:
 +  // only its own end, not every unmount, stops the app's call service.
@@ -215,7 +215,7 @@ index ac14fceb51..eab73dfd2c 100644
  
    const latest = useRef({
      activeToolLabel,
-@@ -348,6 +351,11 @@ export function useVoiceLiveConversation({
+@@ -373,6 +376,11 @@ export function useVoiceLiveConversation({
        utteranceTimerRef.current = null
      }
  
@@ -227,7 +227,7 @@ index ac14fceb51..eab73dfd2c 100644
      userUtteranceRef.current = ''
      const session = sessionRef.current
      sessionRef.current = null
-@@ -369,6 +377,8 @@ export function useVoiceLiveConversation({
+@@ -394,6 +402,8 @@ export function useVoiceLiveConversation({
  
      startingRef.current = true
      const epoch = ++startEpochRef.current

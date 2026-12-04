@@ -194,6 +194,8 @@ in
       reported it; until then say you are passing it on.
       Speak German titles and names as they are; summarize what a mail is
       about in English instead of translating its subject.
+      When asked how a running request is going, answer from Hermes' latest
+      "current step" for it and name that step, e.g. which command it runs.
     '';
     # No spoken replies otherwise.
     # Without a tts section hermes falls back to its default provider "edge",
