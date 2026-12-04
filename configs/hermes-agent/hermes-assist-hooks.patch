@@ -18,7 +18,7 @@ a no-op.
   the GPT-Live engine is picked on a fresh page.
 ---
 diff --git a/apps/desktop/src/app/chat/composer/hooks/use-composer-voice.ts b/apps/desktop/src/app/chat/composer/hooks/use-composer-voice.ts
-index e4863862ed..6b64f10f86 100644
+index 0c88d7fb3f..559239b68c 100644
 --- a/apps/desktop/src/app/chat/composer/hooks/use-composer-voice.ts
 +++ b/apps/desktop/src/app/chat/composer/hooks/use-composer-voice.ts
 @@ -5,6 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
@@ -42,7 +42,7 @@ index e4863862ed..6b64f10f86 100644
  import { resetBrowseState } from '@/store/composer-input-history'
  import { recordFeatureUse } from '@/store/desktop-metrics'
  import { $gateway } from '@/store/gateway'
-@@ -381,6 +386,21 @@ export function useComposerVoice({
+@@ -407,6 +412,21 @@ export function useComposerVoice({
      }
    }, [activateConversation, disabled, target, voiceConversationActive, voiceStartRequest])
  
@@ -202,10 +202,10 @@ index 0000000000..73d721d4f0
 +  })
 +})
 diff --git a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts
-index f90dd7edf9..ed03ba84ee 100644
+index ac14fceb51..eab73dfd2c 100644
 --- a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts
 +++ b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts
-@@ -202,6 +202,9 @@ export function useVoiceLiveConversation({
+@@ -218,6 +218,9 @@ export function useVoiceLiveConversation({
    const delegatesInFlightRef = useRef(0)
    const earlyResultsRef = useRef(new Map<string, string>())
    const wasEnabledRef = useRef(enabled)
@@ -215,7 +215,7 @@ index f90dd7edf9..ed03ba84ee 100644
  
    const latest = useRef({
      activeToolLabel,
-@@ -317,6 +320,11 @@ export function useVoiceLiveConversation({
+@@ -348,6 +351,11 @@ export function useVoiceLiveConversation({
        utteranceTimerRef.current = null
      }
  
@@ -227,7 +227,7 @@ index f90dd7edf9..ed03ba84ee 100644
      userUtteranceRef.current = ''
      const session = sessionRef.current
      sessionRef.current = null
-@@ -338,6 +346,8 @@ export function useVoiceLiveConversation({
+@@ -369,6 +377,8 @@ export function useVoiceLiveConversation({
  
      startingRef.current = true
      const epoch = ++startEpochRef.current

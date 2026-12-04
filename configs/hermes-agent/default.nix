@@ -83,9 +83,11 @@ let
   # machinery) on auxiliary.voice_chat with reasoning off, in parallel with
   # the chat and with each other; after 2 s the voice says it continues in
   # the background and speaks the result, error or question when it lands.
-  # Every delegation (with whether a turn was started) and every Live
-  # data-channel error gets one line in the gateway's log, so a stalled call
-  # can be diagnosed (local, not upstream).
+  # Every delegation (with whether a turn was started), every Live
+  # data-channel error, what the user and the voice said, every result handed
+  # to the voice (and whether it went out) and every background notice gets
+  # one line in the gateway's log, so a stalled call can be diagnosed (local,
+  # not upstream).
   # The Assist Android app (tools/assist) hosts the Webapp: a GPT-Live call
   # tells it to keep the app in the foreground, and its assist gesture starts
   # a call (hermes-assist-hooks.patch, local). A rising chime marks the
