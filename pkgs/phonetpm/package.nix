@@ -1,22 +1,27 @@
 {
   lib,
   rustPlatform,
+  aws-lc,
+  pkg-config,
   fetchFromGitHub,
   nix-update-script,
 }:
 
 rustPlatform.buildRustPackage rec {
   pname = "phonetpm";
-  version = "0.4.2";
+  version = "0.4.3";
 
   src = fetchFromGitHub {
     owner = "Lassulus";
     repo = "phonetpm";
     tag = "v${version}";
-    hash = "sha256-SCrCuaeAwx7bs3Y8IXmOf5Zwx3UudTX52ODCrnm2iKM=";
+    hash = "sha256-14cLgKlNQOrNPzjIcu9F/wXofggjfrKeAwJdDtWg2ns=";
   };
 
-  cargoHash = "sha256-pTgkA+jc+G8GxiDsVHP5q9Zt55k1nyr1ltAAqRXEpqc=";
+  cargoHash = "sha256-mLC8bGyI4QEKFNLDB+z6mPUQmYlCvDtepk/g90GzKlo=";
+
+  nativeBuildInputs = [ pkg-config ];
+  buildInputs = [ aws-lc ];
 
   # Host side only: `phonetpm` (daemon/pair/keys) and `age-plugin-phone`.
   # The workspace also holds the Android core (uniffi cdylib), not needed here.
