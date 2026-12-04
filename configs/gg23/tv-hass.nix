@@ -128,6 +128,63 @@ let
         }
       ];
     };
+    # the subtitle buttons: in glotz' player while glotz is on the TV
+    # (tv-play presses its s or c key, POST /glotz/subtitles or
+    # /glotz/next-subtitle), else Kodi's keymap action
+    script.tv_subtitles = {
+      alias = "TV subtitles";
+      icon = "mdi:subtitles";
+      fields = {
+        glotz.description = "tv-play's glotz command: subtitles or next-subtitle";
+        kodi.description = "Kodi action: showsubtitles or nextsubtitle";
+      };
+      sequence = [
+        {
+          "if" = [
+            {
+              condition = "state";
+              entity_id = glotzState;
+              state = "on";
+            }
+          ];
+          "then" = [
+            {
+              action = "rest_command.tv_glotz";
+              data.command = "{{ glotz }}";
+              response_variable = "result";
+              continue_on_error = true;
+            }
+            {
+              "if" = [
+                {
+                  condition = "template";
+                  value_template = "{{ result is not defined or result.status != 200 }}";
+                }
+              ];
+              "then" = [
+                {
+                  action = "persistent_notification.create";
+                  data = {
+                    title = "TV: can't switch glotz' subtitles";
+                    message = "{{ result.content if result is defined else 'tv-play on styx is not reachable' }}";
+                  };
+                }
+              ];
+            }
+          ];
+          "else" = [
+            {
+              action = "kodi.call_method";
+              target.entity_id = kodi;
+              data = {
+                method = "Input.ExecuteAction";
+                action = "{{ kodi }}";
+              };
+            }
+          ];
+        }
+      ];
+    };
     # whether glotz is on the TV (GET /glotz on tv-play: on or off), and the
     # dashboard's Glotz toggle on top of it: on = glotz, off = Kodi
     rest = [
@@ -407,6 +464,21 @@ let
       icon_height = "32px";
       grid_options.columns = 3;
     };
+  # a subtitle button like kodiAction, through script.tv_subtitles so it
+  # works in glotz too
+  subtitleAction =
+    name: icon: action: glotz:
+    kodiAction name icon action
+    // {
+      tap_action = {
+        action = "perform-action";
+        perform_action = "script.tv_subtitles";
+        data = {
+          inherit glotz;
+          kodi = action;
+        };
+      };
+    };
 
   dashboard = {
     title = "TV";
@@ -512,8 +584,8 @@ let
               (seek "-30 s" "mdi:rewind-30" (-30))
               (seek "+30 s" "mdi:fast-forward-30" 30)
               (seek "+10 min" "mdi:fast-forward-10" 600)
-              (kodiAction "Subtitles on/off" "mdi:subtitles-outline" "showsubtitles")
-              (kodiAction "Next subtitle" "mdi:subtitles" "nextsubtitle")
+              (subtitleAction "Subtitles on/off" "mdi:subtitles-outline" "showsubtitles" "subtitles")
+              (subtitleAction "Next subtitle" "mdi:subtitles" "nextsubtitle" "next-subtitle")
               (kodiAction "Next audio track" "mdi:translate" "audionextlanguage")
             ];
           }
