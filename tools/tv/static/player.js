@@ -95,19 +95,23 @@ let swapTimer = null;
 // audio only (?audio, tv.setAudioOnly): the elements play the entries' audio copies, without subtitles
 let audioOnly = params.has("audio");
 
-// chosen subtitles as {lang, label}, or null for off
+// chosen subtitles as {lang, label, n}, or null for off; n tells tracks with
+// the same label and language apart (the n-th of them, from 0)
 let subtitleChoice = JSON.parse(localStorage.getItem("subtitles") ?? "null");
 // the last choice other than off, what toggleSubtitles turns back on
 let lastSubtitles = JSON.parse(localStorage.getItem("lastSubtitles") ?? "null");
 
-// index of the chosen track in e's subtitles, by label first, then language
+// index of the chosen track in e's subtitles: the n-th with its label and
+// language (the first if e has fewer), else the first in its language
 function subtitleIndex(e) {
   const subs = e?.subtitles ?? [];
   if (!subtitleChoice) return -1;
-  const i = subs.findIndex(
-    (s) => s.lang === subtitleChoice.lang && s.label === subtitleChoice.label,
+  const { lang, label, n = 0 } = subtitleChoice;
+  const same = subs.flatMap((s, i) =>
+    s.lang === lang && s.label === label ? [i] : [],
   );
-  return i >= 0 ? i : subs.findIndex((s) => s.lang === subtitleChoice.lang);
+  if (same.length) return same[Math.min(n, same.length - 1)];
+  return subs.findIndex((s) => s.lang === lang);
 }
 
 function showSubtitles(video) {
@@ -138,13 +142,20 @@ function chooseSubtitles(choice) {
   updateCC();
 }
 
-const trackChoice = (s) => ({ lang: s.lang, label: s.label });
+// subs[i] as a choice, counting the tracks before it with its label and language
+const trackChoice = (subs, i) => ({
+  lang: subs[i].lang,
+  label: subs[i].label,
+  n: subs
+    .slice(0, i)
+    .filter((s) => s.lang === subs[i].lang && s.label === subs[i].label).length,
+});
 
 // the next track, after the last one off
 function cycleSubtitles() {
   const subs = active.entry?.subtitles ?? [];
   const i = subtitleIndex(active.entry) + 1;
-  chooseSubtitles(i < subs.length ? trackChoice(subs[i]) : null);
+  chooseSubtitles(i < subs.length ? trackChoice(subs, i) : null);
 }
 
 // off while a track shows, else the last choice, or the first track if this
@@ -155,7 +166,7 @@ function toggleSubtitles() {
   if (subs.length === 0) return;
   subtitleChoice = lastSubtitles;
   const i = subtitleIndex(active.entry);
-  chooseSubtitles(trackChoice(subs[Math.max(i, 0)]));
+  chooseSubtitles(trackChoice(subs, Math.max(i, 0)));
 }
 
 function load(video, e) {
