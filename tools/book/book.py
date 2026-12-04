@@ -227,8 +227,11 @@ class CalDAV:
     """Just enough CalDAV for one user's home: list, query, get, put, delete."""
 
     def __init__(self, cfg: Config):
-        self.base = cfg.caldav_url
-        self.home = f"/{quote(cfg.caldav_user)}/"
+        # The URL's path is the root of the users' homes (Stalwart's /dav/cal);
+        # hrefs in responses are absolute paths on its origin.
+        url = urlsplit(cfg.caldav_url)
+        self.base = f"{url.scheme}://{url.netloc}"
+        self.home = f"{url.path.rstrip('/')}/{quote(cfg.caldav_user)}/"
         self.calendar = f"{self.home}{quote(cfg.caldav_calendar)}/"
         token = base64.b64encode(f"{cfg.caldav_user}:{cfg.caldav_password}".encode()).decode()
         self.auth = f"Basic {token}"
