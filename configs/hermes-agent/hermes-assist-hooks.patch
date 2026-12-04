@@ -1,6 +1,6 @@
 Subject: [PATCH] feat(voice-live): hooks for the Assist Android app
 
-Against lassulus/hermes-agent 59e85f91d9d7a899cf2a7f9322c0a90859667080 with
+Against lassulus/hermes-agent 5f129e5b50f34decccd22b7dfc8dc96b1b5ce8b7 with
 hermes-voice-parallel-turns.patch applied.
 
 The Assist app (superconfig tools/assist) hosts the Webapp in a WebView and
@@ -18,7 +18,7 @@ a no-op.
   the GPT-Live engine is picked on a fresh page.
 ---
 diff --git a/apps/desktop/src/app/chat/composer/hooks/use-composer-voice.ts b/apps/desktop/src/app/chat/composer/hooks/use-composer-voice.ts
-index 0c88d7fb3f..559239b68c 100644
+index 7d4f9b7ffc..97ffa51a87 100644
 --- a/apps/desktop/src/app/chat/composer/hooks/use-composer-voice.ts
 +++ b/apps/desktop/src/app/chat/composer/hooks/use-composer-voice.ts
 @@ -5,6 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
@@ -202,10 +202,10 @@ index 0000000000..73d721d4f0
 +  })
 +})
 diff --git a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts
-index 96abb920ca..1eb219b21b 100644
+index 33ebe2b8ef..c8143cee9b 100644
 --- a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts
 +++ b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts
-@@ -222,6 +222,9 @@ export function useVoiceLiveConversation({
+@@ -230,6 +230,9 @@ export function useVoiceLiveConversation({
    // Side turns this call no longer holds (it ended), by task id: their result is only logged.
    const closedTasksRef = useRef(new Map<string, VoiceTask>())
    const wasEnabledRef = useRef(enabled)
@@ -215,7 +215,7 @@ index 96abb920ca..1eb219b21b 100644
  
    const latest = useRef({
      activeToolLabel,
-@@ -373,6 +376,11 @@ export function useVoiceLiveConversation({
+@@ -381,6 +384,11 @@ export function useVoiceLiveConversation({
        utteranceTimerRef.current = null
      }
  
@@ -227,7 +227,7 @@ index 96abb920ca..1eb219b21b 100644
      userUtteranceRef.current = ''
      const session = sessionRef.current
      sessionRef.current = null
-@@ -394,6 +402,8 @@ export function useVoiceLiveConversation({
+@@ -402,6 +410,8 @@ export function useVoiceLiveConversation({
  
      startingRef.current = true
      const epoch = ++startEpochRef.current

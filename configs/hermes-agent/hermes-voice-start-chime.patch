@@ -1,8 +1,8 @@
 diff --git a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts
-index 1eb219b..fc068d7 100644
+index c8143cee9b..d93213ac70 100644
 --- a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts
 +++ b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts
-@@ -9,6 +9,7 @@ import {
+@@ -10,6 +10,7 @@ import {
    VoiceLiveSession
  } from '@/lib/voice-live'
  import { isVoiceStopCommand } from '@/lib/voice-stop-word'
@@ -10,7 +10,7 @@ index 1eb219b..fc068d7 100644
  import { notify, notifyError } from '@/store/notifications'
  import { onVoiceTaskEvent, type VoiceTaskEvent } from '@/store/voice-tasks'
  
-@@ -645,6 +646,9 @@ export function useVoiceLiveConversation({
+@@ -653,6 +654,9 @@ export function useVoiceLiveConversation({
        }
  
        refreshStatus()

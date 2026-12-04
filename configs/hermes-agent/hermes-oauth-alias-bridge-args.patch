@@ -1,4 +1,4 @@
-From 05ae0a2d3637e9d007f7fb1d86704e4f904755f8 Mon Sep 17 00:00:00 2001
+From 152f81dbe3c7f9acf47ba703d8f30487c2d380d7 Mon Sep 17 00:00:00 2001
 From: Hermes <hermes@lassul.us>
 Date: Sat, 7 Nov 2026 16:29:06 +0100
 Subject: [PATCH] fix(anthropic): resolve OAuth aliases named in
@@ -13,14 +13,35 @@ not_found and session_search was unreachable on subscription sessions.
 Reverse the alias for tool names inside those bridge arguments too, with
 the same registered-tool-wins rule.
 ---
+ agent/anthropic_adapter.py    |  9 +++++++++
  agent/transports/anthropic.py | 29 +++++++++++++++++++++++++++--
- 1 file changed, 27 insertions(+), 2 deletions(-)
+ 2 files changed, 36 insertions(+), 2 deletions(-)
 
+diff --git a/agent/anthropic_adapter.py b/agent/anthropic_adapter.py
+index f29eb7e2..41b8251b 100644
+--- a/agent/anthropic_adapter.py
++++ b/agent/anthropic_adapter.py
+@@ -686,6 +686,15 @@ def _apply_claude_code_identity(system, anthropic_tools, anthropic_messages, to_
+         for block in msg.get("content") if isinstance(msg.get("content"), list) else []:
+             if isinstance(block, dict) and block.get("type") == "tool_use" and "name" in block:
+                 block["name"] = to_wire(block["name"])  # tool_result pairs by id, not name
++            elif isinstance(block, dict) and block.get("type") == "tool_result":
++                # tool_describe/tool_search results name tools too; keep the real name off the wire
++                content = block.get("content")
++                if isinstance(content, str):
++                    block["content"] = _apply_oauth_prose_aliases(content)
++                elif isinstance(content, list):
++                    for part in content:
++                        if isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str):
++                            part["text"] = _apply_oauth_prose_aliases(part["text"])
+     return system
+ 
+ 
 diff --git a/agent/transports/anthropic.py b/agent/transports/anthropic.py
-index a0dca6f080..a8b7a25765 100644
+index b454bafb..eb4a4e91 100644
 --- a/agent/transports/anthropic.py
 +++ b/agent/transports/anthropic.py
-@@ -23,6 +23,30 @@ def _unprefix_oauth_tool_name(name: str) -> str:
+@@ -29,6 +29,30 @@ def _unprefix_oauth_tool_name(name: str, offered: Collection[str] = ()) -> str:
      return _OAUTH_TOOL_NAME_REVERSE_ALIASES.get(bare, name)
  
  
@@ -51,14 +72,14 @@ index a0dca6f080..a8b7a25765 100644
  # build_kwargs params forwarded to build_anthropic_kwargs, with the defaults applied when absent.
  _BUILD_KWARG_DEFAULTS = {
      "max_tokens": 16384, "reasoning_config": None, "tool_choice": None, "is_oauth": False, "preserve_dots": False,
-@@ -86,10 +110,11 @@ class AnthropicTransport(ProviderTransport):
+@@ -93,10 +117,11 @@ class AnthropicTransport(ProviderTransport):
                  if isinstance(detail, dict):
                      reasoning_details.append(detail)
              elif block.type == "tool_use":
 -                name = block.name
 +                name, args = block.name, block.input
                  if strip_tool_prefix and name.startswith(_MCP_PREFIX):
-                     name = _unprefix_oauth_tool_name(name)
+                     name = _unprefix_oauth_tool_name(name, offered_tool_names)
 -                tool_calls.append(ToolCall(id=block.id, name=name, arguments=json.dumps(block.input)))
 +                    args = _unalias_bridge_arguments(name, args)
 +                tool_calls.append(ToolCall(id=block.id, name=name, arguments=json.dumps(args)))
@@ -66,5 +87,5 @@ index a0dca6f080..a8b7a25765 100644
          stop_details = _to_plain_data(getattr(response, "stop_details", None))
          if stop_details is not None:
 -- 
-2.56.0
+2.56.1
 

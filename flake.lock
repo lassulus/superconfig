@@ -364,10 +364,10 @@
       },
       "locked": {
         "lastModified": 1794307593,
-        "narHash": "sha256-S8uDxh7wNP3BlZZcSUZ/kqodYF1m7axMCU2P1/Kbs30=",
+        "narHash": "sha256-imWydzg81xlHAbGI01hW47fPn/ekjgvr7VXYV/kYpPQ=",
         "owner": "lassulus",
         "repo": "hermes-agent",
-        "rev": "59e85f91d9d7a899cf2a7f9322c0a90859667080",
+        "rev": "e04a3f42bc9b47fe43cad20f28a07154287fe464",
         "type": "github"
       },
       "original": {

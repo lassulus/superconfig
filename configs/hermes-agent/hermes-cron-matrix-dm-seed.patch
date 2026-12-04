@@ -24,13 +24,13 @@ Fixes #141429
  1 file changed, 36 insertions(+), 29 deletions(-)
 
 diff --git a/cron/scheduler_delivery.py b/cron/scheduler_delivery.py
-index 80f5d029f1..b615ce47cb 100644
+index 37258be129..1cd65ab1a0 100644
 --- a/cron/scheduler_delivery.py
 +++ b/cron/scheduler_delivery.py
-@@ -1025,37 +1025,41 @@ def _confirm_adapter_delivery(
+@@ -1071,37 +1071,41 @@ def _confirm_adapter_delivery(
      return True
-
-
+ 
+ 
 -def _is_channel_dm_topic(runtime_adapter: Any, chat_id: Any, loop: Any, job_id: str) -> bool:
 -    """Is an ambiguous ``telegram:<positive_chat_id>:<numeric_thread_id>`` target a channel
 -    Direct-Messages topic (``direct_messages_topic_id``) rather than a private-chat forum topic
@@ -87,10 +87,10 @@ index 80f5d029f1..b615ce47cb 100644
      if is_channel:
          logger.info(
              "Job '%s': chat=%s is a channel — routing via direct_messages_topic_id",
-@@ -1666,17 +1670,6 @@ def _prepare_target_delivery(
+@@ -1694,17 +1698,6 @@ def _prepare_target_delivery(
      # Resolved for ANY origin match (not just mirror-enabled): the in_channel seed needs it too.
      origin_user_id = origin.get("user_id") if origin_target else None
-
+ 
 -    # DM shape for BOTH the flatten gate and seed chat_type (Slack DM ids start with "D").
 -    origin_chat_type = str(origin.get("chat_type") or "").lower()
 -    is_dm_target = origin_chat_type == "dm" or (
@@ -105,10 +105,10 @@ index 80f5d029f1..b615ce47cb 100644
      # Plugin platform names create dynamic members via Platform._missing_().
      try:
          platform = Platform(platform_name.lower())
-@@ -1699,6 +1692,20 @@ def _prepare_target_delivery(
+@@ -1728,6 +1721,20 @@ def _prepare_target_delivery(
          and getattr(loop, "is_running", lambda: False)()
      )
-
+ 
 +    # DM shape for BOTH the flatten gate and seed chat_type. Origins without chat_type ask the
 +    # live adapter (room ids carry no DM marker); Slack DM ids start with "D" as the fallback.
 +    chat_type = str(origin.get("chat_type") or "").lower()
