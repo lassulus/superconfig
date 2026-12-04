@@ -24,10 +24,12 @@
 # video's title, or 4xx/5xx with the reason as text. glotz (the browser
 # kiosk unit in ./tv.nix) and Kodi take turns on the TV: POST /glotz/start
 # and /glotz/stop start and stop it (Kodi comes back when it stops), GET
-# /glotz answers on or off, POST
+# /glotz answers on or off, POST /glotz/subtitles and /glotz/next-subtitle
+# press s (subtitles on/off) and c (next subtitles) in glotz' player page
+# through the kiosk's DevTools port (409 while glotz is off), POST
 # /kodi stops it and answers once Kodi does, which /play does on its own.
 # Usage:
-# tv-play PORT KODI_URL KODI_PASSWORD_FILE M3U_FILE GLOTZ_UNIT
+# tv-play PORT KODI_URL KODI_PASSWORD_FILE M3U_FILE GLOTZ_UNIT GLOTZ_DEVTOOLS_PORT
 import base64
 import json
 import os
@@ -38,12 +40,15 @@ import time
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import websocket
+
 port = int(sys.argv[1])
 kodi_url = sys.argv[2]
 with open(sys.argv[3]) as f:
     kodi_auth = "Basic " + base64.b64encode(b"kodi:" + f.read().strip().encode()).decode()
 playlist = sys.argv[4]
 glotz_unit = sys.argv[5]
+glotz_devtools = f"http://127.0.0.1:{sys.argv[6]}"
 live_ts = f"http://127.0.0.1:{port}/live.ts"
 # input URLs of the current livestream, for GET /live.ts
 live_inputs = []
@@ -190,6 +195,43 @@ def glotz(verb):
         raise RuntimeError(f"systemctl {verb} {glotz_unit}: {run.stderr.strip()}")
 
 
+def glotz_on():
+    """whether glotz runs or starts"""
+    state = subprocess.run(["systemctl", "is-active", glotz_unit], capture_output=True, text=True).stdout.strip()
+    return state not in ("inactive", "failed", "deactivating")
+
+
+class GlotzOff(Exception):
+    pass
+
+
+def glotz_key(key):
+    """press a letter key in glotz' page in the kiosk, through Chromium's DevTools protocol"""
+    if not glotz_on():
+        raise GlotzOff("glotz is not on the TV")
+    try:
+        with urllib.request.urlopen(f"{glotz_devtools}/json/list", timeout=5) as resp:
+            pages = [t for t in json.load(resp) if t["type"] == "page"]
+        if not pages:
+            raise RuntimeError("the kiosk has no page open")
+        # without an Origin header: Chromium refuses DevTools connections from origins it doesn't allow
+        ws = websocket.create_connection(pages[0]["webSocketDebuggerUrl"], timeout=5, suppress_origin=True)
+        try:
+            for n, kind in enumerate(["keyDown", "keyUp"], 1):
+                params = {"type": kind, "key": key, "code": f"Key{key.upper()}", "windowsVirtualKeyCode": ord(key.upper())}
+                if kind == "keyDown":
+                    params["text"] = key
+                ws.send(json.dumps({"id": n, "method": "Input.dispatchKeyEvent", "params": params}))
+                while (reply := json.loads(ws.recv())).get("id") != n:
+                    pass
+                if "error" in reply:
+                    raise RuntimeError(f"Chromium: {reply['error'].get('message')}")
+        finally:
+            ws.close()
+    except (OSError, ValueError, KeyError, websocket.WebSocketException) as e:
+        raise RuntimeError(f"glotz' kiosk ({glotz_devtools}): {e}")
+
+
 def kodi_back():
     """stop glotz (a no-op when it doesn't run) and wait until Kodi, which starts when glotz stops, answers"""
     glotz("stop")
@@ -216,8 +258,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/glotz":
             # "on" while glotz runs or starts, for Home Assistant's toggle
-            state = subprocess.run(["systemctl", "is-active", glotz_unit], capture_output=True, text=True).stdout.strip()
-            return self.answer(200, "off" if state in ("inactive", "failed", "deactivating") else "on")
+            return self.answer(200, "on" if glotz_on() else "off")
         if self.path == "/master.m3u8" and master:
             return self.answer(200, master, "application/vnd.apple.mpegurl")
         audio = re.fullmatch(r"/audio/(\d+)\.m3u8", self.path)
@@ -254,11 +295,15 @@ class Handler(BaseHTTPRequestHandler):
         switch = {
             "/glotz/start": lambda: glotz("start"),
             "/glotz/stop": lambda: glotz("stop"),
+            "/glotz/subtitles": lambda: glotz_key("s"),
+            "/glotz/next-subtitle": lambda: glotz_key("c"),
             "/kodi": kodi_back,
         }.get(self.path)
         if switch:
             try:
                 switch()
+            except GlotzOff as e:
+                return self.answer(409, str(e))
             except (RuntimeError, subprocess.TimeoutExpired) as e:
                 print(f"{self.path}: {e}", flush=True)
                 return self.answer(502, str(e))

@@ -73,7 +73,9 @@ let
       # hard stop, no remembered state
       profile=$HOME/glotz-chromium
       rm -rf "$profile"
-      # VA-API decoding of glotz' H.264 on Wayland (intel-media-driver below)
+      # VA-API decoding of glotz' H.264 on Wayland (intel-media-driver below).
+      # DevTools on localhost for tv-play to press keys in the page (subtitles
+      # for Home Assistant); only tv-play may connect (glotz-devtools below)
       exec ${lib.getExe pkgs.chromium} \
         --user-data-dir="$profile" \
         --kiosk \
@@ -86,6 +88,7 @@ let
         --password-store=basic \
         --disable-features=Translate \
         --enable-features=AcceleratedVideoDecodeLinuxGL,AcceleratedVideoDecodeLinuxZeroCopyGL \
+        --remote-debugging-port=${toString config.lass.servicePorts.glotz-devtools} \
         "''${url}autostart&latency=${toString glotzLatency}"
     '';
   };
@@ -98,6 +101,8 @@ in
     "9090" = "kodi-jsonrpc";
     # tv-play, for Home Assistant on acheron
     "8083" = "tv-play";
+    # Chromium's DevTools in the glotz kiosk, on localhost for tv-play
+    "9222" = "glotz-devtools";
   };
 
   users.users.media = {
@@ -343,6 +348,23 @@ in
         return polkit.Result.YES;
     });
   '';
+  # Chromium's DevTools port has no authentication and gives the whole
+  # browser (running as media, with Kodi's and Jellyfin's passwords readable)
+  # to whoever connects; styx has other local users (the Hermes agents), so
+  # only tv-play may connect
+  networking.nftables.tables.glotz-devtools = {
+    family = "inet";
+    content = ''
+      chain output {
+        type filter hook output priority filter; policy accept;
+        oifname "lo" tcp dport ${toString config.lass.servicePorts.glotz-devtools} meta skuid != "tv-play" reject with tcp reset
+      }
+    '';
+  };
+  # the ruleset check runs in the build sandbox, which has no user tv-play
+  networking.nftables.preCheckRuleset = ''
+    sed -i 's/skuid != "tv-play"/skuid != "nobody"/' ruleset.conf
+  '';
 
   # video links from Home Assistant: yt-dlp resolves them, Kodi plays the
   # stream; yt-dlp runs here so the stream URLs fit styx's address; ffmpeg
@@ -359,8 +381,11 @@ in
     ];
     serviceConfig = {
       ExecStart = "${
-        pkgs.writers.writePython3 "tv-play" { flakeIgnore = [ "E501" ]; } ./tv-play.py
-      } ${toString config.lass.servicePorts.tv-play} http://127.0.0.1:${toString config.lass.servicePorts.kodi}/jsonrpc %d/kodi-password /run/tv-play/play.m3u glotz.service";
+        pkgs.writers.writePython3 "tv-play" {
+          libraries = [ pkgs.python3Packages.websocket-client ];
+          flakeIgnore = [ "E501" ];
+        } ./tv-play.py
+      } ${toString config.lass.servicePorts.tv-play} http://127.0.0.1:${toString config.lass.servicePorts.kodi}/jsonrpc %d/kodi-password /run/tv-play/play.m3u glotz.service ${toString config.lass.servicePorts.glotz-devtools}";
       LoadCredential = [ "kodi-password:${password}" ];
       # a fixed name for the polkit rule above
       User = "tv-play";
