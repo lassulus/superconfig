@@ -476,6 +476,11 @@
     openFirewall = true;
     group = "download";
   };
+  # audiobookshelf's podcast library: it downloads the episodes itself
+  systemd.tmpfiles.settings.audiobookshelf."/var/download/podcasts".d = {
+    inherit (config.services.audiobookshelf) user group;
+    mode = "0775";
+  };
   # games, web ui on yellow.r:6969 (its default 6767 is bazarr's)
   systemd.services.gamarr = {
     environment = {
