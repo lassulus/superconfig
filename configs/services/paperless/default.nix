@@ -1,4 +1,10 @@
-{ config, pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  stalwartTokenDir,
+  ...
+}:
 let
   domain = "paperless.lassul.us";
   cfg = config.services.paperless;
@@ -97,6 +103,62 @@ in
       mv ${oidcEnv}.tmp ${oidcEnv}
     '';
   };
+
+  # The mail account scan@lassul.us (configs/stalwart) with its app password
+  # `imap`: created if missing, server, port and password set if they
+  # differ; its rules are left alone. At boot and after stalwart-reconcile
+  # made a new password (it restarts this). Runs Django like the paperless
+  # services, with their user and environment files (systemd reads those;
+  # paperless-manage would source /run/paperless-oidc itself, which only
+  # root may). The password is never printed.
+  systemd.services.paperless-scan-mail-account =
+    let
+      scheduler = config.systemd.services.paperless-scheduler;
+      update = pkgs.writeText "paperless-scan-mail-account.py" ''
+        import os
+        from paperless_mail.models import MailAccount
+
+        with open(os.path.join(os.environ["CREDENTIALS_DIRECTORY"], "password")) as f:
+            password = f.read().strip()
+        wanted = {
+            "imap_server": "mail.lassul.us",
+            "imap_port": 993,
+            "imap_security": MailAccount.ImapSecurity.SSL,
+            "account_type": MailAccount.MailAccountType.IMAP,
+            "password": password,
+        }
+        account = MailAccount.objects.filter(username="scan@lassul.us").first()
+        if account is None:
+            MailAccount.objects.create(name="scan@lassul.us", username="scan@lassul.us", **wanted)
+            print("scan@lassul.us: created")
+        else:
+            changed = [k for k, v in wanted.items() if getattr(account, k) != v]
+            for k in changed:
+                setattr(account, k, wanted[k])
+            if changed:
+                account.save(update_fields=changed)
+            print(f"scan@lassul.us: {', '.join(changed) or 'nothing'} changed")
+      '';
+      token = "${stalwartTokenDir}/scan@lassul.us-imap";
+    in
+    {
+      wantedBy = [ "multi-user.target" ];
+      after = [ "paperless-scheduler.service" ];
+      wants = [ "paperless-scheduler.service" ];
+      # the first deploy: stalwart-reconcile starts it once there is one
+      unitConfig.ConditionPathExists = token;
+      inherit (scheduler) environment;
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+        User = config.services.paperless.user;
+        Group = config.services.paperless.group;
+        inherit (scheduler.serviceConfig) EnvironmentFile;
+        LoadCredential = "password:${token}";
+        WorkingDirectory = config.services.paperless.dataDir;
+        ExecStart = "${lib.getExe config.services.paperless.package} shell -c \"exec(open('${update}').read())\"";
+      };
+    };
 
   services.nginx.virtualHosts.${domain} = {
     enableACME = true;

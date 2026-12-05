@@ -125,8 +125,9 @@ in
         }
       ];
       # Copied by hand: lass-imap (phone and mail clients), lass-caldav
-      # (DAVx⁵), bot-imap, scan-imap (paperless' mail account),
-      # slopulus-{mail,caldav} (coaxmetal's slopulus-stalwart var).
+      # (DAVx⁵), bot-imap, slopulus-{mail,caldav} (coaxmetal's
+      # slopulus-stalwart var). scan-imap goes into paperless' mail account
+      # by itself (configs/services/paperless).
       tokens = [
         {
           account = "lass@${domain}";
@@ -159,6 +160,7 @@ in
         {
           account = "scan@${domain}";
           client = "imap";
+          restart = [ "paperless-scan-mail-account.service" ];
         }
         {
           account = "slopulus@${domain}";
