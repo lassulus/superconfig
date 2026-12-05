@@ -1,5 +1,5 @@
 OnDemand mode, DNS forwarding and the wake doorbell (relay side included)
-from Lassulus/tincr android-ondemand a83843e0..fd2ba9ba, crates/*/src only.
+from Lassulus/tincr android-ondemand a83843e0..358ec254, crates/*/src only.
 Not upstream yet. On servers it only adds the relay role: they park
 dormant connections of sleeping OnDemand nodes and wake them.
 
@@ -705,10 +705,10 @@ index 25eb68d0..1dfbc7c9 100644
      /// Backoff over, or `tinc retry`: dial now if the slot is waiting.
 diff --git a/crates/tincd/src/daemon/dns_forward.rs b/crates/tincd/src/daemon/dns_forward.rs
 new file mode 100644
-index 00000000..781930d6
+index 00000000..171bc290
 --- /dev/null
 +++ b/crates/tincd/src/daemon/dns_forward.rs
-@@ -0,0 +1,190 @@
+@@ -0,0 +1,303 @@
 +//! `DNSForward`: queries the DNS stub does not own (`dns::owns`) are
 +//! relayed over plain UDP to upstream resolvers.
 +//!
@@ -719,8 +719,9 @@ index 00000000..781930d6
 +//! answer from a current upstream whose ID is in flight goes back to
 +//! the client from `DNSAddress`, with the client's ID. Later answers
 +//! find no entry and are dropped. At most [`MAX_INFLIGHT`] entries,
-+//! expired after [`TIMEOUT`] when the table is full; a lost query is
-+//! the client's to retry.
++//! expired after [`TIMEOUT`]; a lost query is the client's to retry.
++//! Upstreams that miss the timeout are logged, at most once a minute
++//! each.
 +//!
 +//! No TCP: a truncated (TC) answer passes through as is, and the
 +//! client's TCP retry to `DNSAddress` gets the normal route treatment
@@ -730,7 +731,9 @@ index 00000000..781930d6
 +//! daemon nor counts as activity.
 +
 +use std::collections::HashMap;
++use std::collections::hash_map::Entry;
 +use std::io;
++use std::mem;
 +use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
 +use std::os::fd::AsFd;
 +use std::time::{Duration, Instant};
@@ -751,6 +754,9 @@ index 00000000..781930d6
 +/// a bigger datagram would arrive cut and is dropped.
 +const MAX_ANSWER: usize = 4096;
 +
++/// Upstreams that missed [`TIMEOUT`] are logged at most this often each.
++const WARN_EVERY: Duration = Duration::from_mins(1);
++
 +struct Pending {
 +    client: Client,
 +    /// The client's query ID.
@@ -758,6 +764,10 @@ index 00000000..781930d6
 +    /// Ethernet header of the query, for the reply's MACs.
 +    eth: [u8; 14],
 +    deadline: Instant,
++    /// Upstreams that have not answered yet. The entry lives until all
++    /// have or the deadline passes; only the first answer is relayed.
++    waiting: Vec<SocketAddr>,
++    answered: bool,
 +}
 +
 +/// Forwarding state; idle (no sockets) until the first relayed query.
@@ -767,6 +777,39 @@ index 00000000..781930d6
 +    socks: [Option<UdpSocket>; 2],
 +    /// By the ID sent upstream.
 +    inflight: HashMap<u16, Pending>,
++    /// When each silent upstream was last logged.
++    warned: HashMap<SocketAddr, Instant>,
++}
++
++impl DnsForward {
++    /// Drop entries past their deadline and return the upstreams that
++    /// left one unanswered, each at most once per [`WARN_EVERY`]. Runs
++    /// when the next query is forwarded rather than on a timer, so a
++    /// sleeping `OnDemand` daemon keeps no timer armed for it.
++    fn expire(&mut self, now: Instant) -> Vec<SocketAddr> {
++        let mut silent = Vec::new();
++        self.inflight.retain(|_, p| {
++            if p.deadline > now {
++                return true;
++            }
++            for &up in &p.waiting {
++                if !silent.contains(&up) {
++                    silent.push(up);
++                }
++            }
++            false
++        });
++        self.warned
++            .retain(|_, t| now.saturating_duration_since(*t) < WARN_EVERY);
++        silent.retain(|up| match self.warned.entry(*up) {
++            Entry::Occupied(_) => false,
++            Entry::Vacant(v) => {
++                v.insert(now);
++                true
++            }
++        });
++        silent
++    }
 +}
 +
 +impl Daemon {
@@ -779,10 +822,11 @@ index 00000000..781930d6
 +        query: &[u8],
 +    ) {
 +        let now = self.timers.now();
-+        let inflight = &mut self.dns_fwd.inflight;
-+        if inflight.len() >= MAX_INFLIGHT {
-+            inflight.retain(|_, p| p.deadline > now);
++        for up in self.dns_fwd.expire(now) {
++            log::warn!(target: "tincd::dns",
++                       "DNSForward upstream {up} did not answer within {}s", TIMEOUT.as_secs());
 +        }
++        let inflight = &mut self.dns_fwd.inflight;
 +        let (Some(&[a, b]), Some(&eth)) = (query.get(..2), array::<14>(frame, 0)) else {
 +            return;
 +        };
@@ -805,6 +849,8 @@ index 00000000..781930d6
 +                id: u16::from_be_bytes([a, b]),
 +                eth,
 +                deadline: now + TIMEOUT,
++                waiting: upstreams.to_vec(),
++                answered: false,
 +            },
 +        );
 +        let mut out = query.to_vec();
@@ -875,13 +921,23 @@ index 00000000..781930d6
 +            if flags & 0x80 == 0 {
 +                continue;
 +            }
-+            let Some(p) = self.dns_fwd.inflight.remove(&u16::from_be_bytes([a, b])) else {
++            let id = u16::from_be_bytes([a, b]);
++            let Some(p) = self.dns_fwd.inflight.get_mut(&id) else {
 +                continue;
 +            };
-+            if let Some(h) = answer.get_mut(..2) {
-+                h.copy_from_slice(&p.id.to_be_bytes());
++            p.waiting.retain(|&up| up != from);
++            let first = !mem::replace(&mut p.answered, true);
++            let (client, client_id, eth) = (p.client, p.id, p.eth);
++            if p.waiting.is_empty() {
++                self.dns_fwd.inflight.remove(&id);
 +            }
-+            let frame = p.client.wrap(&p.eth, answer);
++            if !first {
++                continue;
++            }
++            if let Some(h) = answer.get_mut(..2) {
++                h.copy_from_slice(&client_id.to_be_bytes());
++            }
++            let frame = client.wrap(&eth, answer);
 +            log::debug!(target: "tincd::dns", "forwarded answer {len} bytes from {from}");
 +            if let Err(e) = self.device.write(&frame) {
 +                log::debug!(target: "tincd::dns", "device write failed: {e}");
@@ -892,19 +948,76 @@ index 00000000..781930d6
 +    /// `DNSForward` from the control socket. `None`: the stub is off.
 +    pub(super) fn set_dns_forward(&mut self, values: &[String]) -> Option<Result<(), String>> {
 +        let cfg = self.dns.as_mut()?;
++        let old = cfg.forward.clone();
 +        let r = cfg.set_forward(values);
-+        if r.is_ok() {
-+            log::info!(target: "tincd::dns", "DNSForward = {}", values.join(" "));
++        if r.is_ok() && cfg.forward != old {
++            let show = |l: &[SocketAddr]| {
++                if l.is_empty() {
++                    "(none)".to_owned()
++                } else {
++                    l.iter()
++                        .map(ToString::to_string)
++                        .collect::<Vec<_>>()
++                        .join(" ")
++                }
++            };
++            log::info!(target: "tincd::dns",
++                       "DNSForward: {} -> {}", show(&old), show(&cfg.forward));
 +        }
 +        Some(r)
 +    }
 +}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn pending(deadline: Instant, waiting: &[SocketAddr]) -> Pending {
++        Pending {
++            client: Client::V4 {
++                dns: Ipv4Addr::new(10, 0, 0, 53),
++                src: Ipv4Addr::new(10, 0, 0, 1),
++                sport: 4000,
++            },
++            id: 1,
++            eth: [0; 14],
++            deadline,
++            waiting: waiting.to_vec(),
++            answered: false,
++        }
++    }
++
++    /// An upstream that left queries unanswered is reported once per
++    /// minute, however many queries it missed; one that answered is not.
++    #[test]
++    fn expire_reports_silent_upstreams_rate_limited() {
++        let dead: SocketAddr = "10.64.0.1:53".parse().unwrap();
++        let live: SocketAddr = "192.168.1.1:53".parse().unwrap();
++        let t0 = Instant::now();
++        let mut f = DnsForward::default();
++        f.inflight.insert(1, pending(t0 + TIMEOUT, &[dead]));
++        f.inflight.insert(2, pending(t0 + TIMEOUT, &[dead]));
++        // `live` answered this one already; `dead` did not.
++        f.inflight.insert(3, pending(t0 + 2 * TIMEOUT, &[dead]));
++
++        assert!(f.expire(t0).is_empty(), "nothing is due yet");
++        assert_eq!(f.expire(t0 + TIMEOUT), [dead]);
++        assert_eq!(f.inflight.len(), 1);
++        assert!(f.expire(t0 + 2 * TIMEOUT).is_empty(), "within the minute");
++        assert!(f.inflight.is_empty());
++
++        // Failing all the time still logs once a minute.
++        f.inflight
++            .insert(4, pending(t0 + WARN_EVERY + TIMEOUT, &[dead, live]));
++        assert_eq!(f.expire(t0 + WARN_EVERY + TIMEOUT), [dead, live]);
++    }
++}
 diff --git a/crates/tincd/src/daemon/dormant.rs b/crates/tincd/src/daemon/dormant.rs
 new file mode 100644
-index 00000000..51019ea1
+index 00000000..8976ece3
 --- /dev/null
 +++ b/crates/tincd/src/daemon/dormant.rs
-@@ -0,0 +1,468 @@
+@@ -0,0 +1,477 @@
 +//! Relay side of the `OnDemand` doorbell (`docs/design/DESIGN-wakeup.md`).
 +//!
 +//! Every router-mode node that is not itself `OnDemand` announces
@@ -930,11 +1043,12 @@ index 00000000..51019ea1
 +use tinc_proto::{Request, Subnet};
 +
 +use super::ondemand::{HOLD_TIMEOUT, LOG_TARGET, describe, unicast};
-+use super::{ConnId, Daemon, RoutingMode, TimerWhat};
++use super::{ConnId, Daemon, RoutingMode, TimerWhat, parse_subnets_from_config};
 +use crate::conn::Dormant;
 +use crate::dispatch::{ConnOptions, DispatchError};
 +use crate::event::{TimerHandle, Timers};
 +use crate::graph::NodeId;
++use crate::keys;
 +use crate::packet::{ETH_P_IP, ETH_P_IPV6, ethertype};
 +use crate::route_decide::{
 +    ICMP_DEST_UNREACH, ICMP_NET_UNREACH, ICMP6_DST_UNREACH, ICMP6_DST_UNREACH_NOROUTE, RouteResult,
@@ -1160,7 +1274,15 @@ index 00000000..51019ea1
 +            },
 +        );
 +        let mut nw = false;
-+        for s in self.subnets.owned_by(&name) {
++        // The graph's view of the sleeper, plus what our own hosts/ file
++        // grants it: a sleeper that has not been active since the mesh
++        // came up has gossiped no subnets. Never what the sleeper claims.
++        let mut own = self.subnets.owned_by(&name);
++        own.extend(parse_subnets_from_config(
++            &keys::read_host_config(&self.hosts, &name),
++            &name,
++        ));
++        for s in own {
 +            nw |= self.add_fallback(id, s);
 +        }
 +        let count = self
@@ -1708,10 +1830,10 @@ index 42ae3819..953066c4 100644
                  // the batch ships in one `sendmsg_x`; elsewhere that is plain `write`.
 diff --git a/crates/tincd/src/daemon/ondemand.rs b/crates/tincd/src/daemon/ondemand.rs
 new file mode 100644
-index 00000000..3c21d871
+index 00000000..b01f4bc2
 --- /dev/null
 +++ b/crates/tincd/src/daemon/ondemand.rs
-@@ -0,0 +1,924 @@
+@@ -0,0 +1,934 @@
 +//! `OnDemand = yes`: no meta connections and no armed timers until the device
 +//! has a packet for the VPN. That packet races all `ConnectTo` candidates and
 +//! keeps the first to ACK (the closest); data then goes direct over UDP as usual.
@@ -2141,13 +2263,22 @@ index 00000000..3c21d871
 +
 +    /// Whether `name` can hold our doorbell: its last `ACK` to us says
 +    /// so, or an edge pair in the graph carries `DOORBELL` both ways
-+    /// (which only two capable ends produce, see `ConnOptions::DOORBELL`).
++    /// (which only two capable ends produce, see `ConnOptions::DOORBELL`),
++    /// or we know nothing about it yet.
 +    fn can_ring(&self, name: &str) -> bool {
 +        if let Some(&known) = self.ondemand.as_ref().and_then(|od| od.capable.get(name)) {
 +            return known;
 +        }
-+        let Some(&nid) = self.node_ids.get(name) else {
-+            return false;
++        // Not in the graph (we just started, or have only slept since):
++        // worth a dial, its ACK tells. In the graph, a capable node has an
++        // edge pair carrying `DOORBELL` both ways.
++        let Some(nid) = self
++            .node_ids
++            .get(name)
++            .copied()
++            .filter(|&n| !self.graph.node_edges(n).is_empty())
++        else {
++            return true;
 +        };
 +        let bit = ConnOptions::DOORBELL.bits();
 +        self.graph
@@ -2163,9 +2294,10 @@ index 00000000..3c21d871
 +    }
 +
 +    /// Asleep and in want of a doorbell: dial the idle `ConnectTo` slots
-+    /// of capable peers that have not refused. The first to answer the
-+    /// handshake gets `DORMANT` ([`Self::ondemand_doorbell_ack`]).
-+    fn ondemand_doorbell_race(&mut self) {
++    /// of peers that may be capable and have not refused. The first
++    /// capable one to answer the handshake gets `DORMANT`
++    /// ([`Self::ondemand_doorbell_ack`]). Also right after start.
++    pub(super) fn ondemand_doorbell_race(&mut self) {
 +        let Some(od) = self.ondemand.as_ref() else {
 +            return;
 +        };
@@ -2759,7 +2891,7 @@ index 3055d710..33de7aa9 100644
      if let Some(e) = config.lookup("UPnP").next() {
          match UpnpMode::from_config(e.get_str()) {
 diff --git a/crates/tincd/src/daemon/setup.rs b/crates/tincd/src/daemon/setup.rs
-index e340195d..dbb04562 100644
+index e340195d..94f2ad2a 100644
 --- a/crates/tincd/src/daemon/setup.rs
 +++ b/crates/tincd/src/daemon/setup.rs
 @@ -30,7 +30,7 @@ use tinc_proto::Subnet;
@@ -2783,7 +2915,16 @@ index e340195d..dbb04562 100644
  use super::settings::{
      DaemonSettings, RoutingMode, load_settings, parse_bind_addr, parse_connect_to_from_config,
      parse_subnets_from_config,
-@@ -462,11 +465,30 @@ pub(super) fn read_daemon_config(
+@@ -59,7 +62,7 @@ use super::{Daemon, IoWhat, ListenerSlot, SetupError, SignalWhat, TimerWhat, net
+ use crate::bgresolve::DnsWorker;
+ use crate::control::BindError;
+ use crate::daemon::Bound;
+-use crate::dns::DnsConfig;
++use crate::dns::{self, DnsConfig};
+ use crate::egress::TxBatch;
+ #[cfg(any(target_os = "linux", target_os = "android"))]
+ use crate::egress::linux::Fast;
+@@ -462,13 +465,32 @@ pub(super) fn read_daemon_config(
      Ok((config, name, hosts))
  }
  
@@ -2814,8 +2955,11 @@ index e340195d..dbb04562 100644
 +        }
 +        for e in host.lookup("Alias") {
              let alias = e.value.trim_matches('.').to_ascii_lowercase();
-             let problem = if alias.is_empty() || alias.contains('.') {
+-            let problem = if alias.is_empty() || alias.contains('.') {
++            let problem = if !dns::valid_alias(&alias) {
                  "invalid"
+             } else if nodes.iter().any(|n| n.eq_ignore_ascii_case(&alias)) {
+                 "shadows a node name"
 @@ -485,7 +507,7 @@ pub(super) fn load_aliases(hosts: &HostDirs) -> HashMap<String, String> {
                         "hosts/{node}: Alias = {}: {problem}, ignored", e.value);
          }
@@ -2899,7 +3043,7 @@ index e340195d..dbb04562 100644
          };
  
          // proxy host pre-resolve. Non-blocking; literal IPs
-@@ -981,6 +1027,10 @@ impl Daemon {
+@@ -981,10 +1027,18 @@ impl Daemon {
          // the very first dial without waiting one tick.
          daemon.request_proxy_resolve();
  
@@ -2910,15 +3054,39 @@ index e340195d..dbb04562 100644
          for peer in connect_to {
              daemon.add_outgoing(peer, OutOrigin::ConfigConnectTo);
          }
-@@ -1141,7 +1191,7 @@ mod tests {
+         daemon.load_all_nodes();
++        // Reachable from outside right away: park a doorbell without waking.
++        if daemon.ondemand.is_some() {
++            daemon.ondemand_doorbell_race();
++        }
+ 
+         // tinc-up
+         // The script typically does `ip addr add` / `ip link set up`
+@@ -1139,15 +1193,21 @@ mod tests {
+             "Alias = web\nAlias = bob\nAlias = Db\n",
+         )
          .unwrap();
-         fs::write(hosts.join("bob"), "Alias = db\nAlias = mail\n").unwrap();
+-        fs::write(hosts.join("bob"), "Alias = db\nAlias = mail\n").unwrap();
++        fs::write(
++            hosts.join("bob"),
++            "Alias = db\nAlias = mail\nAlias = Cache.Bob.\nAlias = no..pe\n",
++        )
++        .unwrap();
  
 -        let a = load_aliases(&HostDirs::new(dir.path(), None));
 +        let (a, _) = load_host_names(&HostDirs::new(dir.path(), None));
          // node name wins, duplicate goes to sorted-first alice
          assert_eq!(a.get("web").unwrap(), "alice");
          assert_eq!(a.get("db").unwrap(), "alice");
+         assert_eq!(a.get("mail").unwrap(), "bob");
++        // dotted, lowercased and trimmed; an empty label is rejected
++        assert_eq!(a.get("cache.bob").unwrap(), "bob");
+         assert!(!a.contains_key("bob"));
+-        assert_eq!(a.len(), 3);
++        assert_eq!(a.len(), 4);
+     }
+ 
+     /// Serve one fd via `SCM_RIGHTS`, like the app after `establish()`.
 diff --git a/crates/tincd/src/dispatch.rs b/crates/tincd/src/dispatch.rs
 index 76d3d4bc..3b2b0026 100644
 --- a/crates/tincd/src/dispatch.rs
@@ -3027,7 +3195,7 @@ index 76d3d4bc..3b2b0026 100644
              // Level is the 3rd token, default 0 if missing. Colorize
              // (4th) ignored: we send bare `args()` from log_tap, no
 diff --git a/crates/tincd/src/dns.rs b/crates/tincd/src/dns.rs
-index 16da7dd4..cb7543e8 100644
+index 16da7dd4..26fc345f 100644
 --- a/crates/tincd/src/dns.rs
 +++ b/crates/tincd/src/dns.rs
 @@ -8,12 +8,16 @@
@@ -3170,14 +3338,64 @@ index 16da7dd4..cb7543e8 100644
  /// IPv6 equivalent of [`match_v4`]. Only matches with no extension
  /// headers (`nxt == UDP` directly). The kernel's resolver doesn't
  /// emit them.
-@@ -369,63 +463,38 @@ pub(crate) fn answer(
+@@ -316,6 +410,23 @@ fn encode_name(name: &str) -> Vec<u8> {
+     out
+ }
+ 
++/// Whether `name` (lowercase, no surrounding dots) is usable as an `Alias`
++/// under `DNSSuffix`: dot-separated labels of 1 to 63 of `a-z`, `0-9`,
++/// `-` and `_` (tinc node names use it), not starting or ending with `-`,
++/// at most 253 characters in all (RFC 1035 §2.3.4; with the suffix the
++/// query name may still exceed it and then simply never arrives).
++#[must_use]
++pub(crate) fn valid_alias(name: &str) -> bool {
++    name.len() <= 253
++        && name.split('.').all(|l| {
++            (1..=63).contains(&l.len())
++                && !l.starts_with('-')
++                && !l.ends_with('-')
++                && l.bytes()
++                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
++        })
++}
++
+ /// Build the DNS response payload (header, question, answers); the IP/UDP wrap
+ /// is separate so tests needn't craft frames. `subnets` is the daemon's live
+ /// table, so DNS sees what `route()` sees. We answer for `myname` too:
+@@ -358,74 +469,53 @@ pub(crate) fn answer(
+                 q.qtype,
              ));
-         }
-         let node = cfg.aliases.get(node).map_or(node, String::as_str);
+         };
+-        // Single-label node name; multi-label `<service>.<node>` not supported.
+-        if node.contains('.') {
+-            return Some(build_error(
+-                q.id,
+-                q.rd,
+-                RCODE_NXDOMAIN,
+-                q.qname_wire,
+-                q.qtype,
+-            ));
+-        }
+-        let node = cfg.aliases.get(node).map_or(node, String::as_str);
 -        // Walk the subnet tree, collect host-prefix subnets owned by
 -        // `node`. Case-insensitive owner compare: tinc names are
 -        // case-preserved on disk but `check_id` allows both, and the
 -        // lowercased qname won't match `Alice` otherwise.
++        // A node name is one label; an alias may have several
++        // (`<name>.<namespace>`). Anything else multi-label is not ours.
++        let node = match cfg.aliases.get(node) {
++            Some(n) => n.as_str(),
++            None if node.contains('.') => {
++                return Some(build_error(
++                    q.id,
++                    q.rd,
++                    RCODE_NXDOMAIN,
++                    q.qname_wire,
++                    q.qtype,
++                ));
++            }
++            None => node,
++        };
 +        // Host-prefix subnets of `node` in the live tree; for a node the graph
 +        // has not shown (an `OnDemand` daemon asleep since start knows no
 +        // peers), the ones in its hosts/ file. Case-insensitive owner compare:
@@ -3256,7 +3474,7 @@ index 16da7dd4..cb7543e8 100644
              q.qname_wire,
              q.qtype,
              &answers,
-@@ -450,10 +519,41 @@ pub(crate) fn answer(
+@@ -450,10 +540,41 @@ pub(crate) fn answer(
      ))
  }
  
@@ -3299,7 +3517,7 @@ index 16da7dd4..cb7543e8 100644
          // Reverse: lookup the EXACT /32 in the tree. `lookup_
          // ipv4` does longest-prefix-match, which would let a /24
          // answer for any host in it — wrong for PTR. Filter the
-@@ -467,7 +567,7 @@ fn answer_ptr(q: &ParsedQuery<'_>, cfg: &DnsConfig, subnets: &SubnetTree) -> Vec
+@@ -467,7 +588,7 @@ fn answer_ptr(q: &ParsedQuery<'_>, cfg: &DnsConfig, subnets: &SubnetTree) -> Vec
                  None
              }
          })
@@ -3308,7 +3526,7 @@ index 16da7dd4..cb7543e8 100644
          subnets.lookup_ipv6(&ip, |_| true).and_then(|(s, o)| {
              if let Subnet::V6 { prefix: 128, .. } = s {
                  o
-@@ -478,14 +578,26 @@ fn answer_ptr(q: &ParsedQuery<'_>, cfg: &DnsConfig, subnets: &SubnetTree) -> Vec
+@@ -478,14 +599,26 @@ fn answer_ptr(q: &ParsedQuery<'_>, cfg: &DnsConfig, subnets: &SubnetTree) -> Vec
      } else {
          None
      };
@@ -3342,7 +3560,7 @@ index 16da7dd4..cb7543e8 100644
  }
  
  /// One Resource Record. NAME echoed verbatim (wire format) — no
-@@ -681,6 +793,8 @@ mod tests {
+@@ -681,6 +814,8 @@ mod tests {
              dns_addr6: None,
              suffix: "tinc.internal".into(),
              aliases: HashMap::new(),
@@ -3351,7 +3569,64 @@ index 16da7dd4..cb7543e8 100644
          }
      }
  
-@@ -940,6 +1054,26 @@ mod tests {
+@@ -849,6 +984,56 @@ mod tests {
+         assert_eq!(&resp[resp.len() - 4..], &[10, 0, 0, 5]);
+     }
+ 
++    /// retiolum-style `<name>.<namespace>` aliases resolve under the
++    /// suffix; an unknown multi-label name stays NXDOMAIN.
++    #[test]
++    fn answer_a_dotted_alias() {
++        let mut t = SubnetTree::new();
++        t.add(sn("10.0.0.5"), "alice".into());
++        let mut c = cfg();
++        c.aliases
++            .insert("malacostraca.crustacea".into(), "alice".into());
++        let q = mk_query("Malacostraca.Crustacea.tinc.internal", TYPE_A);
++        let resp = answer(&q, &c, &t, "myself").unwrap();
++        assert_eq!(u16::from_be_bytes([resp[6], resp[7]]), 1); // ANCOUNT
++        assert_eq!(&resp[resp.len() - 4..], &[10, 0, 0, 5]);
++
++        let q = mk_query("other.crustacea.tinc.internal", TYPE_A);
++        let resp = answer(&q, &c, &t, "myself").unwrap();
++        assert_eq!(resp[3] & 0x0f, 3, "NXDOMAIN");
++    }
++
++    #[test]
++    fn alias_names() {
++        for ok in [
++            "web",
++            "warrior.gum",
++            "cache.neoprism",
++            "malacostraca.crustacea",
++            "a-b.c_d.e1",
++        ] {
++            assert!(valid_alias(ok), "{ok}");
++        }
++        let long_label = "a".repeat(64);
++        let long_name = ["a"; 127].join(".") + ".bb";
++        for bad in [
++            "",
++            "a..b",
++            "-web",
++            "web-",
++            "a.-b",
++            "we b",
++            "web/x",
++            "ünï",
++            "Web",
++            long_label.as_str(),
++            long_name.as_str(),
++        ] {
++            assert!(!valid_alias(bad), "{bad:?}");
++        }
++        assert!(valid_alias(&"a".repeat(63)));
++    }
++
+     #[test]
+     fn answer_a_unknown_node_nxdomain() {
+         let t = SubnetTree::new();
+@@ -940,6 +1125,26 @@ mod tests {
          assert_eq!(u16::from_be_bytes([resp[6], resp[7]]), 1);
      }
  
@@ -3378,7 +3653,7 @@ index 16da7dd4..cb7543e8 100644
      #[test]
      fn answer_ptr_v4() {
          let mut t = SubnetTree::new();
-@@ -970,6 +1104,49 @@ mod tests {
+@@ -970,6 +1175,49 @@ mod tests {
          );
      }
  
