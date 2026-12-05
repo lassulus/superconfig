@@ -8,8 +8,8 @@
     ../../configs
     ../../configs/ssh-redirect.nix
     ../../configs/retiolum.nix
-    ../../configs/mailserver.nix
-    ../../configs/roundcube
+    # mail, calendar and webmail (Stalwart, Bulwark)
+    ../../configs/stalwart
     ../../configs/gsm-wiki.nix
     ../../configs/pair-programming.nix
     ../../configs/nginx.nix
@@ -73,9 +73,6 @@
 
     # download user
     ../../configs/download-user.nix
-
-    # caldav calendar
-    ../../configs/radicale.nix
 
     # lassul.us website
     ../../configs/websites/lassulus.nix

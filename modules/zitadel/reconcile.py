@@ -79,9 +79,13 @@ def differs(current, wanted):
     )
 
 
-# SMTP provider (instance), found by its description
+# SMTP provider (instance), found by its description; skipped while its
+# password file does not exist yet (e.g. made by the mail server, which in
+# turn needs this run's OIDC apps)
 
-if config["smtp"] is not None:
+if config["smtp"] is not None and not os.path.exists(config["smtp"]["passwordFile"]):
+    print(f"smtp: skipped, {config['smtp']['passwordFile']} missing")
+elif config["smtp"] is not None:
     wanted = {"description": "lass.zitadel", **config["smtp"]}
     with open(wanted.pop("passwordFile")) as f:
         password = f.read().strip()

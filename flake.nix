@@ -73,9 +73,6 @@
     # wrappers.url = "git+file:/home/lass/src/wrappers";
     wrappers.inputs.nixpkgs.follows = "nixpkgs";
 
-    nixos-mailserver.url = "gitlab:simple-nixos-mailserver/nixos-mailserver";
-    nixos-mailserver.inputs.nixpkgs.follows = "nixpkgs";
-
     # S3-backed binary cache cache.lassul.us (configs/nix-cache.nix), CI
     # pushes its builds there. Fork for `push --ignore-upstream-key` (not
     # upstream yet). It rebases onto
@@ -365,6 +362,10 @@
             # NixOS tests of shared configs
             // lib.optionalAttrs pkgs.stdenv.hostPlatform.isx86_64 {
               nginx = import ./configs/nginx-test.nix { inherit pkgs; };
+              stalwart = import ./configs/stalwart/test.nix {
+                inherit pkgs;
+                inherit (self.packages.${system}) stalwart bulwark;
+              };
             };
         };
       flake.lib = import ./lib { inherit (nixpkgs) lib; };

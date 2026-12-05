@@ -14,7 +14,7 @@
     port = config.lass.servicePorts.docuseal;
     extraConfig = {
       SMTP_ADDRESS = "localhost";
-      SMTP_PORT = toString config.lass.servicePorts.postfix-smtp;
+      SMTP_PORT = toString config.lass.servicePorts.stalwart-smtp;
       SMTP_DOMAIN = "lassul.us";
       SMTP_ENABLE_STARTTLS = "false";
     };

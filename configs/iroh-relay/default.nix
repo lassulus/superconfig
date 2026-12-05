@@ -74,7 +74,7 @@ in
   # nginx owns 80/443 and the ACME challenge, so it fetches the cert and the
   # relay only reads it. A dedicated group keeps that read as narrow as
   # possible; nginx must be a member to serve the vhost. Same pattern as
-  # mailserver.nix's `lasscert`.
+  # the `lasscert` group of configs/websites/lassulus.nix.
   security.acme.certs.${domain}.group = certGroup;
   users.groups.${certGroup}.members = [ "nginx" ];
 

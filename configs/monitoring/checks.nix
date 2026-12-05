@@ -74,6 +74,25 @@ in
       (soa "robotns3.second-ns.com" "193.47.99.3")
       (tls "smtps" "tls://mail.lassul.us:465")
       (tls "imaps" "tls://mail.lassul.us:993")
+      # Stalwart behind nginx (configs/stalwart): asks for a login
+      {
+        name = "jmap";
+        group = "mail";
+        url = "https://mail.lassul.us/jmap/session";
+        conditions = [
+          "[STATUS] == 401"
+          certValid
+        ];
+      }
+      {
+        name = "caldav";
+        group = "mail";
+        url = "https://cal.lassul.us/dav/cal/";
+        conditions = [
+          "[STATUS] == 401"
+          certValid
+        ];
+      }
       (tls "turns" "tls://turn.lassul.us:5349" // { group = "jitsi"; })
       # through nginx's SNI split (configs/services/coms/coturn.nix)
       (tls "turns-443" "tls://turn.lassul.us:443" // { group = "jitsi"; })

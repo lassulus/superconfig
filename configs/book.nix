@@ -7,6 +7,7 @@ in
   lib,
   pkgs,
   self,
+  stalwartTokenDir,
   ...
 }:
 let
@@ -33,19 +34,20 @@ let
     bufferMinutes = 30;
     minNoticeHours = 24;
     horizonDays = 28;
-    # lass/calendar is the only calendar (configs/radicale.nix): free/busy is
-    # read from it, and requests and bookings are mirrored into it, next to
-    # lass's own events and whatever slopulus adds. Book reads its events back:
-    # deleting, moving or confirming one there manages the booking.
+    # lass's calendar is the only calendar (configs/stalwart/calendar.nix):
+    # free/busy is read from it, and requests and bookings are mirrored into
+    # it, next to lass's own events and whatever slopulus adds. Book reads its
+    # events back: deleting, moving or confirming one there manages the
+    # booking. The password is lass's app password `book`.
     caldav = {
-      url = "http://127.0.0.1:${toString config.lass.servicePorts.radicale}";
-      user = "lass";
+      url = "http://127.0.0.1:${toString config.lass.servicePorts.stalwart-http}/dav/cal";
+      user = "lass@lassul.us";
       calendar = "calendar";
     };
-    # Local postfix (configs/mailserver.nix) accepts from localhost and DKIM-signs.
+    # Stalwart (configs/stalwart) relays from localhost and DKIM-signs.
     smtp = {
       host = "127.0.0.1";
-      port = config.lass.servicePorts.postfix-smtp;
+      port = config.lass.servicePorts.stalwart-smtp;
       from = "book@lassul.us";
       notify = "lass@lassul.us";
     };
@@ -56,15 +58,15 @@ in
   lass.ports.${toString port} = "book";
 
   # book: request-and-approve booking page (tools/book). Requests land in
-  # radicale (configs/radicale.nix) as TENTATIVE events and in lass's inbox
-  # with an approve link.
+  # lass's calendar (configs/stalwart/calendar.nix) as TENTATIVE events and
+  # in lass's inbox with an approve link.
   systemd.services.book = {
     description = "book.lassul.us booking page";
     wantedBy = [ "multi-user.target" ];
-    wants = [ "radicale.service" ];
+    wants = [ "stalwart.service" ];
     after = [
       "network.target"
-      "radicale.service"
+      "stalwart.service"
     ];
     serviceConfig = {
       ExecStart = lib.escapeShellArgs [
@@ -77,7 +79,7 @@ in
         "%d/busy-token"
       ];
       LoadCredential = [
-        "caldav-password:${config.clan.core.vars.generators.radicale-lass.files."password".path}"
+        "caldav-password:${stalwartTokenDir}/lass@lassul.us-book"
         "busy-token:${config.clan.core.vars.generators.busy-feed.files."token".path}"
       ];
       DynamicUser = true;

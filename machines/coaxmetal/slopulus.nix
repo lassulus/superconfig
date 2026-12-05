@@ -64,7 +64,6 @@ in
 
   imports = [
     ../../configs/hermes-agent
-    ../../configs/slopulus-mail-vars.nix
     # Phone-approved ssh for the agent: the phonetpm user service runs in the
     # hermes user manager (the module sets linger), see SSH_AUTH_SOCK below.
     ../../configs/phonetpm.nix
@@ -271,10 +270,11 @@ in
       # target resolved for deliver=matrix".
       MATRIX_HOME_ROOM = "!QSmQTYGdeExThpCqNh:lassul.us";
 
-      # The shared calendar (configs/radicale.nix), for the calendar skill;
-      # CALDAV_PASSWORD comes from hermes-env.
-      CALDAV_USER = "hermes";
-      CALDAV_CALENDAR_URL = "https://cal.lassul.us/lass/calendar/";
+      # lass's calendar on neoprism (configs/stalwart/calendar.nix), shared
+      # with slopulus' account, for the calendar skill; CALDAV_PASSWORD (its
+      # app password `caldav`) comes from hermes-env.
+      CALDAV_USER = "slopulus@lassul.us";
+      CALDAV_CALENDAR_URL = "https://cal.lassul.us/dav/cal/lass%40lassul.us/calendar/";
 
       # Home Assistant on acheron, over retiolum (configs/hass opens 8123 there).
       HASS_URL = "http://acheron.r:8123";
@@ -292,8 +292,8 @@ in
       API_SERVER_ENABLED = "true";
       API_SERVER_PORT = toString config.lass.servicePorts.hermes-api;
 
-      # Mailbox slopulus@lassul.us on neoprism (configs/mailserver.nix).
-      # EMAIL_PASSWORD comes from the shared hermes-mail var via hermes-env.
+      # Mailbox slopulus@lassul.us on neoprism (configs/stalwart).
+      # EMAIL_PASSWORD comes from the slopulus-stalwart var via hermes-env.
       # 993 is implicit-TLS IMAP, 465 is implicit-TLS submission (smtps).
       EMAIL_ADDRESS = "slopulus@lassul.us";
       EMAIL_IMAP_HOST = "mail.lassul.us";
@@ -358,14 +358,26 @@ in
     '';
   };
 
-  # slopulus' radicale login (configs/radicale.nix). Shared with neoprism, where
-  # radicale runs; a shared generator has to be declared identically on every
-  # machine that uses it, hence the common definition.
-  clan.core.vars.generators.radicale-hermes =
-    import ../../configs/radicale-user-generator.nix pkgs "hermes"
-    // {
-      share = true;
+  # slopulus' app passwords `mail` and `caldav` from neoprism's Stalwart
+  # (/var/lib/stalwart-tokens/slopulus@lassul.us-{mail,caldav}, made by
+  # stalwart-reconcile), entered at the prompts; only hermes-env reads them.
+  clan.core.vars.generators.slopulus-stalwart = {
+    prompts.mail = {
+      description = "neoprism:/var/lib/stalwart-tokens/slopulus@lassul.us-mail";
+      type = "hidden";
     };
+    prompts.caldav = {
+      description = "neoprism:/var/lib/stalwart-tokens/slopulus@lassul.us-caldav";
+      type = "hidden";
+    };
+    files."mail".deploy = false;
+    files."caldav".deploy = false;
+    runtimeInputs = [ pkgs.coreutils ];
+    script = ''
+      tr -d '\n' < "$prompts/mail" > "$out/mail"
+      tr -d '\n' < "$prompts/caldav" > "$out/caldav"
+    '';
+  };
 
   # Claude subscription OAuth token for the anthropic provider: run
   # `claude setup-token` (long-lived, sk-ant-oat…) and paste it at the
@@ -390,9 +402,8 @@ in
     dependencies = [
       "hermes-matrix"
       "hermes-api"
-      "radicale-hermes"
+      "slopulus-stalwart"
       "hermes-anthropic"
-      "hermes-mail"
       "hermes-homeassistant"
       "agentd"
       "browser-sessions-api"
@@ -409,9 +420,9 @@ in
       MATRIX_ACCESS_TOKEN=$(cat "$in"/hermes-matrix/matrix-access-token)
       API_SERVER_KEY=$(cat "$in"/hermes-api/api_key)
       WEBHOOK_SECRET=$(cat "$in"/hermes-api/api_key)
-      CALDAV_PASSWORD=$(cat "$in"/radicale-hermes/password)
+      CALDAV_PASSWORD=$(cat "$in"/slopulus-stalwart/caldav)
       ANTHROPIC_TOKEN=$(cat "$in"/hermes-anthropic/oauth-token)
-      EMAIL_PASSWORD=$(cat "$in"/hermes-mail/password)
+      EMAIL_PASSWORD=$(cat "$in"/slopulus-stalwart/mail)
       HASS_TOKEN=$(cat "$in"/hermes-homeassistant/token)
       AGENTD_TOKEN=$(cat "$in"/agentd/hermes-token)
       BROWSER_SESSIONS_URL=https://${(import ../../configs/services/browser-sessions/common.nix).domain}

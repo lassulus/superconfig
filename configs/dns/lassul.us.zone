@@ -106,9 +106,13 @@ mail._domainkey IN TXT ( "v=DKIM1; k=rsa; "
 _dmarc IN TXT "v=DMARC1; p=reject; adkim=r; aspf=r; rua=mailto:postmaster@lassul.us; ruf=mailto:postmaster@lassul.us; pct=100"
 @ IN TXT "v=spf1 mx -all"
 
-;; Autodiscovery (RFC 6186)
+;; Autodiscovery (RFC 6186, RFC 5804, RFC 8620, RFC 6764)
 _imaps._tcp IN SRV 5 0 993 mail.lassul.us.
 _submissions._tcp IN SRV 5 0 465 mail.lassul.us.
+_sieve._tcp IN SRV 5 0 4190 mail.lassul.us.
+_jmap._tcp IN SRV 5 0 443 mail.lassul.us.
+_caldavs._tcp IN SRV 5 0 443 cal.lassul.us.
+_caldavs._tcp IN TXT "path=/dav/cal/"
 
 ;; parley instance discovery for nick@lassul.us
 _parley._tcp IN SRV 0 0 443 parley.lassul.us.

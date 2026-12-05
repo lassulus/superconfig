@@ -1,0 +1,349 @@
+# Mail (SMTP, IMAP, ManageSieve, JMAP), the calendar (CalDAV) and the
+# webmail of lassul.us: Stalwart (./server.nix) and Bulwark (./webmail.nix),
+# which took over from nixos-mailserver (postfix, dovecot, rspamd),
+# radicale, roundcube and Calino. Logins: Bulwark through Zitadel
+# (id.lassul.us), everything else with an app password from Stalwart
+# (tokens below).
+{
+  self,
+  config,
+  lib,
+  pkgs,
+  ...
+}:
+let
+  domain = "lassul.us";
+  hostname = "mail.${domain}";
+  vars = config.clan.core.vars.generators;
+  packages = self.packages.${pkgs.stdenv.hostPlatform.system};
+  certDir = config.security.acme.certs.${hostname}.directory;
+  bulwarkPort = toString config.lass.servicePorts.bulwark;
+  oidc = {
+    issuer = "https://id.${domain}";
+    envFile = config.lass.zitadel.projects.mail.apps.bulwark.envFile.path;
+  };
+  # root-only; the files of the clients elsewhere are copied by hand
+  tokenDir = "/var/lib/stalwart-tokens";
+  stalwartProxyHeaders = ''
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $stalwart_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+  '';
+in
+{
+  imports = [
+    (import ./server.nix {
+      package = packages.stalwart;
+      cli = pkgs.stalwart-cli;
+      inherit
+        domain
+        hostname
+        tokenDir
+        ;
+      inherit oidc;
+      relayHosts = [
+        "127.0.0.1"
+        "::1"
+      ]
+      ++ map (name: self.inputs.kartei.hosts.${name}.nets.retiolum.ip6.addr) [
+        "aergia"
+        "ignavia"
+        "coaxmetal"
+        "green"
+        "mors"
+      ];
+      credentials = {
+        tls-cert = "${certDir}/fullchain.pem";
+        tls-key = "${certDir}/key.pem";
+        # the key of DKIM selector `mail`, from nixos-mailserver
+        dkim = "/var/dkim/${domain}.mail.key";
+        admin-password = vars.stalwart-admin.files.password.path;
+        admin-env = vars.stalwart-admin.files."admin.env".path;
+      };
+      accounts = {
+        "lass@${domain}".aliases = [
+          "postmaster@${domain}"
+          "root@${domain}"
+          "abuse@${domain}"
+          "hostmaster@${domain}"
+          "webmaster@${domain}"
+          "security@${domain}"
+          "noc@${domain}"
+          "mailer-daemon@${domain}"
+          "nobody@${domain}"
+          "lassulus@${domain}"
+        ];
+        # read + flags on lass's mail (shares)
+        "bot@${domain}" = { };
+        # Zitadel (configs/zitadel.nix): verification codes and password resets
+        "id@${domain}" = { };
+        # tranquil-pds (configs/services/git/pds.nix): email verification and
+        # password resets
+        "pds@${domain}" = { };
+        # slopulus, the agent on coaxmetal (machines/coaxmetal/slopulus.nix);
+        # hermes@ is its old address, slop@ agentd's.
+        "slopulus@${domain}".aliases = [
+          "hermes@${domain}"
+          "slop@${domain}"
+        ];
+        # fetched by paperless (configs/services/paperless) via IMAP
+        "scan@${domain}" = { };
+      };
+      catchAll.${domain} = "lass@${domain}";
+      # retiolum-internal mail (cron, root@neoprism.r from other krebs hosts)
+      rewriteDomains."neoprism.r" = "lass@${domain}";
+      lists = {
+        # Google account for glotz.lassul.us's YouTube downloads (configs/tv.nix)
+        "hermes_youtube@${domain}".members = [
+          "slopulus@${domain}"
+          "lass@${domain}"
+        ];
+        "40c3@${domain}".externalMembersFile = vars.mailserver-40c3.files."virtual".path;
+      };
+      copies."slopulus@${domain}" = [ "lass@${domain}" ];
+      shares = [
+        {
+          owner = "lass@${domain}";
+          grantee = "bot@${domain}";
+          type = "Mailbox";
+          # IMAP lrsw: no insert, delete or expunge
+          rights = [
+            "mayReadItems"
+            "maySetSeen"
+            "maySetKeywords"
+          ];
+        }
+        {
+          # slopulus reads and writes lass's calendar
+          owner = "lass@${domain}";
+          grantee = "slopulus@${domain}";
+          type = "Calendar";
+          rights = [
+            "mayReadItems"
+            "mayWriteAll"
+          ];
+        }
+      ];
+      # Copied by hand: lass-imap (phone and mail clients), lass-caldav
+      # (DAVx⁵), bot-imap, scan-imap (paperless' mail account),
+      # slopulus-{mail,caldav} (coaxmetal's slopulus-stalwart var).
+      tokens = [
+        {
+          account = "lass@${domain}";
+          client = "imap";
+        }
+        {
+          account = "lass@${domain}";
+          client = "caldav";
+        }
+        {
+          account = "lass@${domain}";
+          client = "book";
+          restart = [ "book.service" ];
+        }
+        {
+          account = "bot@${domain}";
+          client = "imap";
+        }
+        {
+          account = "id@${domain}";
+          client = "smtp";
+          restart = [ "zitadel-reconcile.service" ];
+        }
+        {
+          account = "pds@${domain}";
+          client = "smtp";
+          envVar = "MAIL_SMARTHOST_PASSWORD";
+          restart = [ "tranquil-pds.service" ];
+        }
+        {
+          account = "scan@${domain}";
+          client = "imap";
+        }
+        {
+          account = "slopulus@${domain}";
+          client = "mail";
+        }
+        {
+          account = "slopulus@${domain}";
+          client = "caldav";
+        }
+      ];
+    })
+    (import ./webmail.nix {
+      package = packages.bulwark;
+      jmapUrl = "https://${hostname}";
+      inherit oidc;
+    })
+    ./calendar.nix
+    ./notmuch.nix
+  ];
+
+  # the OIDC client's id and secret
+  systemd.services.stalwart = {
+    wants = [ "zitadel-reconcile.service" ];
+    after = [ "zitadel-reconcile.service" ];
+    # a new 40c3 recipient list (revision) applies it
+    restartTriggers =
+      let
+        rev = vars.mailserver-40c3.files."revision";
+      in
+      lib.optional rev.exists rev.value;
+  };
+  systemd.services.bulwark = {
+    wants = [ "zitadel-reconcile.service" ];
+    after = [ "zitadel-reconcile.service" ];
+  };
+
+  # Only lass may log in. Stalwart checks the tokens at Zitadel's
+  # introspection endpoint as this client; Zitadel calls a token active only
+  # if its audience contains this project, so tokens issued to other
+  # lassul.us ID apps are refused.
+  lass.zitadel.projects.mail = {
+    access = "declarative";
+    users = [ "lass@${domain}" ];
+    apps.bulwark = {
+      # one per language of Bulwark's UI
+      redirectUris = map (locale: "https://${hostname}/${locale}/auth/callback") [
+        "en"
+        "de"
+      ];
+      # Bulwark sends the client secret in the token request body
+      authMethod = "post";
+      refreshTokens = true;
+      envFile = {
+        clientIdVariable = "OAUTH_CLIENT_ID";
+        clientSecretVariable = "OAUTH_CLIENT_SECRET";
+      };
+    };
+  };
+
+  # nginx gets the certificate (HTTP-01), Stalwart reads it.
+  security.acme.certs.${hostname} = {
+    group = "lasscert";
+    webroot = "/var/lib/acme/acme-challenge";
+    reloadServices = [ "stalwart.service" ];
+  };
+  users.groups.lasscert.members = [ "nginx" ];
+
+  # Stalwart's store (RocksDB, mail included) is copied while the server is
+  # stopped, the live files would not make a consistent backup.
+  lass.backup.state.stalwart = {
+    folders = [
+      "/var/dkim"
+      tokenDir
+    ];
+    preBackup = ''
+      rm -rf /var/backup/stalwart
+      systemctl stop stalwart.service
+      trap 'systemctl start stalwart.service' EXIT
+      cp -a /var/lib/stalwart /var/backup/stalwart
+    '';
+  };
+
+  # mail.lassul.us: Bulwark, and Stalwart's JMAP for Bulwark and other clients
+  services.nginx.virtualHosts.${hostname} = {
+    forceSSL = true;
+    useACMEHost = hostname;
+    locations."/" = {
+      proxyPass = "http://127.0.0.1:${bulwarkPort}";
+      recommendedProxySettings = true;
+      proxyWebsockets = true;
+    };
+    locations."= /.well-known/jmap" = {
+      proxyPass = "http://127.0.0.1:${toString config.lass.servicePorts.stalwart-http}";
+      extraConfig = stalwartProxyHeaders;
+    };
+    locations."/jmap/" = {
+      proxyPass = "http://127.0.0.1:${toString config.lass.servicePorts.stalwart-http}";
+      # JMAP push (WebSocket, EventSource) and uploads
+      proxyWebsockets = true;
+      extraConfig = stalwartProxyHeaders + ''
+        client_max_body_size 50M;
+        proxy_buffering off;
+      '';
+    };
+  };
+  # Stalwart takes the client's address from X-Forwarded-For and answers
+  # 400 to a loopback address there (a spoofed one, to it): clients on this
+  # host (stalwart-cutover's vandelay, checks) send none, which it accepts
+  # from its local peer nginx. Also for CalDAV (./calendar.nix).
+  services.nginx.appendHttpConfig = ''
+    map $remote_addr $stalwart_forwarded_for {
+      127.0.0.1 "";
+      ::1 "";
+      default $remote_addr;
+    }
+  '';
+
+  # Thunderbird autoconfig
+  services.nginx.virtualHosts."autoconfig.${domain}" = {
+    forceSSL = true;
+    enableACME = true;
+    locations."= /mail/config-v1.1.xml".extraConfig = ''
+      default_type application/xml;
+      return 200 '<?xml version="1.0" encoding="UTF-8"?>
+        <clientConfig version="1.1">
+          <emailProvider id="${domain}">
+            <domain>${domain}</domain>
+            <displayName>${domain} Mail</displayName>
+            <displayShortName>${domain}</displayShortName>
+            <incomingServer type="imap">
+              <hostname>${hostname}</hostname>
+              <port>${toString config.lass.servicePorts.stalwart-imaps}</port>
+              <socketType>SSL</socketType>
+              <authentication>password-cleartext</authentication>
+              <username>%EMAILADDRESS%</username>
+            </incomingServer>
+            <outgoingServer type="smtp">
+              <hostname>${hostname}</hostname>
+              <port>${toString config.lass.servicePorts.stalwart-submissions}</port>
+              <socketType>SSL</socketType>
+              <authentication>password-cleartext</authentication>
+              <username>%EMAILADDRESS%</username>
+            </outgoingServer>
+          </emailProvider>
+        </clientConfig>';
+    '';
+  };
+
+  # Fallback admin of stalwart-apply and stalwart-reconcile.
+  clan.core.vars.generators.stalwart-admin = {
+    files.password = { };
+    files."admin.env" = { };
+    runtimeInputs = with pkgs; [
+      coreutils
+      mkpasswd
+      pwgen
+    ];
+    script = ''
+      pwgen -s 32 1 | tr -d '\n' > "$out/password"
+      printf 'STALWART_RECOVERY_ADMIN=admin:%s\n' \
+        "$(mkpasswd -sm bcrypt < "$out/password")" > "$out/admin.env"
+    '';
+  };
+
+  # 40c3@ list; recipients stay out of the repo and the nix store
+  clan.core.vars.generators.mailserver-40c3 = {
+    prompts.recipients = {
+      description = "40c3@lassul.us recipients, one per line";
+      type = "multiline";
+    };
+    files."virtual" = { };
+    # random, changes on every generate; restarts stalwart
+    files."revision".secret = false;
+    runtimeInputs = with pkgs; [
+      coreutils
+      gnused
+      util-linux
+    ];
+    script = ''
+      printf '40c3@lassul.us %s\n' \
+        "$(sed 's/[[:space:]]//g; /^$/d' "$prompts/recipients" | paste -sd,)" > "$out/virtual"
+      uuidgen > "$out/revision"
+    '';
+  };
+
+  # where book, Zitadel and tranquil-pds read their app password
+  _module.args.stalwartTokenDir = tokenDir;
+}

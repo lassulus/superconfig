@@ -1,5 +1,6 @@
 {
   self,
+  stalwartTokenDir,
   config,
   lib,
   pkgs,
@@ -84,36 +85,15 @@ in
     '';
   };
 
-  # send-only mailbox on this host's mailserver (configs/mailserver.nix) for
-  # email verification and password resets
-  mailserver.loginAccounts."pds@lassul.us" = {
-    hashedPasswordFile = config.clan.core.vars.generators.mailserver-pds.files."password-hash".path;
-    sendOnly = true;
-  };
-
-  # smarthost.env is an environmentFile of tranquil-pds
-  clan.core.vars.generators.mailserver-pds = {
-    files."smarthost.env" = { };
-    files."password-hash" = { };
-    runtimeInputs = with pkgs; [
-      coreutils
-      mkpasswd
-      pwgen
-    ];
-    script = ''
-      password=$(pwgen -s 32 1)
-      echo "MAIL_SMARTHOST_PASSWORD=$password" > "$out/smarthost.env"
-      mkpasswd -sm bcrypt <<< "$password" > "$out/password-hash"
-    '';
-  };
-
   services.tranquil-pds = {
     enable = true;
     inherit package;
     database.createLocally = true;
     environmentFiles = [
       config.clan.core.vars.generators.tranquil-pds.files."secrets.env".path
-      config.clan.core.vars.generators.mailserver-pds.files."smarthost.env".path
+      # MAIL_SMARTHOST_PASSWORD: the app password `smtp` of pds@lassul.us
+      # (configs/stalwart)
+      "${stalwartTokenDir}/pds@lassul.us-smtp"
       zitadelEnv
     ];
     settings = {
@@ -137,7 +117,7 @@ in
         from_name = "lassul.us PDS";
         smarthost = {
           host = "mail.lassul.us";
-          port = config.lass.servicePorts.postfix-submissions;
+          port = config.lass.servicePorts.stalwart-submissions;
           tls = "implicit";
         };
       };
