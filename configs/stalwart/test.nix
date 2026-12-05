@@ -388,5 +388,9 @@ pkgs.testers.runNixOSTest {
           print(machine.succeed("curl -fsS ${bulwarkUrl}/api/health/ready"))
           login = machine.succeed("curl -fsS ${bulwarkUrl}/en/login")
           assert "<html" in login.lower(), login[:500]
+          # the policy: All mail available, and on by default
+          policy = json.loads(machine.succeed("curl -fsS ${bulwarkUrl}/api/admin/policy"))
+          assert policy["features"]["crossAllViewEnabled"] is True, policy["features"]
+          assert policy["defaults"] == {"enableUnifiedMailbox": True, "enableCrossAllView": True}, policy["defaults"]
     '';
 }

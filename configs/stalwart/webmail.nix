@@ -9,9 +9,28 @@
   # issuer, and an env file with OAUTH_CLIENT_ID and OAUTH_CLIENT_SECRET
   oidc,
 }:
-{ config, lib, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 let
   state = "/var/lib/bulwark";
+  # The admin policy, owned here: nothing else writes it (no admin password,
+  # no Stalwart admin logs in, JMAP_SERVER_URL from the environment skips
+  # the setup wizard). Bulwark fills in its defaults for the rest. "All
+  # mail" in the sidebar's unified mailbox (dovecot had virtual.All), on
+  # for everyone who hasn't switched it off.
+  policy = pkgs.writeText "bulwark-policy.json" (
+    builtins.toJSON {
+      features.crossAllViewEnabled = true;
+      defaults = {
+        enableUnifiedMailbox = true;
+        enableCrossAllView = true;
+      };
+    }
+  );
 in
 {
   lass.ports."3460" = "bulwark";
@@ -43,6 +62,7 @@ in
       VERSION_CHECK_DATA_DIR = "${state}/version-check";
     };
     serviceConfig = {
+      ExecStartPre = "${pkgs.coreutils}/bin/install -D -m 0600 ${policy} ${state}/admin/policy.json";
       ExecStart = lib.getExe package;
       EnvironmentFile = oidc.envFile;
       DynamicUser = true;
