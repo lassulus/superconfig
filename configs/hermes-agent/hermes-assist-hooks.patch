@@ -1,6 +1,6 @@
 Subject: [PATCH] feat(voice-live): hooks for the Assist Android app
 
-Against lassulus/hermes-agent 5f129e5b50f34decccd22b7dfc8dc96b1b5ce8b7 with
+Against lassulus/hermes-agent e04a3f42bc9b47fe43cad20f28a07154287fe464 with
 hermes-voice-parallel-turns.patch applied.
 
 The Assist app (superconfig tools/assist) hosts the Webapp in a WebView and
@@ -202,10 +202,10 @@ index 0000000000..73d721d4f0
 +  })
 +})
 diff --git a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts
-index 33ebe2b8ef..c8143cee9b 100644
+index 87f66443d1..b22a077a3d 100644
 --- a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts
 +++ b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts
-@@ -230,6 +230,9 @@ export function useVoiceLiveConversation({
+@@ -234,6 +234,9 @@ export function useVoiceLiveConversation({
    // Side turns this call no longer holds (it ended), by task id: their result is only logged.
    const closedTasksRef = useRef(new Map<string, VoiceTask>())
    const wasEnabledRef = useRef(enabled)
@@ -215,7 +215,7 @@ index 33ebe2b8ef..c8143cee9b 100644
  
    const latest = useRef({
      activeToolLabel,
-@@ -381,6 +384,11 @@ export function useVoiceLiveConversation({
+@@ -385,6 +388,11 @@ export function useVoiceLiveConversation({
        utteranceTimerRef.current = null
      }
  
@@ -227,7 +227,7 @@ index 33ebe2b8ef..c8143cee9b 100644
      userUtteranceRef.current = ''
      const session = sessionRef.current
      sessionRef.current = null
-@@ -402,6 +410,8 @@ export function useVoiceLiveConversation({
+@@ -406,6 +414,8 @@ export function useVoiceLiveConversation({
  
      startingRef.current = true
      const epoch = ++startEpochRef.current

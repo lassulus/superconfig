@@ -81,13 +81,16 @@ let
   # its answer lost), and a minute of browser work held up the conversation.
   # Each delegation now runs as its own side agent (prompt.voice, the /bg
   # machinery) on auxiliary.voice_chat with reasoning off, in parallel with
-  # the chat and with each other; after 2 s the voice says it continues in
-  # the background and speaks the result, error or question when it lands.
-  # Every delegation (with whether a turn was started), every Live
-  # data-channel error, what the user and the voice said, every result handed
-  # to the voice (and whether it went out) and every background notice gets
-  # one line in the gateway's log, so a stalled call can be diagnosed (local,
-  # not upstream).
+  # the chat and with each other; after 2 s the voice quietly learns that it
+  # continues in the background (spoken, that notice held up the result
+  # behind it) and speaks the result, error or question when it lands.
+  # Every delegation (with whether a turn was started, and a pending line
+  # when its outcome is 10 s late), every Live data-channel error and server
+  # event type the renderer does not handle, what the user and the voice
+  # said (from their first word), every result handed to the voice (whether
+  # it went out, and when it reached the model), every background notice and
+  # every call end gets one line in the gateway's log, so a stalled call can
+  # be diagnosed (local, not upstream).
   # The Assist Android app (tools/assist) hosts the Webapp: a GPT-Live call
   # tells it to keep the app in the foreground, and its assist gesture starts
   # a call (hermes-assist-hooks.patch, local). A rising chime marks the

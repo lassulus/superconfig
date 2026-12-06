@@ -1,7 +1,7 @@
 Subject: [PATCH] feat(voice-live): GPT-Live delegations run as parallel side
  turns on auxiliary.voice_chat
 
-Against lassulus/hermes-agent 5f129e5b50f34decccd22b7dfc8dc96b1b5ce8b7.
+Against lassulus/hermes-agent e04a3f42bc9b47fe43cad20f28a07154287fe464.
 
 Each session.delegation.created became a turn on the open chat, on the
 session's model: one turn at a time, and a new delegation interrupted the
@@ -13,20 +13,25 @@ running one, so its answer was lost and long work held up the call.
   voice.complete {task_id, request, text}.
 - Desktop/Webapp: the live conversation sends each delegation as prompt.voice,
   never interrupting or queueing; after BACKGROUND_AFTER_MS (2 s) the voice
-  hears that it continues in the background; each tool the side turn starts
-  and finishes (with its preview, e.g. "running terminal: <command>") is
-  quiet thinking for that delegation; the result, error or question is
-  spoken for that delegation id.
+  quietly learns (thinking, not commentary) that it continues in the
+  background, so no spoken notice queues in front of the result; each tool
+  the side turn starts and finishes (with its preview, e.g. "running
+  terminal: <command>") is quiet thinking for that delegation; the result,
+  error or question is spoken for that delegation id.
   A new chat's draft first gets its backend session (as with its first
   message), so its first delegation is a side turn too. A gateway without the
   verb, or a refusal, falls back to a chat turn, now also on
   auxiliary.voice_chat; the delegation line's detail says why.
 - Diagnostics: the renderer reports every delegation (with its outcome and
-  whether a turn was started), every Live data-channel error, each settled
-  user and voice transcript of the call, every progress step and every
-  result, error or question it hands to the voice (and whether it went out
-  on the data channel, or that the call had ended), and every background
-  notice to POST /api/audio/voice-live/event, which logs one line each.
+  whether a turn was started, and a pending line naming what it waits for
+  when that outcome is 10 s late), every Live data-channel error (naming the
+  append and delegation it refers to), every server event type it does not
+  handle (once per type and session), each settled user and voice transcript
+  of the call (with when its first words arrived), every progress step,
+  every result, error or question it hands to the voice (whether it went out
+  on the data channel, or that the call had ended) and when it reached the
+  model, every background notice and every call end to
+  POST /api/audio/voice-live/event, which logs one line each.
 ---
 diff --git a/agent/voice_turn_route.py b/agent/voice_turn_route.py
 index 788fb126b4..de9a889dce 100644
@@ -183,10 +188,10 @@ index b40647926a..7d4f9b7ffc 100644
      onStopWord: () => setVoiceConversationActive(false),
      onSubmit: submitLiveDelegation,
 diff --git a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.test.ts b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.test.ts
-index 9c42d4b598..181d0fc82e 100644
+index 9c42d4b598..9fe78672f6 100644
 --- a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.test.ts
 +++ b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.test.ts
-@@ -1,12 +1,20 @@
+@@ -1,12 +1,21 @@
  // @vitest-environment jsdom
  import { act, cleanup, renderHook } from '@testing-library/react'
 -import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -201,6 +206,7 @@ index 9c42d4b598..181d0fc82e 100644
 -import { delegationPrompt, useVoiceLiveConversation } from './use-voice-live-conversation'
 +import {
 +  BACKGROUND_AFTER_MS,
++  DELEGATION_PENDING_AFTER_MS,
 +  delegationPrompt,
 +  useVoiceLiveConversation,
 +  type VoiceDelegation,
@@ -209,7 +215,7 @@ index 9c42d4b598..181d0fc82e 100644
  
  // The live-voice toasts must not show machine strings — neither the wire close
  // reasons (`connection_lost`, `closed`) nor the raw `DOMException` text a denied
-@@ -15,7 +23,11 @@ import { delegationPrompt, useVoiceLiveConversation } from './use-voice-live-con
+@@ -15,7 +24,11 @@ import { delegationPrompt, useVoiceLiveConversation } from './use-voice-live-con
  // The transport is the only seam in the live hook, so the fake session records
  // the handlers it registers (tests drive the close/error paths directly) and
  // lets `start` reject with exactly what the real `getUserMedia` would throw.
@@ -222,7 +228,7 @@ index 9c42d4b598..181d0fc82e 100644
  
  vi.mock('@/lib/voice-live', async importOriginal => {
    const actual = (await importOriginal()) as Record<string, unknown>
-@@ -25,12 +37,13 @@ vi.mock('@/lib/voice-live', async importOriginal => {
+@@ -25,12 +38,13 @@ vi.mock('@/lib/voice-live', async importOriginal => {
      VoiceLiveSession: class {
        close = vi.fn()
        instruct = vi.fn()
@@ -238,7 +244,7 @@ index 9c42d4b598..181d0fc82e 100644
        }
  
        async start(): Promise<void> {
-@@ -164,3 +177,287 @@ describe('GPT-Live delegation → Hermes turn', () => {
+@@ -164,3 +178,349 @@ describe('GPT-Live delegation → Hermes turn', () => {
      expect(history.find(m => m.role === 'assistant')?.content[0]?.type).toBe('output_text')
    })
  })
@@ -314,7 +320,7 @@ index 9c42d4b598..181d0fc82e 100644
 +    ])
 +  })
 +
-+  it('hands a slow delegation to the background and speaks its result when it lands', async () => {
++  it('hands a slow delegation to the background quietly and speaks its result when it lands', async () => {
 +    const { handlers, hook, session } = await openParallel(async () => 'voice_slow')
 +
 +    await act(async () => {
@@ -340,7 +346,10 @@ index 9c42d4b598..181d0fc82e 100644
 +      vi.advanceTimersByTime(BACKGROUND_AFTER_MS)
 +    })
 +
-+    expect(session.speak).toHaveBeenCalledWith('d1', voiceTaskInterim('running browser_navigate: news.example'))
++    // The notice is quiet context: the voice already acknowledged the request itself, and
++    // spoken words here would queue in front of the result.
++    expect(session.think).toHaveBeenLastCalledWith('d1', voiceTaskInterim('running browser_navigate: news.example'))
++    expect(session.speak).not.toHaveBeenCalled()
 +    expect(voiceTaskInterim('running browser_navigate: news.example')).toMatch(/background.*browser_navigate/)
 +    expect(hook.result.current.status).toBe('listening')
 +
@@ -418,7 +427,8 @@ index 9c42d4b598..181d0fc82e 100644
 +    })
 +    act(() => handlers.onSpeakingChange?.(speaking))
 +
-+    expect(session.speak).toHaveBeenCalledWith('d1', voiceTaskInterim(null))
++    expect(session.think).toHaveBeenCalledWith('d1', voiceTaskInterim(null))
++    expect(session.speak).not.toHaveBeenCalled()
 +
 +    act(() =>
 +      stream.handleEvent({
@@ -474,10 +484,8 @@ index 9c42d4b598..181d0fc82e 100644
 +    reply = { id: 'r1', pending: false, text: 'Es ist gerade 13:04 Uhr.' }
 +    hook.rerender({ busy: false })
 +
-+    expect(session.speak.mock.calls).toEqual([
-+      ['d1', voiceTaskInterim(null)],
-+      ['d1', 'Es ist gerade 13:04 Uhr.']
-+    ])
++    expect(session.think).toHaveBeenCalledWith('d1', voiceTaskInterim(null))
++    expect(session.speak.mock.calls).toEqual([['d1', 'Es ist gerade 13:04 Uhr.']])
 +    expect(session.report.mock.calls.map(call => call[0]).filter(report => report.kind !== 'delegation')).toEqual([
 +      { delegation_id: 'd1', kind: 'background' },
 +      { chars: 24, delegation_id: 'd1', delivered: true, detail: 'turn', kind: 'result' }
@@ -525,9 +533,69 @@ index 9c42d4b598..181d0fc82e 100644
 +      started: false
 +    })
 +  })
++
++  // A delegation whose handling never finishes still gets a line, naming what it waits for, so
++  // a voice that says it cannot reach its helper is not left without a trace in the log.
++  it.each([
++    ['side turn request is never answered', 'prompt.voice unanswered', false],
++    ['chat turn submit never settles', 'chat turn submit unanswered', true]
++  ])('logs a delegation whose %s', async (_case, waiting, refused) => {
++    const never = new Promise<never>(() => undefined)
++    const onSubmit = vi.fn(() => never)
++
++    const hook = renderHook(() =>
++      useVoiceLiveConversation({
++        busy: false,
++        consumePendingResponse: vi.fn(),
++        enabled: true,
++        onDelegate: refused ? async () => ({ refused: 'not_found' }) : () => never,
++        onSubmit,
++        pendingResponse: () => null,
++        seedHistory: () => []
++      })
++    )
++
++    await act(async () => {
++      await hook.result.current.start()
++    })
++    const handlers = transport.handlers.at(-1)!
++    const session = transport.sessions.at(-1)!
++
++    await act(async () => {
++      handlers.onDelegation('d1', said('Can you see the history of our talk'))
++    })
++    act(() => {
++      vi.advanceTimersByTime(DELEGATION_PENDING_AFTER_MS)
++    })
++
++    expect(session.report.mock.calls.map(call => call[0]).filter(report => report.kind === 'delegation')).toEqual([
++      {
++        delegation_id: 'd1',
++        detail: `no outcome after ${DELEGATION_PENDING_AFTER_MS / 1000} s: ${waiting}`,
++        kind: 'delegation',
++        outcome: 'pending',
++        started: false
++      }
++    ])
++  })
++
++  it('logs no pending line for a delegation that got its outcome', async () => {
++    const { handlers, session } = await openParallel(async () => 'voice_quick')
++
++    await act(async () => {
++      handlers.onDelegation('d1', said('what time is it'))
++    })
++    act(() => {
++      vi.advanceTimersByTime(DELEGATION_PENDING_AFTER_MS)
++    })
++
++    expect(session.report.mock.calls.map(call => call[0]).filter(report => report.kind === 'delegation')).toEqual([
++      { delegation_id: 'd1', kind: 'delegation', outcome: 'side', started: true, task_id: 'voice_quick' }
++    ])
++  })
 +})
 diff --git a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts
-index 0901a8cf7f..33ebe2b8ef 100644
+index 0901a8cf7f..87f66443d1 100644
 --- a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts
 +++ b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts
 @@ -3,9 +3,15 @@ import { useCallback, useEffect, useRef, useState } from 'react'
@@ -547,18 +615,22 @@ index 0901a8cf7f..33ebe2b8ef 100644
  
  import { useComposerScope } from '../scope'
  
-@@ -17,6 +23,10 @@ const SUBMIT_SETTLE_GRACE_MS = 15_000
+@@ -17,6 +23,14 @@ const SUBMIT_SETTLE_GRACE_MS = 15_000
  /** Quiet after the last user transcript fragment before the utterance is judged
   *  as a whole ("stop" ends the chat; "stop the container" is a request). */
  const UTTERANCE_SETTLE_MS = 1_500
 +/** A side-turn delegation still running after this long goes to the background:
-+ *  the voice says so and the conversation goes on; its result is spoken when it
-+ *  lands, so a quick answer that misses this mark just follows a moment later. */
++ *  the voice learns so quietly (thinking, not commentary: it already acknowledged
++ *  the request itself, and spoken words would queue in front of the result) and
++ *  the conversation goes on; its result is spoken when it lands. */
 +export const BACKGROUND_AFTER_MS = 2_000
++/** A delegation with no outcome after this long gets a `pending` line in the
++ *  gateway log naming what it waits for; its outcome line follows when it comes. */
++export const DELEGATION_PENDING_AFTER_MS = 10_000
  
  interface PendingVoiceResponse {
    id: string
-@@ -24,6 +34,23 @@ interface PendingVoiceResponse {
+@@ -24,6 +38,23 @@ interface PendingVoiceResponse {
    text: string
  }
  
@@ -582,7 +654,7 @@ index 0901a8cf7f..33ebe2b8ef 100644
  interface VoiceLiveConversationOptions {
    busy: boolean
    enabled: boolean
-@@ -33,8 +60,14 @@ interface VoiceLiveConversationOptions {
+@@ -33,8 +64,14 @@ interface VoiceLiveConversationOptions {
    onInterrupt?: () => Promise<void> | void
    onStopWord?: () => void
    /** Submit a Hermes turn: `text` is the user's last words (the bubble and the
@@ -598,11 +670,11 @@ index 0901a8cf7f..33ebe2b8ef 100644
    pendingResponse: () => PendingVoiceResponse | null
    consumePendingResponse: () => void
    /** Text turns to seed the live model with when the session opens. */
-@@ -71,6 +104,38 @@ export function delegationPrompt(context: LiveTranscriptFragment[]): { context:
+@@ -71,6 +108,38 @@ export function delegationPrompt(context: LiveTranscriptFragment[]): { context:
    return { context: transcript, prompt: prompt || transcript.slice(-400) }
  }
  
-+/** What the voice is told when a delegation goes to the background. */
++/** What the voice is told (quietly) when a delegation goes to the background. */
 +export function voiceTaskInterim(tool: null | string): string {
 +  return `Hermes works on it in the background${tool ? `; current step: ${tool}` : ''}. The result follows when it is done.`
 +}
@@ -637,7 +709,7 @@ index 0901a8cf7f..33ebe2b8ef 100644
  /**
   * Body of the session-end toast. `connection_lost` and `closed` are our own
   * machine reasons (`lib/voice-live.ts`) and get i18n copy; so does a blank
-@@ -100,13 +165,15 @@ export function liveEndedMessage(
+@@ -100,13 +169,15 @@ export function liveEndedMessage(
   *
   * Status mapping: `listening` = session up, voice idle; `speaking` = the
   * remote track is producing audio; `thinking` = a delegation is in flight in
@@ -654,7 +726,7 @@ index 0901a8cf7f..33ebe2b8ef 100644
    onStopWord,
    onSubmit,
    pendingResponse,
-@@ -155,6 +222,13 @@ export function useVoiceLiveConversation({
+@@ -155,6 +226,13 @@ export function useVoiceLiveConversation({
    const spokenLengthRef = useRef(0)
    const spokenResponseIdRef = useRef<null | string>(null)
    const lastToolLabelRef = useRef<null | string>(null)
@@ -668,7 +740,7 @@ index 0901a8cf7f..33ebe2b8ef 100644
    const wasEnabledRef = useRef(enabled)
  
    const latest = useRef({
-@@ -162,6 +236,7 @@ export function useVoiceLiveConversation({
+@@ -162,6 +240,7 @@ export function useVoiceLiveConversation({
      beforeMicOpen,
      onFatalError,
      onInterrupt,
@@ -676,7 +748,7 @@ index 0901a8cf7f..33ebe2b8ef 100644
      onStopWord,
      onSubmit,
      pendingResponse,
-@@ -174,6 +249,7 @@ export function useVoiceLiveConversation({
+@@ -174,6 +253,7 @@ export function useVoiceLiveConversation({
      beforeMicOpen,
      onFatalError,
      onInterrupt,
@@ -684,7 +756,7 @@ index 0901a8cf7f..33ebe2b8ef 100644
      onStopWord,
      onSubmit,
      pendingResponse,
-@@ -205,13 +281,97 @@ export function useVoiceLiveConversation({
+@@ -205,13 +285,97 @@ export function useVoiceLiveConversation({
  
      if (speakingRef.current) {
        setStatus('speaking')
@@ -783,7 +855,7 @@ index 0901a8cf7f..33ebe2b8ef 100644
    const end = useCallback(async () => {
      startEpochRef.current += 1
      startingRef.current = false
-@@ -225,6 +385,7 @@ export function useVoiceLiveConversation({
+@@ -225,6 +389,7 @@ export function useVoiceLiveConversation({
      const session = sessionRef.current
      sessionRef.current = null
      setDelegation(null)
@@ -791,7 +863,7 @@ index 0901a8cf7f..33ebe2b8ef 100644
      spokenResponseIdRef.current = null
      spokenLengthRef.current = 0
      speakingRef.current = false
-@@ -232,7 +393,7 @@ export function useVoiceLiveConversation({
+@@ -232,7 +397,7 @@ export function useVoiceLiveConversation({
      setMuted(false)
      levelStore.set(0)
      setStatus('idle')
@@ -800,7 +872,7 @@ index 0901a8cf7f..33ebe2b8ef 100644
  
    const start = useCallback(async () => {
      if (sessionRef.current || startingRef.current) {
-@@ -288,6 +449,7 @@ export function useVoiceLiveConversation({
+@@ -288,6 +453,7 @@ export function useVoiceLiveConversation({
  
            sessionRef.current = null
            setDelegation(null)
@@ -808,12 +880,30 @@ index 0901a8cf7f..33ebe2b8ef 100644
            setStatus('idle')
  
            if (reason !== 'close_requested') {
-@@ -300,7 +462,19 @@ export function useVoiceLiveConversation({
+@@ -300,7 +466,38 @@ export function useVoiceLiveConversation({
            }
          },
          onDelegation: (delegationId, context) => {
-+          // Exactly one gateway log line per delegation, at its outcome.
-+          const report = (outcome: NonNullable<VoiceLiveReport['outcome']>, extra: Partial<VoiceLiveReport> = {}) =>
++          // One gateway log line per delegation at its outcome, and a `pending`
++          // one first when that outcome is late (a side turn request or chat
++          // turn submit that never answers would otherwise leave no line).
++          let waitingFor = 'its handling'
++          let outcomeLogged = false
++          const pendingTimer = window.setTimeout(() => {
++            if (!outcomeLogged) {
++              session.report({
++                delegation_id: delegationId,
++                detail: `no outcome after ${DELEGATION_PENDING_AFTER_MS / 1000} s: ${waitingFor}`,
++                kind: 'delegation',
++                outcome: 'pending',
++                started: false
++              })
++            }
++          }, DELEGATION_PENDING_AFTER_MS)
++
++          const report = (outcome: NonNullable<VoiceLiveReport['outcome']>, extra: Partial<VoiceLiveReport> = {}) => {
++            outcomeLogged = true
++            window.clearTimeout(pendingTimer)
 +            session.report({
 +              delegation_id: delegationId,
 +              kind: 'delegation',
@@ -821,6 +911,7 @@ index 0901a8cf7f..33ebe2b8ef 100644
 +              started: outcome === 'side' || outcome === 'turn',
 +              ...extra
 +            })
++          }
 +
            if (sessionRef.current !== session) {
 +            report('stale')
@@ -828,7 +919,7 @@ index 0901a8cf7f..33ebe2b8ef 100644
              return
            }
  
-@@ -308,32 +482,139 @@ export function useVoiceLiveConversation({
+@@ -308,32 +505,141 @@ export function useVoiceLiveConversation({
  
            // A spoken stop command ends the conversation instead of becoming a turn.
            if (prompt && isVoiceStopCommand(prompt)) {
@@ -864,6 +955,7 @@ index 0901a8cf7f..33ebe2b8ef 100644
 +            submittedAtRef.current = Date.now()
 +            latest.current.consumePendingResponse()
 +            refreshStatus()
++            waitingFor = 'chat turn submit unanswered'
 +            void Promise.resolve(latest.current.onSubmit(prompt, voiceContext)).then(
 +              () => report('turn', refused ? { detail: refused } : {}),
 +              error => {
@@ -892,7 +984,7 @@ index 0901a8cf7f..33ebe2b8ef 100644
 +          }
 +
 +          // Its own side turn: nothing waits behind it and it cancels nothing.
-+          // Past BACKGROUND_AFTER_MS the voice hears that it went to the
++          // Past BACKGROUND_AFTER_MS the voice learns that it went to the
 +          // background; the result is spoken for this delegation when it lands.
 +          const task: VoiceTask = {
 +            background: false,
@@ -911,7 +1003,7 @@ index 0901a8cf7f..33ebe2b8ef 100644
 +            }
 +
 +            task.background = true
-+            session.speak(delegationId, voiceTaskInterim(task.tool))
++            session.think(delegationId, voiceTaskInterim(task.tool))
 +            session.report({ delegation_id: delegationId, kind: 'background' })
 +            refreshStatus()
 +          }, BACKGROUND_AFTER_MS)
@@ -929,6 +1021,7 @@ index 0901a8cf7f..33ebe2b8ef 100644
 -          })
 +          }
 +
++          waitingFor = 'prompt.voice unanswered'
 +          void delegate(prompt, voiceContext).then(
 +            delegation => {
 +              delegatesInFlightRef.current -= 1
@@ -983,7 +1076,7 @@ index 0901a8cf7f..33ebe2b8ef 100644
          },
          onError: (message, fatal) => {
            notify({ kind: fatal ? 'error' : 'warning', message, title: voiceCopy.liveError })
-@@ -380,7 +661,7 @@ export function useVoiceLiveConversation({
+@@ -380,7 +686,7 @@ export function useVoiceLiveConversation({
        setStatus('idle')
        latest.current.onFatalError?.()
      }
@@ -992,7 +1085,7 @@ index 0901a8cf7f..33ebe2b8ef 100644
  
    // Drive the reply back into the voice: stream commentary as Hermes writes
    // it (sentence-chunked), quiet tool progress as thinking appends, and clear
-@@ -428,7 +709,7 @@ export function useVoiceLiveConversation({
+@@ -428,7 +734,7 @@ export function useVoiceLiveConversation({
            const cut = boundary > spokenLengthRef.current ? boundary + 1 : spokenLengthRef.current
  
            if (cut > spokenLengthRef.current) {
@@ -1001,7 +1094,7 @@ index 0901a8cf7f..33ebe2b8ef 100644
              spokenLengthRef.current = cut
            }
  
-@@ -436,7 +717,7 @@ export function useVoiceLiveConversation({
+@@ -436,7 +742,7 @@ export function useVoiceLiveConversation({
          }
  
          if (spoken.length > spokenLengthRef.current) {
@@ -1010,7 +1103,7 @@ index 0901a8cf7f..33ebe2b8ef 100644
            spokenLengthRef.current = spoken.length
          }
  
-@@ -456,6 +737,7 @@ export function useVoiceLiveConversation({
+@@ -456,6 +762,7 @@ export function useVoiceLiveConversation({
          // Turn settled without a speakable reply (tool-only, error, interrupted).
          if (spokenLengthRef.current === 0) {
            session.think(delegationId, 'Hermes finished that request without a spoken result.')
@@ -1099,10 +1192,46 @@ index 87545a56c5..d88c50a8fa 100644
    answers?: Record<string, unknown>
    // connection request (manage_connections MCP targets — inline approval card)
 diff --git a/apps/desktop/src/lib/voice-live.routing.test.ts b/apps/desktop/src/lib/voice-live.routing.test.ts
-index 3b0cadeb1a..ce432af9a7 100644
+index 3b0cadeb1a..39d7d2bdc8 100644
 --- a/apps/desktop/src/lib/voice-live.routing.test.ts
 +++ b/apps/desktop/src/lib/voice-live.routing.test.ts
-@@ -86,3 +86,57 @@ describe('GPT-Live owner routing', () => {
+@@ -1,4 +1,4 @@
+-import { afterEach, describe, expect, it, vi } from 'vitest'
++import { afterEach, describe, expect, it, type Mock, vi } from 'vitest'
+ 
+ import { setApiRequestConnection, setApiRequestProfile } from '@/hermes'
+ 
+@@ -28,12 +28,18 @@ function installApi() {
+   return api
+ }
+ 
+-/** Enough of RTCPeerConnection/getUserMedia for `start()` to reach the POST. */
++/** Enough of RTCPeerConnection/getUserMedia for `start()` to reach the POST, and for a close. */
+ function installWebRTC() {
+-  const channel = { addEventListener: () => undefined, readyState: 'open' as const, send: () => undefined }
++  const channel = {
++    addEventListener: () => undefined,
++    close: () => undefined,
++    readyState: 'open' as const,
++    send: () => undefined
++  }
+ 
+   const PeerConnection = class {
+     addEventListener = () => undefined
++    close = () => undefined
+     connectionState = 'new'
+     createDataChannel = () => channel
+     createOffer = async () => ({})
+@@ -46,7 +52,7 @@ function installWebRTC() {
+   Object.defineProperty(globalThis, 'RTCPeerConnection', { configurable: true, value: PeerConnection })
+   Object.defineProperty(window.navigator, 'mediaDevices', {
+     configurable: true,
+-    value: { getUserMedia: async () => ({ getAudioTracks: () => [] }) }
++    value: { getUserMedia: async () => ({ getAudioTracks: () => [], getTracks: () => [] }) }
+   })
+ }
+ 
+@@ -86,3 +92,180 @@ describe('GPT-Live owner routing', () => {
      expect(plain.priority).toBeUndefined()
    })
  })
@@ -1134,8 +1263,11 @@ index 3b0cadeb1a..ce432af9a7 100644
 +    ])
 +  })
 +
-+  it('logs each speaker’s words as one transcript line once they settle', async () => {
++  // A line is logged once its speaker is quiet, so the log's own time is when the words ended;
++  // `started_at` is when the first of them arrived (a long reply would otherwise look late).
++  it('logs each speaker’s words as one transcript line once they settle, from their first word', async () => {
 +    vi.useFakeTimers()
++    vi.setSystemTime(new Date('2026-12-06T09:42:48.000Z'))
 +    installWebRTC()
 +    const api = installApi()
 +    const session = new VoiceLiveSession(handlers, null)
@@ -1143,6 +1275,7 @@ index 3b0cadeb1a..ce432af9a7 100644
 +    const delta = (type: string, text: string) => session['handleEvent'](JSON.stringify({ delta: text, type }))
 +
 +    delta('session.input_transcript.delta', 'What time ')
++    vi.advanceTimersByTime(400)
 +    delta('session.output_transcript.delta', 'Let me ')
 +    delta('session.input_transcript.delta', 'is it  now?')
 +    vi.advanceTimersByTime(1_000)
@@ -1150,50 +1283,187 @@ index 3b0cadeb1a..ce432af9a7 100644
 +    vi.advanceTimersByTime(1_500)
 +    vi.useRealTimers()
 +
-+    const reports = api.mock.calls
-+      .map(call => call[0] as { body?: { detail?: string; kind?: string; speaker?: string }; path: string })
-+      .filter(request => request.path === '/api/audio/voice-live/event')
++    expect(liveReports(api).map(body => [body.kind, body.speaker, body.detail, body.started_at])).toEqual([
++      ['transcript', 'user', 'What time is it now?', '2026-12-06T09:42:48.000Z'],
++      ['transcript', 'voice', 'Let me check.', '2026-12-06T09:42:48.400Z']
++    ])
++  })
 +
-+    expect(reports.map(request => [request.body?.kind, request.body?.speaker, request.body?.detail])).toEqual([
-+      ['transcript', 'user', 'What time is it now?'],
-+      ['transcript', 'voice', 'Let me check.']
++  it('logs each server event type it does not handle, once per type and session', async () => {
++    installWebRTC()
++    const api = installApi()
++    const session = new VoiceLiveSession(handlers, null)
++    await session.start([])
++    const event = (body: Record<string, unknown>) => session['handleEvent'](JSON.stringify(body))
++
++    event({ type: 'session.usage.updated', usage: { seconds: 12 } })
++    event({ type: 'session.usage.updated', usage: { seconds: 15 } })
++    event({ code: 'data_channel_permissions', message: 'restricted', type: 'info' })
++    event({ code: 'something_else', message: 'other notice', type: 'info' })
++    event({ type: 'session.paused' })
++    // Handled types stay out of it.
++    event({ delta: 'Hi', type: 'session.output_transcript.delta' })
++    session['handleEvent']('not json')
++    session['handleEvent']('{also not json')
++
++    const second = new VoiceLiveSession(handlers, null)
++    await second.start([])
++    second['handleEvent'](JSON.stringify({ type: 'session.usage.updated', usage: { seconds: 1 } }))
++
++    expect(liveReports(api).map(body => [body.kind, body.detail])).toEqual([
++      ['event', 'session.usage.updated: {"type":"session.usage.updated","usage":{"seconds":12}}'],
++      [
++        'event',
++        'info data_channel_permissions: {"code":"data_channel_permissions","message":"restricted","type":"info"}'
++      ],
++      ['event', 'info something_else: {"code":"something_else","message":"other notice","type":"info"}'],
++      ['event', 'session.paused: {"type":"session.paused"}'],
++      ['error', 'unparseable data-channel message: not json'],
++      ['event', 'session.usage.updated: {"type":"session.usage.updated","usage":{"seconds":1}}']
++    ])
++  })
++
++  it('names the delegation and append a Live error refers to', async () => {
++    installWebRTC()
++    const api = installApi()
++    const session = new VoiceLiveSession(handlers, null)
++    await session.start([])
++
++    session.speak('item_7', 'It is noon.')
++    session.think(null, 'The user is on the mail page.')
++    session['handleEvent'](
++      JSON.stringify({
++        error: { client_event_id: 'say_1', code: 'unknown_delegation', message: 'no such delegation' },
++        type: 'error'
++      })
++    )
++    session['handleEvent'](
++      JSON.stringify({ error: { client_event_id: 'think_2', code: null, message: 'too long' }, type: 'error' })
++    )
++
++    expect(liveReports(api).map(body => [body.kind, body.detail])).toEqual([
++      ['error', 'unknown_delegation: no such delegation (commentary for item_7, say_1)'],
++      ['error', 'too long (thinking for the session, think_2)']
++    ])
++  })
++
++  // The acknowledgment arrives when the added context reaches the model's timeline: the time
++  // between the result handed over and the voice able to speak it.
++  it('logs when a result reached the model', async () => {
++    vi.useFakeTimers()
++    installWebRTC()
++    const api = installApi()
++    const session = new VoiceLiveSession(handlers, null)
++    await session.start([])
++
++    session.think('item_7', 'Hermes works on it in the background.')
++    session.speak('item_7', 'It is noon.')
++    vi.advanceTimersByTime(2_500)
++    session['handleEvent'](
++      JSON.stringify({
++        client_event_id: 'think_1',
++        end_ms: 40_100,
++        start_ms: 40_000,
++        type: 'session.thinking.appended'
++      })
++    )
++    vi.advanceTimersByTime(18_000)
++    session['handleEvent'](
++      JSON.stringify({
++        client_event_id: 'say_2',
++        end_ms: 61_200,
++        start_ms: 60_400,
++        type: 'session.commentary.appended'
++      })
++    )
++    vi.useRealTimers()
++
++    expect(liveReports(api).map(body => [body.kind, body.delegation_id, body.detail])).toEqual([
++      ['ack', 'item_7', 'commentary reached the model 20.5 s after it was sent (timeline 60400-61200 ms)']
++    ])
++  })
++
++  it('logs a close this app asked for', async () => {
++    installWebRTC()
++    const api = installApi()
++    const session = new VoiceLiveSession(handlers, null)
++    await session.start([])
++
++    session.close()
++    session['handleEvent'](JSON.stringify({ reason: 'close_requested', type: 'session.closed' }))
++
++    expect(liveReports(api).map(body => [body.kind, body.detail])).toEqual([
++      ['event', 'session closed: close_requested']
 +    ])
 +  })
 +})
++
++interface ReportBody {
++  delegation_id?: string
++  detail?: string
++  kind?: string
++  speaker?: string
++  started_at?: string
++}
++
++function liveReports(api: Mock): ReportBody[] {
++  return api.mock.calls
++    .map(call => call[0] as { body?: ReportBody; path: string })
++    .filter(request => request.path === '/api/audio/voice-live/event')
++    .map(request => request.body ?? {})
++}
 diff --git a/apps/desktop/src/lib/voice-live.ts b/apps/desktop/src/lib/voice-live.ts
-index 6bd94066c8..7ba043919b 100644
+index 6bd94066c8..738137016b 100644
 --- a/apps/desktop/src/lib/voice-live.ts
 +++ b/apps/desktop/src/lib/voice-live.ts
-@@ -56,6 +56,28 @@ export interface LiveTranscriptFragment {
+@@ -43,7 +43,9 @@ interface LiveServerEvent {
+   start_ms?: number
+   end_ms?: number
+   delegation?: { id: string; type: string; target: string }
+-  error?: { type?: string; code?: null | string; message?: string; client_event_id?: string }
++  error?: { type?: string; code?: null | string; message?: string; client_event_id?: string; param?: string }
++  /** `info`: the notice's code. */
++  code?: string
+   usage?: { seconds?: number }
+   reason?: string
+   session?: { id: string }
+@@ -56,6 +58,35 @@ export interface LiveTranscriptFragment {
    endMs: number
  }
  
 +/** One line in the gateway log (`POST /api/audio/voice-live/event`): every
 + *  delegation with what became of it, every Live data-channel error, every
-+ *  settled transcript of the call, every result handed to the voice and every
-+ *  background notice, so a stalled call can be told apart from a delegation or
-+ *  result the renderer dropped, or one the voice did not speak. */
++ *  settled transcript of the call, every result handed to the voice and when it
++ *  reached the model, every background notice and every server event type the
++ *  session does not handle, so a stalled call can be told apart from a
++ *  delegation or result the renderer dropped, or one the voice did not speak. */
 +export interface VoiceLiveReport {
-+  kind: 'background' | 'delegation' | 'error' | 'progress' | 'result' | 'transcript'
++  kind: 'ack' | 'background' | 'delegation' | 'error' | 'event' | 'progress' | 'result' | 'transcript'
 +  delegation_id?: string
 +  /** delegation: `side` (own side turn), `turn` (chat turn), `stop` (stop
-+   *  phrase), `stale` (a superseded session), `failed`. */
-+  outcome?: 'failed' | 'side' | 'stale' | 'stop' | 'turn'
++   *  phrase), `stale` (a superseded session), `failed`, or `pending` (no outcome
++   *  yet after DELEGATION_PENDING_AFTER_MS; its outcome follows when it comes). */
++  outcome?: 'failed' | 'pending' | 'side' | 'stale' | 'stop' | 'turn'
 +  started?: boolean
 +  task_id?: string
 +  /** error: the message; transcript: the text; progress: the step; result: where it came from
-+   *  (`closed`, `unknown task <id>` when the call no longer holds it). */
++   *  (`closed`, `unknown task <id>` when the call no longer holds it); ack: how long a result
++   *  took to reach the model; event: the event's type and body. */
 +  detail?: string
 +  speaker?: 'user' | 'voice'
++  /** transcript: when the line's first words arrived (it is logged once they settle). */
++  started_at?: string
 +  /** result: every chunk went out on the data channel. */
 +  delivered?: boolean
 +  chars?: number
 +}
 +
++type AppendKind = 'commentary' | 'instructions' | 'thinking'
++
  export interface VoiceLiveHandlers {
    /** GPT-Live asked the backend (Hermes) for help. `context` is the recent
     *  transcript window, newest last — the delegation itself carries no text. */
-@@ -77,6 +99,8 @@ const APPEND_CHAR_LIMIT = 1_400
+@@ -77,6 +108,8 @@ const APPEND_CHAR_LIMIT = 1_400
  // How much conversation the backend receives per delegation.
  const CONTEXT_WINDOW_MS = 5 * 60_000
  const CONTEXT_MAX_FRAGMENTS = 80
@@ -1202,43 +1472,129 @@ index 6bd94066c8..7ba043919b 100644
  
  export async function fetchVoiceLiveStatus(): Promise<null | VoiceLiveStatus> {
    try {
-@@ -226,6 +250,9 @@ export class VoiceLiveSession {
+@@ -226,6 +259,14 @@ export class VoiceLiveSession {
    private started = false
    private eventCounter = 0
    private transcript: LiveTranscriptFragment[] = []
 +  // Each speaker's words since their last settle, logged as one transcript line.
 +  private said = { assistant: '', user: '' }
++  private saidSince: { assistant?: string; user?: string } = {}
 +  private saidTimers: { assistant?: number; user?: number } = {}
++  // Context appends sent and not yet acknowledged, by event id: an ack or error names its own.
++  private appends = new Map<string, { delegationId: null | string; kind: AppendKind; sentAt: number }>()
++  // Server event types (an `info` with its code) this session logged as not handled.
++  private unhandled = new Set<string>()
    private speakingProbe: null | number = null
    private analyser: null | AnalyserNode = null
    private audioContext: null | AudioContext = null
-@@ -415,6 +442,10 @@ export class VoiceLiveSession {
+@@ -262,6 +303,39 @@ export class VoiceLiveSession {
+     return true
+   }
+ 
++  /** One `session.<kind>.append`, remembered until its acknowledgment or error arrives. */
++  private append(kind: AppendKind, delegationId: null | string, content: string, prefix: string): boolean {
++    const eventId = this.nextEventId(prefix)
++    const sent = this.send({ content, delegation_id: delegationId, event_id: eventId, type: `session.${kind}.append` })
++
++    if (sent) {
++      this.appends.set(eventId, { delegationId, kind, sentAt: Date.now() })
++    }
++
++    return sent
++  }
++
++  /** The append an ack or error refers to, forgotten once claimed. */
++  private claimAppend(clientEventId: string | undefined) {
++    const sent = clientEventId ? this.appends.get(clientEventId) : undefined
++
++    if (clientEventId) {
++      this.appends.delete(clientEventId)
++    }
++
++    return sent
++  }
++
++  /** One `event` line per server event type (and `info` code) per session. */
++  private reportUnhandled(event: LiveServerEvent): void {
++    const key = event.code ? `${event.type} ${event.code}` : event.type
++
++    if (!this.unhandled.has(key)) {
++      this.unhandled.add(key)
++      this.report({ detail: `${key}: ${JSON.stringify(event)}`, kind: 'event' })
++    }
++  }
++
+   /** Recent conversation, oldest first, bounded by time and count. */
+   contextWindow(): LiveTranscriptFragment[] {
+     const last = this.transcript.at(-1)
+@@ -390,6 +464,11 @@ export class VoiceLiveSession {
+     try {
+       event = JSON.parse(raw) as LiveServerEvent
+     } catch {
++      if (!this.unhandled.has('unparseable')) {
++        this.unhandled.add('unparseable')
++        this.report({ detail: `unparseable data-channel message: ${raw.slice(0, 200)}`, kind: 'error' })
++      }
++
+       return
+     }
+ 
+@@ -415,6 +494,15 @@ export class VoiceLiveSession {
            this.transcript.splice(0, this.transcript.length - 1_500)
          }
  
 +        const { speaker } = fragment
++
++        if (!this.said[speaker]) {
++          this.saidSince[speaker] = new Date().toISOString()
++        }
++
 +        this.said[speaker] += fragment.text
 +        window.clearTimeout(this.saidTimers[speaker])
 +        this.saidTimers[speaker] = window.setTimeout(() => this.reportSaid(speaker), TRANSCRIPT_SETTLE_MS)
          this.handlers.onTranscript?.(fragment)
  
          return
-@@ -426,6 +457,8 @@ export class VoiceLiveSession {
+@@ -426,6 +514,28 @@ export class VoiceLiveSession {
          if (id) {
            this.activeDelegationId = id
            this.handlers.onDelegation(id, this.contextWindow())
 +        } else {
 +          this.report({ detail: 'session.delegation.created without a delegation id', kind: 'error' })
++        }
++
++        return
++      }
++
++      case 'session.commentary.appended':
++      case 'session.thinking.appended':
++      case 'session.instructions.appended': {
++        // When a result reached the model's timeline: the voice could not speak it earlier.
++        const sent = this.claimAppend(event.client_event_id)
++
++        if (sent?.kind === 'commentary') {
++          const timeline =
++            event.start_ms != null && event.end_ms != null ? ` (timeline ${event.start_ms}-${event.end_ms} ms)` : ''
++
++          this.report({
++            ...(sent.delegationId && { delegation_id: sent.delegationId }),
++            detail: `commentary reached the model ${((Date.now() - sent.sentAt) / 1000).toFixed(1)} s after it was sent${timeline}`,
++            kind: 'ack'
++          })
          }
  
          return
-@@ -433,13 +466,16 @@ export class VoiceLiveSession {
+@@ -433,13 +543,20 @@ export class VoiceLiveSession {
  
        case 'error': {
          const code = event.error?.code ?? ''
 +        const message = event.error?.message ?? 'GPT-Live error'
++        const clientEventId = event.error?.client_event_id ?? event.client_event_id
++        const sent = this.claimAppend(clientEventId)
++        const about = sent ? `${sent.kind} for ${sent.delegationId ?? 'the session'}, ` : ''
++        const refersTo = clientEventId ? ` (${about}${clientEventId})` : ''
 +
-+        this.report({ detail: code ? `${code}: ${message}` : message, kind: 'error' })
++        this.report({ detail: `${code ? `${code}: ` : ''}${message}${refersTo}`, kind: 'error' })
  
          // Late appends after our own close are expected noise.
          if (code === 'context_injection_incomplete') {
@@ -1250,7 +1606,13 @@ index 6bd94066c8..7ba043919b 100644
  
          return
        }
-@@ -454,6 +490,28 @@ export class VoiceLiveSession {
+@@ -450,34 +567,54 @@ export class VoiceLiveSession {
+         return
+ 
+       default:
++        this.reportUnhandled(event)
++
+         return
      }
    }
  
@@ -1272,14 +1634,27 @@ index 6bd94066c8..7ba043919b 100644
 +    this.said[speaker] = ''
 +
 +    if (text) {
-+      this.report({ detail: text, kind: 'transcript', speaker: speaker === 'user' ? 'user' : 'voice' })
++      this.report({
++        detail: text,
++        kind: 'transcript',
++        speaker: speaker === 'user' ? 'user' : 'voice',
++        started_at: this.saidSince[speaker]
++      })
 +    }
 +  }
 +
    /** Quiet progress for the live model ("Hermes is running the tests…"). */
    think(delegationId: null | string, content: string): void {
      const text = content.replace(/\s+/g, ' ').trim().slice(0, APPEND_CHAR_LIMIT)
-@@ -468,16 +526,22 @@ export class VoiceLiveSession {
+ 
+     if (text) {
+-      this.send({
+-        content: text,
+-        delegation_id: delegationId,
+-        event_id: this.nextEventId('think'),
+-        type: 'session.thinking.append'
+-      })
++      this.append('thinking', delegationId, text, 'think')
      }
    }
  
@@ -1298,30 +1673,33 @@ index 6bd94066c8..7ba043919b 100644
 +  speak(delegationId: null | string, content: string): boolean {
 +    const chunks = chunkForCommentary(content)
 +
-+    return (
-+      chunks.length > 0 &&
-+      chunks.every(chunk =>
-+        this.send({
-+          content: chunk,
-+          delegation_id: delegationId,
-+          event_id: this.nextEventId('say'),
-+          type: 'session.commentary.append'
-+        })
-+      )
-+    )
++    return chunks.length > 0 && chunks.every(chunk => this.append('commentary', delegationId, chunk, 'say'))
    }
  
    /** Steer the live persona mid-conversation (session-wide). */
-@@ -526,6 +590,12 @@ export class VoiceLiveSession {
+@@ -485,12 +622,7 @@ export class VoiceLiveSession {
+     const text = content.trim().slice(0, APPEND_CHAR_LIMIT)
+ 
+     if (text) {
+-      this.send({
+-        content: text,
+-        delegation_id: null,
+-        event_id: this.nextEventId('instr'),
+-        type: 'session.instructions.append'
+-      })
++      this.append('instructions', null, text, 'instr')
+     }
+   }
+ 
+@@ -526,6 +658,11 @@ export class VoiceLiveSession {
      }
  
      this.finalized = true
 +    this.reportSaid('user')
 +    this.reportSaid('assistant')
 +
-+    if (reason !== 'close_requested') {
-+      this.report({ detail: `session closed: ${reason}`, kind: 'error' })
-+    }
++    // A close this app asked for (the call was ended here) is logged too, apart from failures.
++    this.report({ detail: `session closed: ${reason}`, kind: reason === 'close_requested' ? 'event' : 'error' })
  
      if (this.closeTimer) {
        window.clearTimeout(this.closeTimer)
@@ -1552,26 +1930,30 @@ index 412dbe0870..5309b9dd82 100644
      """``/btw <question>``: a side question over a snapshot of the conversation
      (``agent/side_question.py``); the live history, FIFO and prompt cache stay untouched."""
 diff --git a/hermes_cli/web_models.py b/hermes_cli/web_models.py
-index 7c9e76e03e..97d050a513 100644
+index 7c9e76e03e..84a21d1cd6 100644
 --- a/hermes_cli/web_models.py
 +++ b/hermes_cli/web_models.py
-@@ -256,6 +256,24 @@ class VoiceLiveSessionRequest(BaseModel):
+@@ -256,6 +256,28 @@ class VoiceLiveSessionRequest(BaseModel):
      sdp: str
      history: Optional[list[dict[str, Any]]] = None
  
 +class VoiceLiveEventRequest(BaseModel):
 +    """POST /api/audio/voice-live/event: one GPT-Live delegation and what the renderer made of it
-+    (``started``: a side turn or chat turn was started), one Live data-channel error, one settled
-+    transcript of the call (``speaker``, the text in ``detail``), one progress step (``detail``) or
-+    result handed to the voice (``delivered``: sent on the data channel, ``detail`` its source or
-+    ``closed``/``unknown …`` when the call no longer holds it, ``chars``), or one background notice."""
-+    kind: Literal["delegation", "error", "transcript", "progress", "result", "background"]
++    (``started``: a side turn or chat turn was started; ``pending``: no outcome yet, ``detail`` says
++    what it waits for), one Live data-channel error, one settled transcript of the call
++    (``speaker``, the text in ``detail``, ``started_at`` its first words), one progress step
++    (``detail``) or result handed to the voice (``delivered``: sent on the data channel, ``detail``
++    its source or ``closed``/``unknown …`` when the call no longer holds it, ``chars``), when a result
++    reached the model (``ack``), one background notice, or one server event type the renderer does
++    not handle (``event``)."""
++    kind: Literal["delegation", "error", "transcript", "progress", "result", "background", "ack", "event"]
 +    delegation_id: Optional[str] = None
-+    outcome: Optional[Literal["side", "turn", "stop", "stale", "failed"]] = None
++    outcome: Optional[Literal["side", "turn", "stop", "stale", "failed", "pending"]] = None
 +    started: Optional[bool] = None
 +    task_id: Optional[str] = None
 +    detail: Optional[str] = None
 +    speaker: Optional[Literal["user", "voice"]] = None
++    started_at: Optional[str] = None  # transcript: the renderer's clock at its first words
 +    delivered: Optional[bool] = None
 +    chars: Optional[int] = None
 +    session_id: Optional[str] = None  # the Live session
@@ -1581,7 +1963,7 @@ index 7c9e76e03e..97d050a513 100644
      """POST /api/audio/tts-lease: ``lease`` names the toggle/surface holding the lease
      (``desktop:read-aloud``, ``desktop:conversation``); ``active`` True acquires + warms, False releases."""
 diff --git a/hermes_cli/web_routers/audio.py b/hermes_cli/web_routers/audio.py
-index 0a5182c91d..9fd45b6bb1 100644
+index 0a5182c91d..c5362c8556 100644
 --- a/hermes_cli/web_routers/audio.py
 +++ b/hermes_cli/web_routers/audio.py
 @@ -30,6 +30,7 @@ from hermes_cli.web_models import (
@@ -1592,16 +1974,18 @@ index 0a5182c91d..9fd45b6bb1 100644
      VoiceLiveSessionRequest,
  )
  from typing import Any, Dict, Optional
-@@ -213,6 +214,36 @@ async def create_voice_live_session(payload: VoiceLiveSessionRequest, profile: O
+@@ -213,6 +214,44 @@ async def create_voice_live_session(payload: VoiceLiveSessionRequest, profile: O
      return {"ok": True, **result}
  
  
 +@router.post("/api/audio/voice-live/event")
 +async def report_voice_live_event(payload: VoiceLiveEventRequest):
-+    """One log line per GPT-Live delegation (id, renderer time, whether a turn was started), per
-+    Live data-channel error, per settled transcript of the call, per progress step and result the
-+    renderer handed to the voice and per background notice, so a stalled call shows whether GPT-Live
-+    stopped delegating, the renderer dropped a delegation or its result, or the voice did not speak it."""
++    """One log line per GPT-Live delegation (id, renderer time, whether a turn was started, or that
++    it has no outcome yet), per Live data-channel error, per settled transcript of the call (with
++    when its first words arrived), per progress step and result the renderer handed to the voice,
++    per result that reached the model, per background notice and per server event type the renderer
++    does not handle, so a stalled call shows whether GPT-Live stopped delegating, the renderer dropped
++    a delegation or its result, or the voice did not speak it."""
 +    def clip(value):
 +        return " ".join(str(value or "-").split())[:300]
 +
@@ -1611,8 +1995,8 @@ index 0a5182c91d..9fd45b6bb1 100644
 +                  "yes" if payload.started else "no", clip(payload.outcome), clip(payload.task_id),
 +                  clip(payload.detail))
 +    elif payload.kind == "transcript":
-+        _log.info("GPT-Live transcript %s %s: %s", clip(payload.session_id), clip(payload.speaker),
-+                  clip(payload.detail))
++        _log.info("GPT-Live transcript %s %s from=%s: %s", clip(payload.session_id), clip(payload.speaker),
++                  clip(payload.started_at), clip(payload.detail))
 +    elif payload.kind == "result":
 +        _log.info("GPT-Live result %s delivered=%s reason=%s chars=%d", clip(payload.delegation_id),
 +                  "yes" if payload.delivered else "no", clip(payload.detail), payload.chars or 0)
@@ -1620,6 +2004,12 @@ index 0a5182c91d..9fd45b6bb1 100644
 +        _log.info("GPT-Live background %s", clip(payload.delegation_id))
 +    elif payload.kind == "progress":
 +        _log.info("GPT-Live progress %s %s", clip(payload.delegation_id), clip(payload.detail))
++    elif payload.kind == "ack":
++        _log.info("GPT-Live ack %s at=%s session=%s: %s", clip(payload.delegation_id), clip(payload.at),
++                  clip(payload.session_id), clip(payload.detail))
++    elif payload.kind == "event":
++        _log.info("GPT-Live event at=%s session=%s: %s", clip(payload.at), clip(payload.session_id),
++                  clip(payload.detail))
 +    else:
 +        _log.warning("GPT-Live error at=%s session=%s: %s", clip(payload.at), clip(payload.session_id),
 +                     clip(payload.detail))
@@ -1967,10 +2357,10 @@ index 0000000000..94109e4030
 +})
 diff --git a/tests/hermes_cli/test_voice_live_event_log.py b/tests/hermes_cli/test_voice_live_event_log.py
 new file mode 100644
-index 0000000000..4fa8a90b94
+index 0000000000..bfdd4c313f
 --- /dev/null
 +++ b/tests/hermes_cli/test_voice_live_event_log.py
-@@ -0,0 +1,75 @@
+@@ -0,0 +1,97 @@
 +"""``POST /api/audio/voice-live/event``: the renderer reports every GPT-Live delegation and every
 +Live data-channel error, and the gateway logs one line each, so a stalled call can be told apart:
 +GPT-Live stopped delegating (no line) or the renderer dropped the delegation (``started=no``)."""
@@ -2019,7 +2409,8 @@ index 0000000000..4fa8a90b94
 +
 +def test_transcripts_results_and_background_notices_get_one_line_each(client, caplog):
 +    caplog.set_level(logging.INFO, logger="hermes_cli.web_server")
-+    _post(client, {"kind": "transcript", "speaker": "user", "detail": "What time\nis it now", "session_id": "live_1"})
++    _post(client, {"kind": "transcript", "speaker": "user", "detail": "What time\nis it now", "session_id": "live_1",
++                   "started_at": "2026-12-06T09:42:48.000Z"})
 +    _post(client, {"kind": "background", "delegation_id": "item_A", "session_id": "live_1"})
 +    _post(client, {"kind": "progress", "delegation_id": "item_A", "detail": "running terminal: sleep 60",
 +                   "session_id": "live_1"})
@@ -2031,13 +2422,34 @@ index 0000000000..4fa8a90b94
 +
 +    lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("GPT-Live ")]
 +    assert lines == [
-+        "GPT-Live transcript live_1 user: What time is it now",
++        "GPT-Live transcript live_1 user from=2026-12-06T09:42:48.000Z: What time is it now",
 +        "GPT-Live background item_A",
 +        "GPT-Live progress item_A running terminal: sleep 60",
 +        "GPT-Live result item_A delivered=yes reason=side chars=49",
 +        "GPT-Live result item_B delivered=no reason=turn chars=12",
 +        "GPT-Live result item_C delivered=no reason=closed chars=121",
-+        "GPT-Live transcript live_1 voice: " + "x" * 300,
++        "GPT-Live transcript live_1 voice from=-: " + "x" * 300,
++    ]
++
++
++def test_pending_delegations_acks_and_unhandled_events_get_one_line_each(client, caplog):
++    caplog.set_level(logging.INFO, logger="hermes_cli.web_server")
++    _post(client, {"kind": "delegation", "delegation_id": "item_A", "outcome": "pending", "started": False,
++                   "detail": "no outcome after 10 s: prompt.voice unanswered", "session_id": "live_1",
++                   "at": "2026-12-06T09:42:33.000Z"})
++    _post(client, {"kind": "ack", "delegation_id": "item_A", "session_id": "live_1",
++                   "detail": "commentary reached the model 20.5 s after it was sent (timeline 60400-61200 ms)",
++                   "at": "2026-12-06T09:43:13.000Z"})
++    _post(client, {"kind": "event", "session_id": "live_1", "detail": "session.paused: {\"type\":\"session.paused\"}",
++                   "at": "2026-12-06T09:43:14.000Z"})
++
++    lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("GPT-Live ")]
++    assert lines == [
++        "GPT-Live delegation item_A at=2026-12-06T09:42:33.000Z session=live_1 started=no outcome=pending task=- "
++        "detail=no outcome after 10 s: prompt.voice unanswered",
++        "GPT-Live ack item_A at=2026-12-06T09:43:13.000Z session=live_1: commentary reached the model 20.5 s after "
++        "it was sent (timeline 60400-61200 ms)",
++        "GPT-Live event at=2026-12-06T09:43:14.000Z session=live_1: session.paused: {\"type\":\"session.paused\"}",
 +    ]
 +
 +
