@@ -80,6 +80,9 @@ in
             # bot) match the one-to-one rules: sound, and with it a Web
             # Push to the phone; not upstream yet
             ./push-member-count.patch
+            # "Copy text" in the message menu (Share only copies a link);
+            # not upstream yet
+            ./web-copy-text.patch
           ];
         })
       );
