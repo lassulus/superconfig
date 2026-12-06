@@ -27,7 +27,6 @@
     ./slopulus-voice.nix
     ./hermes-webapp.nix
     # Helios voting (vote.lassul.us)
-    ../../configs/services/helios/host.nix
     ./backup.nix
   ];
 

@@ -1,6 +1,8 @@
-# Helios (common.nix) on the host, for the proxy only. Mail goes out
-# through the proxy's Stalwart, which relays for this host's retiolum
-# address (configs/stalwart: relayHosts) and signs mail from lassul.us.
+# Helios (pkgs/helios-server) for the NixOS SC election 2026 at
+# vote.lassul.us: voters log in with GitHub and are matched against the
+# election's voter list, which helios-voters builds from the eligible voter
+# list at upload time. Runs on the machine with the public name, listening
+# on localhost only; mail goes out through the local Stalwart.
 {
   config,
   pkgs,
@@ -8,10 +10,11 @@
   ...
 }:
 let
-  common = import ./common.nix;
+  domain = "vote.lassul.us";
+  # read by helios-voters when run; only the githubId column is used
+  votersUrl = "https://raw.githubusercontent.com/NixOS/SC-election-2026/main/eligible.csv";
   vars = config.clan.core.vars.generators;
   port = toString config.lass.servicePorts.helios;
-  proxyNets = self.inputs.kartei.hosts.${common.proxy}.nets;
   voters = pkgs.writers.writePython3Bin "helios-voters-csv" {
     libraries = with pkgs.python3Packages; [
       pyjwt
@@ -24,15 +27,16 @@ in
   imports = [
     (import ./server.nix {
       package = self.packages.${pkgs.stdenv.hostPlatform.system}.helios-server;
-      url = "https://${common.domain}";
-      listen = "0.0.0.0:${port}";
-      inherit (common) admins;
+      url = "https://${domain}";
+      listen = "127.0.0.1:${port}";
+      # GitHub logins that may create elections (and administer all of them)
+      admins = [ "Lassulus" ];
       environmentFiles = [
         vars.helios-secret.files.env.path
         vars.helios-github.files.env.path
       ];
       environment = {
-        EMAIL_HOST = proxyNets.retiolum.ip6.addr;
+        EMAIL_HOST = "localhost";
         EMAIL_PORT = "25";
         DEFAULT_FROM_EMAIL = "vote@lassul.us";
         DEFAULT_FROM_NAME = "Helios";
@@ -43,7 +47,7 @@ in
     })
   ];
 
-  lass.ports.${toString common.port} = "helios";
+  lass.ports."9132" = "helios";
 
   clan.core.vars.generators.helios-secret = {
     files.env = { };
@@ -55,7 +59,7 @@ in
       } > "$out"/env
     '';
   };
-  # The GitHub App (common.nix), registered by hand with the callback
+  # The GitHub App, registered by hand with the callback
   # https://<domain>/auth/after/: Helios' login.
   clan.core.vars.generators.helios-github = {
     prompts.client-id.description = "Client ID of the GitHub App of Helios";
@@ -92,18 +96,25 @@ in
       GITHUB_APP_ID=$(cat ${vars.helios-github-app.files.app-id.path})
       export GITHUB_APP_ID
       export GITHUB_APP_KEY_FILE=${vars.helios-github-app.files.private-key.path}
-      exec ${voters}/bin/helios-voters-csv "''${1:-${common.votersUrl}}"
+      exec ${voters}/bin/helios-voters-csv "''${1:-${votersUrl}}"
     '')
   ];
+
+  services.nginx.virtualHosts.${domain} = {
+    enableACME = true;
+    forceSSL = true;
+    locations."/" = {
+      proxyPass = "http://127.0.0.1:${port}";
+      recommendedProxySettings = true;
+      # voter files
+      extraConfig = "client_max_body_size 10m;";
+    };
+  };
 
   # elections, voters, votes and keys are all in the database
   lass.backup.state.helios.preBackup = ''
     mkdir -p /var/backup/postgresql
     ${pkgs.sudo}/bin/sudo -u postgres ${config.services.postgresql.package}/bin/pg_dump \
       helios | ${pkgs.gzip}/bin/gzip > /var/backup/postgresql/helios.sql.gz
-  '';
-
-  networking.firewall.extraInputRules = ''
-    iifname "retiolum" ip saddr ${proxyNets.retiolum.ip4.addr} tcp dport ${port} accept
   '';
 }

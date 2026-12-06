@@ -109,7 +109,7 @@
     ../../configs/services/gomuks/proxy.nix
 
     # Helios voting on coaxmetal (vote.lassul.us)
-    ../../configs/services/helios/proxy.nix
+    ../../configs/services/helios
 
     # synced 24/7 channel (glotz.lassul.us)
     ../../configs/tv.nix
