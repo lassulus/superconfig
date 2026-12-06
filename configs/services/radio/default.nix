@@ -263,7 +263,6 @@ in
   services.syncthing.settings.folders."/home/lass/tmp/the_playlist" = {
     path = lib.mkForce "/var/music/the_playlist";
     devices = [
-      "mors"
       "radio"
     ];
   };

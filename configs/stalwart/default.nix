@@ -50,7 +50,6 @@ in
         "ignavia"
         "coaxmetal"
         "green"
-        "mors"
       ];
       credentials = {
         tls-cert = "${certDir}/fullchain.pem";

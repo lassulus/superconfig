@@ -247,7 +247,7 @@ pkgs.testers.runNixOSTest {
           s.login(*{login!r})
       else:
           # a relay host's MTA may say a short name
-          s = smtplib.SMTP("127.0.0.1", {port}, local_hostname="mors")
+          s = smtplib.SMTP("127.0.0.1", {port}, local_hostname="coaxmetal")
       s.send_message(msg, from_addr={sender!r}, to_addrs={rcpts!r})
       s.quit()
       """)
@@ -294,8 +294,8 @@ pkgs.testers.runNixOSTest {
       with subtest("relay from localhost, catch-all, rewritten domain, copies, lists"):
           smtp(25, "book@${domain}", ["alice@${domain}"], "direct")
           smtp(25, "book@${domain}", ["nobody@${domain}"], "catch-all")
-          smtp(25, "cron@mors.r", ["root@box.r"], "rewritten")
-          smtp(25, "cron@mors.r", ["slop@${domain}"], "copy")
+          smtp(25, "cron@coaxmetal.r", ["root@box.r"], "rewritten")
+          smtp(25, "cron@coaxmetal.r", ["slop@${domain}"], "copy")
           smtp(25, "someone@${domain}", ["team@${domain}"], "list")
           retry(lambda _: count("alice@${domain}", alice) >= 5)
           assert count("alice@${domain}", alice) == 5
@@ -371,7 +371,7 @@ pkgs.testers.runNixOSTest {
       import smtplib, time
       started = time.time()
       for i in range(35):
-          with smtplib.SMTP("127.0.0.1", 25, local_hostname="mors") as s:
+          with smtplib.SMTP("127.0.0.1", 25, local_hostname="coaxmetal") as s:
               # raises on any 4xx/5xx
               s.sendmail("news@lists.example.net", ["alice@${domain}"],
                   f"From: news@lists.example.net\\r\\nTo: alice@${domain}\\r\\nSubject: bulk {i}\\r\\n"

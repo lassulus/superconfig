@@ -137,10 +137,6 @@
               "laptop"
               "focus"
             ];
-            mors.tags = [
-              "laptop"
-              "focus"
-            ];
             aergia.tags = [
               "laptop"
               "focus"

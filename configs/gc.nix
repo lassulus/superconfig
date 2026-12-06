@@ -6,7 +6,6 @@
         lib.elem config.networking.hostName [
           "aergia"
           "ignavia"
-          "mors"
           "coaxmetal"
         ]
         || config.boot.isContainer

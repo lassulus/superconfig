@@ -8,17 +8,14 @@ let
 
   shares = {
     "/home/lass/sync" = [
-      "mors"
       "green"
       "coaxmetal"
       "ignavia"
     ]; # TODO add aergia
     "/home/lass/tmp/the_playlist" = [
-      "mors"
       "radio"
     ];
     "/home/lass/decsync" = [
-      "mors"
       "green"
       "massulus"
       "massulus2"
