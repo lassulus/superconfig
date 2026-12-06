@@ -317,8 +317,12 @@ in
   # The daemon only starts once paired:
   #   sudo -u hermes phonetpm pair <endpoint id>
   #   systemctl --user -M hermes@ start phonetpm
-  # %U is the hermes uid, so this is the user manager's %t/phonetpm/agent.sock.
-  systemd.services.hermes-agent.environment.SSH_AUTH_SOCK = "/run/user/%U/phonetpm/agent.sock";
+  # The hermes user manager's %t/phonetpm/agent.sock. Not %U: in a system
+  # unit that is the manager's uid (0), so every tool got /run/user/0/... and
+  # ssh never reached the agent. The uid is pinned to the one hermes has.
+  users.users.hermes.uid = 982;
+  systemd.services.hermes-agent.environment.SSH_AUTH_SOCK =
+    "/run/user/${toString config.users.users.hermes.uid}/phonetpm/agent.sock";
 
   systemd.services.hermes-agent.serviceConfig.ExecStartPre = [
     # Bundled skills are copied out of the Nix store with shutil.copytree,
