@@ -59,6 +59,7 @@ in
       (https "niks3" "https://niks3.lassul.us/health")
       (https "grafana" "https://grafana.lassul.us/api/health")
       (https "browser-sessions" "https://browser.lassul.us/")
+      (https "helios" "https://vote.lassul.us/")
       {
         name = "health-dav";
         group = "https";

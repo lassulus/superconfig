@@ -366,6 +366,10 @@
                 inherit pkgs;
                 inherit (self.packages.${system}) stalwart bulwark;
               };
+              helios = import ./configs/services/helios/test.nix {
+                inherit pkgs;
+                inherit (self.packages.${system}) helios-server;
+              };
             };
         };
       flake.lib = import ./lib { inherit (nixpkgs) lib; };
