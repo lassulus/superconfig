@@ -45,4 +45,10 @@ if ! moonlight list "$target" >/dev/null 2>&1; then
   kill "$pair"
 fi
 
+# SDL3's PipeWire backend deadlocks when the default sink changes while
+# Moonlight plays (a Bluetooth headset switching HFP -> A2DP): its hotplug
+# thread waits on itself in PIPEWIRE_OpenDevice holding the audio lock, the
+# stream stalls and PipeWire stops answering new Pulse clients until
+# Moonlight exits. The PulseAudio backend follows the switch fine.
+export SDL_AUDIO_DRIVER=${SDL_AUDIO_DRIVER:-pulseaudio}
 exec moonlight stream "$target" "$app" "$@"
