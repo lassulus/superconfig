@@ -35,6 +35,7 @@ let
                       "^b/(agent|gateway|hermes_cli|tui_gateway)/"
                     )
                     (hermesPatch ./hermes-voice-call-in-chat.patch "wheel" "^b/(agent|gateway|hermes_cli|tui_gateway)/")
+                    (hermesPatch ./hermes-voice-call-tasks.patch "wheel" "^b/(agent|gateway|hermes_cli|tui_gateway)/")
                   ];
                 });
               }
@@ -56,6 +57,7 @@ let
           (hermesPatch ./hermes-assist-hooks.patch "webapp" "^b/apps/")
           (hermesPatch ./hermes-voice-start-chime.patch "webapp" "^b/apps/")
           (hermesPatch ./hermes-voice-call-in-chat.patch "webapp" "^b/apps/")
+          (hermesPatch ./hermes-voice-call-tasks.patch "webapp" "^b/apps/")
         ];
       })
     else
@@ -103,6 +105,12 @@ let
   # chats no longer ends the call (hermes-voice-call-in-chat.patch, local;
   # upstream PR 157882 records calls server-side instead, only its row shape
   # is taken).
+  # A call's delegations share one task list: each records what it starts
+  # (itself, delegate_task, background processes with their handles) and
+  # every later one gets the list, so none claims nothing runs or starts a
+  # duplicate; a background process outlives its delegation (upstream's
+  # persist_on_release) and its end is spoken or lands in the chat
+  # (hermes-voice-call-tasks.patch, local).
   package =
     self.inputs.hermes-agent.packages.${pkgs.stdenv.hostPlatform.system}.default.override
       (old: {

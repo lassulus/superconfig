@@ -1,0 +1,721 @@
+Subject: [PATCH] feat(voice-live): one task list per GPT-Live call; its jobs outlive the request
+
+Against lassulus/hermes-agent e04a3f42bc9b47fe43cad20f28a07154287fe464 with
+hermes-voice-parallel-turns.patch, hermes-assist-hooks.patch,
+hermes-voice-start-chime.patch and hermes-voice-call-in-chat.patch applied.
+
+Each GPT-Live delegation is its own side turn and saw only the chat text, not
+what the call's other side turns had started: one said a deploy was started
+that no tool call started, the next said nothing ran, two more started the
+deploy again (tmux, `&`), and those jobs died with their side turn (the side
+agent's close kills the processes it owns).
+
+- gateway/session_voice_calls.py: prompt.voice takes `call_id`; the call's
+  task list on the chat's LiveSession gets every request (handle its task
+  id), every delegate_task it runs and every background process
+  (terminal(background=true), handle its proc_ id, recorded from the tool's
+  result) through the side agent's tool callbacks. Every later request of
+  the call gets the list (with each job's state) and the rules (check it
+  first; never claim a start without this turn's handle; long work as
+  terminal(background=true), never &/nohup/tmux) in its turn context.
+- A recorded process gets upstream's persist_on_release, so the side
+  agent's close leaves it running; it is polled every 5 s like the gateway's
+  process watcher, and its end goes out as `voice.task` {call_id, text,
+  done} and into the chat as a row (session_voice_rows). Started jobs ride
+  `voice.task` too.
+- Renderer: each call has an id it sends with its delegations; `voice.task`
+  for its call becomes quiet context (started) or is spoken (ended).
+- The list and its watchers are in memory: a gateway restart drops them.
+---
+diff --git a/apps/desktop/src/app/chat/composer/hooks/use-composer-voice.delegate.test.ts b/apps/desktop/src/app/chat/composer/hooks/use-composer-voice.delegate.test.ts
+index fd7ff67f84..c5393fe48e 100644
+--- a/apps/desktop/src/app/chat/composer/hooks/use-composer-voice.delegate.test.ts
++++ b/apps/desktop/src/app/chat/composer/hooks/use-composer-voice.delegate.test.ts
+@@ -43,6 +43,18 @@ describe('GPT-Live delegation → side turn', () => {
+     expect(request).toHaveBeenCalledWith('prompt.voice', { session_id: 'runtime-1', text: 'mark it as read' })
+   })
+ 
++  it('names its call, whose side turns share one task list', async () => {
++    const { gateway, request } = gatewayAnswering(async () => ({ task_id: 'voice_3' }))
++
++    await delegateVoiceTurn(gateway, 'runtime-1', null, 'is the deploy done', '', 'call_a')
++
++    expect(request).toHaveBeenCalledWith('prompt.voice', {
++      call_id: 'call_a',
++      session_id: 'runtime-1',
++      text: 'is the deploy done'
++    })
++  })
++
+   it.each([
+     ['no-session', null, async () => ({ task_id: 'unused' })],
+     ['not_found', 'runtime-1', async () => Promise.reject(refusal('not_found'))],
+diff --git a/apps/desktop/src/app/chat/composer/hooks/use-composer-voice.ts b/apps/desktop/src/app/chat/composer/hooks/use-composer-voice.ts
+index 74225ad56e..d45a84d466 100644
+--- a/apps/desktop/src/app/chat/composer/hooks/use-composer-voice.ts
++++ b/apps/desktop/src/app/chat/composer/hooks/use-composer-voice.ts
+@@ -69,13 +69,15 @@ interface UseComposerVoiceArgs {
+  *  session (a fresh draft) gets one from `createSession` first, as its first
+  *  submit would. Resolves the task id, or why the delegation runs as a turn on
+  *  the chat instead (`no-session`, `not_found`, `permission_denied`,
+- *  `missing-method`, `no-task-id`). */
++ *  `missing-method`, `no-task-id`). `callId` names the GPT-Live call: its side
++ *  turns share one task list. */
+ export async function delegateVoiceTurn(
+   gateway: HermesGateway | null | undefined,
+   sessionId: null | string | undefined,
+   createSession: ((preview: string) => Promise<null | string>) | null,
+   text: string,
+-  voiceContext: string
++  voiceContext: string,
++  callId = ''
+ ): Promise<VoiceDelegation> {
+   const sid = sessionId || (gateway && createSession ? await createSession(text) : null)
+ 
+@@ -87,7 +89,8 @@ export async function delegateVoiceTurn(
+     const result = await gateway.request<{ task_id?: string }>('prompt.voice', {
+       session_id: sid,
+       text,
+-      ...(voiceContext && { voice_context: voiceContext })
++      ...(voiceContext && { voice_context: voiceContext }),
++      ...(callId && { call_id: callId })
+     })
+ 
+     return result?.task_id || { refused: 'no-task-id' }
+@@ -250,9 +253,14 @@ export function useComposerVoice({
+ 
+   /** A GPT-Live delegation → its own side turn on the call's chat; the draft stays.
+    *  A chat the call could not create at its start is created now. */
+-  const delegateLive = async (text: string, voiceContext: string, chatId: null | string): Promise<VoiceDelegation> => {
++  const delegateLive = async (
++    text: string,
++    voiceContext: string,
++    chatId: null | string,
++    callId: string
++  ): Promise<VoiceDelegation> => {
+     const createSession = target === 'main' ? $createVoiceSession.get() : null
+-    const delegation = await delegateVoiceTurn(gateway, chatId || sessionId, createSession, text, voiceContext)
++    const delegation = await delegateVoiceTurn(gateway, chatId || sessionId, createSession, text, voiceContext, callId)
+ 
+     if (typeof delegation === 'string') {
+       triggerHaptic('submit')
+diff --git a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.test.ts b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.test.ts
+index 53944b1f3d..2203a62e23 100644
+--- a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.test.ts
++++ b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.test.ts
+@@ -536,7 +536,7 @@ describe('GPT-Live call in its chat', () => {
+     onLine = async () => undefined
+   }: {
+     ensureChat?: () => Promise<null | string>
+-    onDelegate?: (text: string, voiceContext: string, chatId: null | string) => Promise<VoiceDelegation>
++    onDelegate?: (text: string, voiceContext: string, chatId: null | string, callId: string) => Promise<VoiceDelegation>
+     onLine?: (chatId: string, speaker: 'user' | 'voice', text: string) => Promise<unknown>
+   } = {}) {
+     const hook = renderHook(() =>
+@@ -634,4 +634,36 @@ describe('GPT-Live call in its chat', () => {
+     expect(second.session.close).not.toHaveBeenCalled()
+     expect($voiceCall.get()?.chatId).toBe('chat-2')
+   })
++
++  // The call's side turns share one task list on the gateway, by call id; its jobs reach this call's
++  // voice only: a started one as quiet context, an ended one said aloud.
++  it('names its call to every delegation and tells the voice about its own call’s jobs', async () => {
++    const onDelegate = vi.fn<
++      (text: string, voiceContext: string, chatId: null | string, callId: string) => Promise<VoiceDelegation>
++    >(async () => 'voice_1')
++    const { handlers, session } = await startCall({ onDelegate })
++
++    await act(async () => {
++      handlers.onDelegation('d1', said('deploy atlas'))
++      handlers.onDelegation('d2', said('remove mors'))
++    })
++
++    const callId = onDelegate.mock.calls[0][3]
++
++    expect(callId).toMatch(/^call_/)
++    expect(onDelegate.mock.calls[1][3]).toBe(callId)
++
++    act(() => {
++      publishVoiceTaskEvent({ callId: 'call_other', done: true, kind: 'job', text: 'not ours' })
++      publishVoiceTaskEvent({ callId, done: false, kind: 'job', text: "started terminal 'deploy' [proc_1]" })
++      publishVoiceTaskEvent({ callId, done: true, kind: 'job', text: "terminal 'deploy' [proc_1]: exited 0" })
++    })
++
++    expect(session.think).toHaveBeenCalledWith(null, "This call's task list: started terminal 'deploy' [proc_1]")
++    expect(session.speak).toHaveBeenCalledWith(
++      null,
++      "A background job of this call ended: terminal 'deploy' [proc_1]: exited 0"
++    )
++    expect(JSON.stringify([session.think.mock.calls, session.speak.mock.calls])).not.toContain('not ours')
++  })
+ })
+diff --git a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts
+index 283bf9ab71..c51f18b938 100644
+--- a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts
++++ b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts
+@@ -71,8 +71,9 @@ interface VoiceLiveConversationOptions {
+   /** Run a delegation as its own side turn, in parallel with the chat's turn and
+    *  every other delegation: resolves its task id (its tools and answer arrive as
+    *  voice task events), or why this chat cannot (a gateway without
+-   *  `prompt.voice`, a refusal). `chatId` is the chat the call writes into. */
+-  onDelegate?: (text: string, voiceContext: string, chatId: null | string) => Promise<VoiceDelegation>
++   *  `prompt.voice`, a refusal). `chatId` is the chat the call writes into,
++   *  `callId` the call: its side turns share one task list. */
++  onDelegate?: (text: string, voiceContext: string, chatId: null | string, callId: string) => Promise<VoiceDelegation>
+   /** The chat the call writes into, created first for a fresh draft so the call
+    *  shows in the chat list at once; null when there is none. */
+   ensureChat?: () => Promise<null | string>
+@@ -247,6 +248,8 @@ export function useVoiceLiveConversation({
+   const assistCallRef = useRef(false)
+   // The chat this call writes into, and the call's entry in $voiceCall while it runs.
+   const callChatRef = useRef<null | string>(null)
++  // This call's id: its side turns share one task list on the gateway (session_voice_calls.py).
++  const callIdRef = useRef('')
+   const callRef = useRef<null | VoiceCall>(null)
+   // The task-event subscription of a composer that unmounted mid-call: dropped when the call ends.
+   const orphanStopRef = useRef<(() => void) | null>(null)
+@@ -361,6 +364,21 @@ export function useVoiceLiveConversation({
+   // eslint-disable-next-line hermes-desktop/no-atom-mirrored-ref -- legitimate non-atom ref write (see eslint rule comment)
+   useEffect(() => {
+     const stop = onVoiceTaskEvent((event: VoiceTaskEvent) => {
++      if (event.kind === 'job') {
++        // A job of this call's task list: a started one as quiet context, an ended one said aloud.
++        const session = event.callId === callIdRef.current ? sessionRef.current : null
++
++        if (session && event.done) {
++          session.speak(null, `A background job of this call ended: ${event.text}`)
++        } else {
++          session?.think(null, `This call's task list: ${event.text}`)
++        }
++
++        session?.report({ detail: event.text, kind: 'progress' })
++
++        return
++      }
++
+       const task = [...tasksRef.current.values()].find(candidate => candidate.taskId === event.taskId)
+ 
+       if (!task) {
+@@ -468,6 +486,7 @@ export function useVoiceLiveConversation({
+     }
+ 
+     try {
++      callIdRef.current = `call_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
+       callChatRef.current = (await latest.current.ensureChat?.()) ?? null
+     } catch {
+       // No chat yet: the first delegation creates it, as before.
+@@ -651,7 +670,7 @@ export function useVoiceLiveConversation({
+           }
+ 
+           waitingFor = 'prompt.voice unanswered'
+-          void delegate(prompt, voiceContext, callChatRef.current).then(
++          void delegate(prompt, voiceContext, callChatRef.current, callIdRef.current).then(
+             delegation => {
+               delegatesInFlightRef.current -= 1
+ 
+diff --git a/apps/desktop/src/app/session/hooks/use-message-stream/gateway-event/status.ts b/apps/desktop/src/app/session/hooks/use-message-stream/gateway-event/status.ts
+index 5ec26e037c..5e6e24aab0 100644
+--- a/apps/desktop/src/app/session/hooks/use-message-stream/gateway-event/status.ts
++++ b/apps/desktop/src/app/session/hooks/use-message-stream/gateway-event/status.ts
+@@ -311,6 +311,22 @@ export function handleStatusEvent(ctx: GatewayEventContext): boolean {
+     return true
+   }
+ 
++  if (event.type === 'voice.task') {
++    // A job of a GPT-Live call's task list started or ended: the call with that id tells its voice.
++    const callId = String(payload?.call_id ?? '').trim()
++
++    if (callId) {
++      publishVoiceTaskEvent({
++        callId,
++        done: Boolean(payload?.done),
++        kind: 'job',
++        text: coerceGatewayText(payload?.text)
++      })
++    }
++
++    return true
++  }
++
+   if (event.type === 'voice.rows') {
+     // A GPT-Live call wrote rows into this chat between its turns
+     // (gateway/session_voice_rows.py): the chat list and an idle open chat reload
+diff --git a/apps/desktop/src/app/session/hooks/use-message-stream/voice-task-events.test.tsx b/apps/desktop/src/app/session/hooks/use-message-stream/voice-task-events.test.tsx
+index f77bcbe4fc..423dc00ff1 100644
+--- a/apps/desktop/src/app/session/hooks/use-message-stream/voice-task-events.test.tsx
++++ b/apps/desktop/src/app/session/hooks/use-message-stream/voice-task-events.test.tsx
+@@ -63,4 +63,11 @@ describe('voice.progress / voice.complete / voice.rows events', () => {
+ 
+     expect(hydrate).not.toHaveBeenCalled()
+   })
++
++  it('hands a call’s task list changes to the live voice of that call', () => {
++    mount(false)
++    emit('voice.task', { call_id: 'call_a', done: true, text: "terminal 'deploy' [proc_1]: exited 0" })
++
++    expect(seen).toEqual([{ callId: 'call_a', done: true, kind: 'job', text: "terminal 'deploy' [proc_1]: exited 0" }])
++  })
+ })
+diff --git a/apps/desktop/src/lib/chat-messages/types.ts b/apps/desktop/src/lib/chat-messages/types.ts
+index d88c50a8fa..bc955806ea 100644
+--- a/apps/desktop/src/lib/chat-messages/types.ts
++++ b/apps/desktop/src/lib/chat-messages/types.ts
+@@ -193,6 +193,9 @@ export type GatewayEventPayload = {
+   task_id?: string
+   // voice.complete — the spoken request the side turn ran on
+   request?: string
++  // voice.task — the GPT-Live call whose task list changed, and whether the job ended
++  call_id?: string
++  done?: boolean
+   questions?: unknown
+   answers?: Record<string, unknown>
+   // connection request (manage_connections MCP targets — inline approval card)
+diff --git a/apps/desktop/src/store/voice-tasks.ts b/apps/desktop/src/store/voice-tasks.ts
+index 8ec4debd76..1e31e9bb92 100644
+--- a/apps/desktop/src/store/voice-tasks.ts
++++ b/apps/desktop/src/store/voice-tasks.ts
+@@ -4,14 +4,14 @@ import { atom } from 'nanostores'
+  * GPT-Live delegations that run as side turns (`prompt.voice`,
+  * gateway/session_tui_side.py) report back on the session's event stream:
+  * `voice.progress` for each tool the side agent starts, `voice.complete` with
+- * its answer. The gateway-event dispatcher publishes them here; the live
+- * conversation hook matches them to its delegations by task id.
++ * its answer, `voice.task` for each job a call's side turns start or that ends
++ * (gateway/session_voice_calls.py). The gateway-event dispatcher publishes them
++ * here; the live conversation hook matches them to its delegations by task id,
++ * and jobs to its call by call id.
+  */
+-export interface VoiceTaskEvent {
+-  kind: 'complete' | 'progress'
+-  taskId: string
+-  text: string
+-}
++export type VoiceTaskEvent =
++  | { kind: 'complete' | 'progress'; taskId: string; text: string }
++  | { callId: string; done: boolean; kind: 'job'; text: string }
+ 
+ /** The main chat's session create (session actions' createBackendSessionForSend),
+  *  published by the wiring. A fresh draft has no backend session yet: a call
+diff --git a/apps/shared/src/gateway-contract.generated.ts b/apps/shared/src/gateway-contract.generated.ts
+index 3215130e4c..552b5fcc5b 100644
+--- a/apps/shared/src/gateway-contract.generated.ts
++++ b/apps/shared/src/gateway-contract.generated.ts
+@@ -4943,6 +4943,7 @@ export interface PromptVoiceParams {
+   profile?: string | null
+   text: string
+   voice_context?: string | null
++  call_id?: string | null
+ }
+ export interface VoiceTranscriptParams {
+   session_id: string
+@@ -7381,7 +7382,7 @@ export interface CanonicalRpcMethods {
+   /** Hand a still-queued admission's text to the running turn's agent as a steer. The admission reads 'started' with that turn (pending snapshots mark it 'steering') and never runs on its own; it settles terminal 'steered' when the turn completes with its text, else 'interrupted' (its completion frame says 'cancelled', as an interrupted turn's does); a text the turn never consumed goes back to its queue place. Refusals: admission_started, session_idle, steer_unavailable (no agent to take it: the admission stays queued), unsupported_control, not_found. */
+   'prompt.steer_queued': { params: CanonicalSteerQueuedParams; result: AdmissionStatus }
+   'prompt.submit': { params: CanonicalSubmitParams; result: CanonicalSubmitResult }
+-  /** Run a GPT-Live delegation on its own side agent (auxiliary.voice_chat route), in parallel with the session's turn and other delegations; tools it starts arrive as voice.progress, the answer as voice.complete. */
++  /** Run a GPT-Live delegation on its own side agent (auxiliary.voice_chat route), in parallel with the session's turn and other delegations; tools it starts arrive as voice.progress, the answer as voice.complete, changes to its call's task list as voice.task. */
+   'prompt.voice': { params: PromptVoiceParams; result: TaskIdResult }
+   /** The classic CLI's /diff session: everything changed since the session's earliest retained checkpoint, as data for its terminal renderer. */
+   'rollback.session_diff': { params: RollbackSessionDiffParams; result: RollbackSessionDiffResult }
+diff --git a/apps/shared/src/gateway-contract.openrpc.json b/apps/shared/src/gateway-contract.openrpc.json
+index 5cd60b7263..5a3b81b55c 100644
+--- a/apps/shared/src/gateway-contract.openrpc.json
++++ b/apps/shared/src/gateway-contract.openrpc.json
+@@ -35301,6 +35301,18 @@
+             ],
+             "default": null,
+             "title": "Voice Context"
++          },
++          "call_id": {
++            "anyOf": [
++              {
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "default": null,
++            "title": "Call Id"
+           }
+         },
+         "required": [
+@@ -52228,7 +52240,7 @@
+     },
+     {
+       "name": "prompt.voice",
+-      "summary": "Run a GPT-Live delegation on its own side agent (auxiliary.voice_chat route), in parallel with the session's turn and other delegations; tools it starts arrive as voice.progress, the answer as voice.complete.",
++      "summary": "Run a GPT-Live delegation on its own side agent (auxiliary.voice_chat route), in parallel with the session's turn and other delegations; tools it starts arrive as voice.progress, the answer as voice.complete, changes to its call's task list as voice.task.",
+       "params": [
+         {
+           "name": "params",
+diff --git a/apps/shared/src/gateway-events.ts b/apps/shared/src/gateway-events.ts
+index 4d12c354c7..f7eb22a550 100644
+--- a/apps/shared/src/gateway-events.ts
++++ b/apps/shared/src/gateway-events.ts
+@@ -55,6 +55,9 @@ export interface ClientLocalGatewayEventMap {
+   /** Canonical gateways only (`gateway/session_voice_rows.py`): a GPT-Live call wrote `count`
+    *  rows (delegation requests and answers, settled call lines) into the chat between its turns. */
+   'voice.rows': { count?: number }
++  /** Canonical gateways only (`gateway/session_voice_calls.py`): a job a GPT-Live call's side
++   *  turn started (`done` false) or one that ended (`done` true), as one line of the call's task list. */
++  'voice.task': { call_id?: string; done?: boolean; text?: string }
+ }
+ 
+ export interface GatewayEventMap extends BackendGatewayEventMap, ClientLocalGatewayEventMap {}
+diff --git a/gateway/session_authority.py b/gateway/session_authority.py
+index 423f66e6ea..98a309386d 100644
+--- a/gateway/session_authority.py
++++ b/gateway/session_authority.py
+@@ -120,6 +120,8 @@ class LiveSession:
+     # GPT-Live rows (a delegation's request and answer, a call's settled lines) waiting for the turn
+     # running on this chat to end (gateway/session_voice_rows.py).
+     voice_rows: list = field(default_factory=list)
++    # Each GPT-Live call's shared task list, by the Webapp's call id (gateway/session_voice_calls.py).
++    voice_calls: dict = field(default_factory=dict)
+ 
+     def __post_init__(self):
+         self.controls = PendingControls(self.event_stream)
+diff --git a/gateway/session_tui_side.py b/gateway/session_tui_side.py
+index 2703879cea..27b3c6f8af 100644
+--- a/gateway/session_tui_side.py
++++ b/gateway/session_tui_side.py
+@@ -220,8 +220,9 @@ async def voice(connection, ref, params):
+     transcript with the spoken-delegation note, on ``auxiliary.voice_chat`` (reasoning off) like a
+     chained voice turn; each tool it starts and finishes rides ``voice.progress`` ``{task_id, text}``
+     (``running terminal: <command>``, ``finished terminal: <command>``) so the voice can tell what a
+-    running request is doing. Its request and answer become rows of the chat."""
+-    live, policy, text, task_id = _admit(connection, ref, params, 'voice', optional=('voice_context',))
++    running request is doing. Its request and answer become rows of the chat. With ``call_id`` it is
++    one request of that GPT-Live call and shares the call's task list (gateway/session_voice_calls.py)."""
++    live, policy, text, task_id = _admit(connection, ref, params, 'voice', optional=('voice_context', 'call_id'))
+     authority = connection.authority
+     from gateway.session_surface import admit_surface
+     # The same validation and cap a ``prompt.submit`` from the live surface gets.
+@@ -238,6 +239,21 @@ async def voice(connection, ref, params):
+         stream.event_stream.publish(ref.session_id, {'task_id': task_id, 'text': f'{verb} {name}' + (
+             f': {preview}' if preview else '')}, event_type='voice.progress')
+ 
++    call = None
++    if params.get('call_id'):
++        from gateway.session_voice_calls import CallTurn
++        call = CallTurn(authority, ref, live, params['call_id'], task_id, text)
++
++    def tool_started(_id, name, args):
++        progress('running', name, args)
++        if call is not None:
++            call.started(name, args)
++
++    def tool_finished(_id, name, args, result):
++        progress('finished', name, args)
++        if call is not None:
++            call.finished(name, args, result)
++
+     def body():
+         from gateway.session_surface import surface_note
+         from tui_gateway.methods_prompt import _final_response_text
+@@ -247,13 +263,12 @@ async def voice(connection, ref, params):
+         history = _settled_history([m.as_openai_message() for m in authority_persistence(
+             authority).messages.read_conversation(target)] if target else [])
+         with _side_scope(authority, policy, task_id):
+-            agent = holder[0] = _side_agent(
+-                authority, policy, live, task_id,
+-                tool_start_callback=lambda _id, name, args: progress('running', name, args),
+-                tool_complete_callback=lambda _id, name, args, _result: progress('finished', name, args))
++            agent = holder[0] = _side_agent(authority, policy, live, task_id, tool_start_callback=tool_started,
++                                            tool_complete_callback=tool_finished)
+             # Consumed by this run's turn setup (agent/voice_turn_route.py, agent/turn_context.py).
+             agent._voice_turn_pending = True
+-            agent._gateway_turn_context_notes = surface_note(surface, getattr(agent, 'valid_tool_names', None))
++            notes = [surface_note(surface, getattr(agent, 'valid_tool_names', None)), call and call.note()]
++            agent._gateway_turn_context_notes = '\n\n'.join(note for note in notes if note)
+             try:
+                 result = agent.run_conversation(user_message=text, task_id=task_id,
+                                                 conversation_history=history or None)
+@@ -271,8 +286,8 @@ async def voice(connection, ref, params):
+         return [voice_row('user', text, kind='request', task_id=task_id),
+                 voice_row('assistant', answer, kind='answer', task_id=task_id)]
+ 
+-    return _spawn(authority, ref, task_id, 'voice.complete', body, extra={'request': text}, holder=holder,
+-                  rows=rows)
++    return _spawn(authority, ref, task_id, 'voice.complete', body if call is None else partial(call.run, body),
++                  extra={'request': text}, holder=holder, rows=rows)
+ 
+ 
+ async def transcript(connection, ref, params):
+diff --git a/gateway/session_voice_calls.py b/gateway/session_voice_calls.py
+new file mode 100644
+index 0000000000..e904fd01d5
+--- /dev/null
++++ b/gateway/session_voice_calls.py
+@@ -0,0 +1,131 @@
++"""A GPT-Live call's shared task list. Every delegation of one call (``prompt.voice`` with the
++Webapp's ``call_id``) runs as its own side turn; each adds what it starts to a list on the chat's
++live session: itself (its request, handle its task id), each ``delegate_task`` it runs (inside
++it) and each background process (``terminal(background=true)``, handle its process session id).
++Every later side turn of the call gets that list in its turn context, so it can neither claim
++nothing runs nor start a duplicate; another call never sees it. Changes ride ``voice.task``
++``{call_id, text, done}`` to the call: a started job as quiet context, a finished one spoken.
++
++A process a side turn started belongs to the call: it outlives the side agent's close (upstream's
++``persist_on_release``) and is polled like the gateway's own process watcher (every 5 s); its end
++goes to the call and into the chat as a row (session_voice_rows). The list and its watchers live
++in memory: a gateway restart drops them."""
++import asyncio
++import json
++import logging
++import threading
++
++logger = logging.getLogger(__name__)
++
++POLL_S = 5  # the gateway's process watcher interval (tools/terminal_tool_background.py)
++_lock = threading.Lock()
++_watchers = set()
++
++CALL_NOTE = (
++    'This request is one of several of the same GPT-Live call. They run in parallel and share the task '
++    'list below: check it before starting anything, and never start again what it shows running. Never '
++    'say a job was started unless a tool call of THIS request started it and returned its handle. Start '
++    'long work (deploys, builds, anything over a minute) with terminal(background=true): the call tracks '
++    'it, it keeps running after this request ends, and the call is told when it finishes, so do not wait '
++    'for it or poll it. Never use `&`, nohup, setsid or tmux for it. delegate_task runs inside this request.')
++
++
++def _line(task):
++    return f"{task['tool']} {task['what']} [{task['handle']}]: {task['status']}"
++
++
++class CallTurn:
++    """One side turn of call *call_id*: records what it starts (tool callbacks run on its thread)."""
++
++    def __init__(self, authority, ref, live, call_id, task_id, request):
++        self.authority, self.ref, self.live, self.call_id, self.task_id = authority, ref, live, call_id, task_id
++        self.loop = asyncio.get_running_loop()
++        self.request = {'tool': 'request', 'what': repr(request[:120]), 'handle': task_id, 'status': 'running'}
++        self._add(self.request)
++
++    def _add(self, task, publish=False):
++        with _lock:
++            self.live.voice_calls.setdefault(self.call_id, []).append(task)
++        if publish:
++            _publish(self.live, self.ref, self.call_id, f'started {_line(task)}', False)
++
++    def note(self):
++        with _lock:
++            lines = [f'- {_line(task)}' for task in self.live.voice_calls.get(self.call_id, ())
++                     if task is not self.request]
++        return f"{CALL_NOTE}\n\nTask list of this call:\n" + ('\n'.join(lines) or '- nothing started yet')
++
++    def run(self, body):
++        """``body()`` as the call's task: running while it runs, then answered or failed."""
++        status = 'failed'
++        try:
++            answer = body()
++            status = 'answered'
++            return answer
++        finally:
++            with _lock:
++                self.request['status'] = status
++
++    def started(self, name, args):
++        if name == 'delegate_task':
++            self._add({'tool': name, 'what': _what(name, args), 'handle': self.task_id, 'status': 'running'}, True)
++
++    def finished(self, name, args, result):
++        if name == 'delegate_task':
++            with _lock:
++                for task in self.live.voice_calls.get(self.call_id, ()):
++                    if task['tool'] == name and task['handle'] == self.task_id and task['status'] == 'running':
++                        task['status'] = 'done'
++            return
++        if name != 'terminal':
++            return
++        try:
++            handle = json.loads(result).get('session_id')
++        except (TypeError, ValueError, AttributeError):
++            return
++        if not isinstance(handle, str) or not handle.startswith('proc_'):
++            return  # a foreground command: nothing left running
++        from terminal_backends.process_registry import process_registry
++        process = process_registry.get(handle)
++        if process is not None:
++            process.persist_on_release = True  # the call's, not this side agent's: no kill at its close
++        unit = getattr(process, 'systemd_unit', '')
++        task = {'tool': name, 'what': _what(name, args), 'handle': handle + (f', unit {unit}' if unit else ''),
++                'status': 'running'}
++        self._add(task, True)
++        future = asyncio.run_coroutine_threadsafe(_watch(self.authority, self.ref, self.live, self.call_id, task,
++                                                         handle), self.loop)
++        _watchers.add(future)
++        future.add_done_callback(_watched)
++
++
++def _watched(future):
++    _watchers.discard(future)
++    if not future.cancelled() and future.exception() is not None:
++        logger.warning('GPT-Live: watching a call task failed', exc_info=future.exception())
++
++
++def _what(name, args):
++    from agent.display import build_tool_preview
++    preview = build_tool_preview(name, args, max_len=120) if isinstance(args, dict) else None
++    return repr(preview or name)
++
++
++def _publish(live, ref, call_id, text, done):
++    live.event_stream.publish(ref.session_id, {'call_id': call_id, 'text': text, 'done': done},
++                              event_type='voice.task')
++
++
++async def _watch(authority, ref, live, call_id, task, handle):
++    from terminal_backends.process_registry import process_registry
++    while (state := await asyncio.to_thread(process_registry.poll, handle)).get('status') == 'running':
++        await asyncio.sleep(POLL_S)
++    status = f"exited {state.get('exit_code')}" if state.get('status') == 'exited' else 'gone'
++    with _lock:
++        task['status'] = status
++    tail = ' '.join(str(state.get('output_preview') or '').split())[-300:]
++    text = _line(task) + (f'; last output: {tail}' if tail else '')
++    _publish(live, ref, call_id, f'finished {text}', True)
++    from gateway.session_voice_rows import record, voice_row
++    record(authority, ref, [voice_row('assistant', f'Background job finished: {text}', kind='task',
++                                      call_id=call_id, handle=handle)])
+diff --git a/tests/gateway/test_session_tui_side.py b/tests/gateway/test_session_tui_side.py
+index 9bd326f218..5194f73d67 100644
+--- a/tests/gateway/test_session_tui_side.py
++++ b/tests/gateway/test_session_tui_side.py
+@@ -7,6 +7,7 @@ canonical owner answered ``unknown_method``, so Ink refused both commands on the
+ import asyncio
+ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+ import json
++import re
+ import sqlite3
+ import threading
+ 
+@@ -236,6 +237,12 @@ class VoiceModel(BaseHTTPRequestHandler):
+                 'id': 'voice-tool', 'type': 'function', 'function': {
+                     'name': 'terminal', 'arguments': json.dumps({'command': 'printf voice', 'timeout': 5})}}]}
+             finish = 'tool_calls'
++        elif str(user.get('content')).startswith('VOICE_BG'):  # later requests carry it in their task list
++            message = {'role': 'assistant', 'content': None, 'tool_calls': [{
++                'id': 'voice-bg', 'type': 'function', 'function': {
++                    'name': 'terminal', 'arguments': json.dumps({'command': self.server.bg_command,
++                                                                 'background': True})}}]}
++            finish = 'tool_calls'
+         payload = json.dumps({'id': 'voice', 'choices': [{'index': 0, 'message': message, 'finish_reason': finish}],
+                               'usage': {'prompt_tokens': 10, 'completion_tokens': 5, 'total_tokens': 15}}).encode()
+         kind = 'application/json'
+@@ -372,3 +379,80 @@ def test_voice_delegations_run_in_parallel_beside_a_running_turn_on_the_voice_ro
+     assert 'WARM_TURN' in spoken, 'the delegation answers over the chat transcript'
+     # The running turn's own request stays out of the delegations' context.
+     assert {r['model'] for r in model.requests if 'BLOCK_MAIN' in json.dumps(r['messages'])} == {'main-model'}
++
++
++@pytest.mark.platforms("linux")
++def test_voice_call_requests_share_a_task_list_and_its_jobs_outlive_them(tmp_path):
++    """A GPT-Live call's requests (``prompt.voice`` with one ``call_id``) share a task list: a
++    background process one request starts keeps running after that request ends, the call's next
++    request finds it (handle, command, state) in its context while another call's does not, and its
++    end reaches the call (``voice.task``) and the chat (a row)."""
++    from pathlib import Path
++
++    from tests.gateway.fixtures.local_recovery_probe import child_env, daemon
++
++    root = Path(__file__).resolve().parents[2]
++    home, user, marker = tmp_path / 'state', tmp_path / 'user', tmp_path / 'bg-done'
++    home.mkdir(mode=0o700)
++    user.mkdir()
++    model = ThreadingHTTPServer(('127.0.0.1', 0), VoiceModel)
++    model.requests, model.bg_command = [], f'sleep 8; touch {marker}; echo BG_FINISHED'
++    model.blocked, model.release = threading.Event(), threading.Event()
++    thread = threading.Thread(target=model.serve_forever, daemon=True)
++    thread.start()
++    base = f'http://127.0.0.1:{model.server_port}/v1'
++    (home / 'config.yaml').write_text(json.dumps({
++        'gateway': {'multiplex_profiles': False},
++        'model': {'provider': 'custom', 'default': 'main-model', 'base_url': base},
++        'auxiliary': {'title_generation': {'enabled': False}, 'voice_chat': {
++            'provider': 'custom', 'model': 'voice-model', 'base_url': base, 'api_key': 'loopback-only'}},
++        'model_catalog': {'enabled': False},
++        'models_dev': {'url': base.removesuffix('/v1') + '/models-dev-offline'},
++    }))
++    env = child_env() | dict(HOME=str(user), USERPROFILE=str(user), HERMES_HOME=str(home), PYTHONPATH=str(root),
++                             OPENAI_API_KEY='loopback-only', OPENAI_BASE_URL=base, PYTHONUNBUFFERED='1')
++
++    def asked(word):
++        return json.dumps([r['messages'] for r in model.requests if word in str(r['messages'][-1]['content'])])
++
++    async def probe(desc):
++        async with websocket(home, desc) as ws:
++            sid = (await rpc(ws, 'session.create', request_id='voice', source='tui',
++                             toolsets=['terminal']))['result']['session_id']
++            for text, call in (('VOICE_BG', 'call-a'), ('VOICE_CHECK', 'call-a'), ('VOICE_OTHER', 'call-b')):
++                reply, done = await call_and_await_event(ws, 'prompt.voice', 'voice.complete', session_id=sid,
++                                                         text=text, call_id=call)
++                assert done, reply
++                if text == 'VOICE_BG':
++                    started = next(json.loads(m['content']) for r in model.requests for m in r['messages']
++                                   if m['role'] == 'tool' and 'Background process started' in str(m['content']))
++                    handle = started['session_id']
++            # Every request has ended; the process one of them started has not.
++            assert not marker.exists()
++            async with asyncio.timeout(60):
++                while True:
++                    frame = json.loads(await ws.recv())
++                    if frame.get('method') == 'event' and frame['params']['type'] == 'voice.task' \
++                            and frame['params']['payload']['done']:
++                        break
++            assert await voice_rows(ws) == {'count': 1}
++            messages = (await rpc(ws, 'session.resume', session_id=sid))['result']['messages']
++            return handle, frame['params']['payload'], messages
++
++    try:
++        with daemon(root, home, env, barrier=False) as (_proc, desc):
++            handle, ended, transcript = asyncio.run(probe(desc))
++    finally:
++        model.shutdown()
++        model.server_close()
++        thread.join(timeout=5)
++
++    assert marker.exists(), 'the background process was killed with its request'
++    assert ended['call_id'] == 'call-a' and handle in ended['text'] and 'exited 0' in ended['text'], ended
++    assert 'BG_FINISHED' in ended['text'], ended
++    # The call's next request saw it running, with its handle and command; the other call did not.
++    check = asked('VOICE_CHECK')
++    assert re.search(rf'\[{handle}[^\]]*\]: running', check) and 'sleep 8' in check, check
++    assert handle not in asked('VOICE_OTHER')
++    assert any(m['role'] == 'assistant' and handle in m['content'] and 'exited 0' in m['content']
++               for m in transcript), transcript
+diff --git a/tui_gateway/contracts/canonical.py b/tui_gateway/contracts/canonical.py
+index a41dacf923..0d13a9028f 100644
+--- a/tui_gateway/contracts/canonical.py
++++ b/tui_gateway/contracts/canonical.py
+@@ -82,12 +82,14 @@ canonical_method("prompt.resolve_unknown", params=PromptResolveUnknownParams, re
+ 
+ class PromptVoiceParams(SideAgentParams):
+     voice_context: str | None = None  # the recent spoken exchange, model input only
++    call_id: str | None = None  # the GPT-Live call: its requests share one task list
+ 
+ 
+ canonical_method("prompt.voice", params=PromptVoiceParams, result=TaskIdResult,
+                  doc="Run a GPT-Live delegation on its own side agent (auxiliary.voice_chat route), in "
+                      "parallel with the session's turn and other delegations; tools it starts arrive as "
+-                     "voice.progress, the answer as voice.complete.")
++                     "voice.progress, the answer as voice.complete, changes to its call's task list as "
++                     "voice.task.")
+ 
+ 
+ class VoiceTranscriptParams(SideAgentParams):
+diff --git a/website/docs/user-guide/features/voice-mode.md b/website/docs/user-guide/features/voice-mode.md
+index 834b5e3b9f..09a59c761e 100644
+--- a/website/docs/user-guide/features/voice-mode.md
++++ b/website/docs/user-guide/features/voice-mode.md
+@@ -237,7 +237,7 @@ voice:
+ 
+ Requirements: an OpenAI API key (`OPENAI_API_KEY`, `VOICE_TOOLS_OPENAI_KEY`, or `voice.gpt_live.api_key`). The voice layer is billed by OpenAI at **$0.05 per minute of session time** (idle time counts); the Hermes turn is billed on its own provider as always. The mode is also in Settings → Voice → *Voice Chat Mode*.
+ 
+-How it works: pressing the voice button opens a WebRTC session from the desktop to GPT-Live; the desktop only ever receives a session id and an SDP answer — the key stays on the gateway host, which performs the session creation (`POST /api/audio/voice-live/session`). On a shared gateway (Webapp, Desktop on the gateway) each `session.delegation.created` runs as its own side turn (`prompt.voice`, the `/background` machinery) over the open chat's transcript: every request runs at once, none waits behind or interrupts another or the chat's own turn, and each answer goes back to the voice for exactly its delegation. The recent spoken exchange rides the model input as a per-turn note, so the reply is speakable prose. Each tool the request starts and finishes is fed to the voice for that delegation as quiet context, with its preview ("current step: running terminal: make test") so it can tell you what a running request is doing if you ask. A request without a result after 2 seconds is announced as continuing in the background and the conversation goes on; its result, error or question is spoken when it lands (a quick answer just follows a moment later). The call is saved into its chat: a new chat gets its session when the call starts (so it shows in the chat list at once), and every request and its answer, and every settled line you and the voice said (`voice.transcript`), become ordinary rows of the chat (marked `display_metadata.voice_live`), part of its history for later turns. Rows that arrive while one of the chat's own turns runs are written when that turn ends; they wait in gateway memory, so a gateway restart meanwhile drops them. Opening the chat list or another chat keeps the call running; going back to its chat shows it, and the voice button there ends it. Starting a call in another chat ends the running one first. A gateway without `prompt.voice`, or one that refuses it, runs the delegation as a normal turn on the open chat instead (the bubble shows what you said; a newer delegation interrupts it). Saying the stop phrase ends the conversation. If `gpt-live` is selected but no key resolves, the button falls back to the chained mode with a notice.
++How it works: pressing the voice button opens a WebRTC session from the desktop to GPT-Live; the desktop only ever receives a session id and an SDP answer — the key stays on the gateway host, which performs the session creation (`POST /api/audio/voice-live/session`). On a shared gateway (Webapp, Desktop on the gateway) each `session.delegation.created` runs as its own side turn (`prompt.voice`, the `/background` machinery) over the open chat's transcript: every request runs at once, none waits behind or interrupts another or the chat's own turn, and each answer goes back to the voice for exactly its delegation. The recent spoken exchange rides the model input as a per-turn note, so the reply is speakable prose. Each tool the request starts and finishes is fed to the voice for that delegation as quiet context, with its preview ("current step: running terminal: make test") so it can tell you what a running request is doing if you ask. A request without a result after 2 seconds is announced as continuing in the background and the conversation goes on; its result, error or question is spoken when it lands (a quick answer just follows a moment later). The call is saved into its chat: a new chat gets its session when the call starts (so it shows in the chat list at once), and every request and its answer, and every settled line you and the voice said (`voice.transcript`), become ordinary rows of the chat (marked `display_metadata.voice_live`), part of its history for later turns. Rows that arrive while one of the chat's own turns runs are written when that turn ends; they wait in gateway memory, so a gateway restart meanwhile drops them. Opening the chat list or another chat keeps the call running; going back to its chat shows it, and the voice button there ends it. Starting a call in another chat ends the running one first. The requests of one call share a task list (`call_id`): each records what it starts — itself, every `delegate_task` it runs and every background process (`terminal(background=true)`) with its handle — and every later request of the call gets that list, with each job's state, in its context, so it neither claims nothing runs nor starts a duplicate; another call never sees it. A background process a request starts keeps running after the request ends; when it exits, the voice says so if the call is still open, and a row in the chat records it either way. The list lives in gateway memory: a gateway restart drops it. A gateway without `prompt.voice`, or one that refuses it, runs the delegation as a normal turn on the open chat instead (the bubble shows what you said; a newer delegation interrupts it). Saying the stop phrase ends the conversation. If `gpt-live` is selected but no key resolves, the button falls back to the chained mode with a notice.
+ 
+ Diagnostics: the app reports every delegation, every error from the GPT-Live data channel, what the user and the voice said, every progress step and result it hands to the voice to the gateway (`POST /api/audio/voice-live/event`), which logs one line each (`agent.log`): `GPT-Live delegation <id> at=<app time> session=<live session> started=yes|no outcome=side|turn|stop|stale|failed task=<task id> detail=…` (with `outcome=turn`, `detail` says why it is no side turn: `no-session`, `not_found`, `permission_denied`, `missing-method` or `no-task-id`), `GPT-Live error at=… session=…: <code>: <message>` (a closed session included), `GPT-Live transcript <live session> user|voice: <text>` (once the speaker pauses, cut to 300 characters), `GPT-Live background <id>` (the background notice), `GPT-Live progress <id> <step>` and `GPT-Live result <id> delivered=yes|no reason=side|turn|failed|closed|… chars=<n>` (`delivered=no`: the data channel was closed; `reason=closed`: the call had ended when the answer came; `reason=unknown task <task>`: the call does not hold that task). When a call stalls, no delegation line means GPT-Live never delegated; `started=no` means the app did not start a turn for it; a result line with no voice transcript after it means the voice did not speak it.
+ 
