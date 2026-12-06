@@ -24,9 +24,12 @@ the chat list or another chat unmounted the composer and ended the call.
   new call ends the running one), and logs `call ended: <reason>`.
   `voice.rows` reloads the chat list and an idle open chat; the view-only
   `[voice "…"]` line is gone.
+- The Assist app's assist gesture (headset button) during a call hangs it
+  up through $voiceCall, also when the call's chat is not on screen
+  (`call ended: assist button`); with no call it starts one, as before.
 ---
 diff --git a/apps/desktop/src/app/chat/composer/hooks/use-composer-voice.ts b/apps/desktop/src/app/chat/composer/hooks/use-composer-voice.ts
-index 97ffa51a87..74225ad56e 100644
+index 97ffa51a87..0511af0f2c 100644
 --- a/apps/desktop/src/app/chat/composer/hooks/use-composer-voice.ts
 +++ b/apps/desktop/src/app/chat/composer/hooks/use-composer-voice.ts
 @@ -30,7 +30,7 @@ import { notify, notifyError } from '@/store/notifications'
@@ -70,18 +73,19 @@ index 97ffa51a87..74225ad56e 100644
    /** Recent text turns of this chat, as GPT-Live startup history. */
    const seedLiveHistory = () =>
      toLiveHistory(
-@@ -315,8 +324,10 @@ export function useComposerVoice({
+@@ -315,8 +324,11 @@ export function useComposerVoice({
      consumePendingResponse,
      enabled: voiceConversationActive && liveEngineActive,
      onFatalError: () => setVoiceConversationActive(false),
 +    ensureChat: ensureLiveChat,
      onDelegate: delegateLive,
++    onEnded: () => setVoiceConversationActive(false),
      onInterrupt,
 +    onLine: writeLiveLine,
      onStopWord: () => setVoiceConversationActive(false),
      onSubmit: submitLiveDelegation,
      pendingResponse: pendingTurnResponse,
-@@ -324,6 +335,10 @@ export function useComposerVoice({
+@@ -324,6 +336,10 @@ export function useComposerVoice({
    })
  
    const conversation = liveEngineActive ? liveConversation : chainedConversation
@@ -92,7 +96,7 @@ index 97ffa51a87..74225ad56e 100644
  
    /** Turn the conversation on with the engine `voice.voice_chat_mode` selects,
     *  decided in the same state batch so the other engine never sees a frame of
-@@ -387,11 +402,22 @@ export function useComposerVoice({
+@@ -387,11 +403,22 @@ export function useComposerVoice({
  
      if (voiceConversationActive) {
        setVoiceConversationActive(false)
@@ -117,7 +121,17 @@ index 97ffa51a87..74225ad56e 100644
  
    useEffect(
      () => onComposerVoiceToggleRequest(toggled => toggled === target && toggleVoiceConversation()),
-@@ -513,9 +539,15 @@ export function useComposerVoice({
+@@ -413,7 +440,8 @@ export function useComposerVoice({
+   }, [activateConversation, disabled, target, voiceConversationActive, voiceStartRequest])
+ 
+   // The Assist app's assist gesture: a call as if the voice button was pressed,
+-  // once the voice status picks GPT-Live (the page may have just loaded).
++  // once the voice status picks GPT-Live (the page may have just loaded). During
++  // a call, in any chat, the same gesture hangs it up (lib/assist.ts).
+   useEffect(
+     () =>
+       target === 'main'
+@@ -513,9 +541,15 @@ export function useComposerVoice({
    const startConversation = activateConversation
  
    const endConversation = useCallback(() => {
@@ -135,7 +149,7 @@ index 97ffa51a87..74225ad56e 100644
  
    const handleToggleAutoSpeak = useCallback(() => {
      void setAutoSpeakReplies(!$autoSpeakReplies.get()).catch(error =>
-@@ -538,7 +570,7 @@ export function useComposerVoice({
+@@ -538,7 +572,7 @@ export function useComposerVoice({
      handleToggleAutoSpeak,
      startConversation,
      voiceActivityState,
@@ -145,17 +159,90 @@ index 97ffa51a87..74225ad56e 100644
    }
  }
 diff --git a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.assist.test.tsx b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.assist.test.tsx
-index 73d721d4f0..91e30071a3 100644
+index 73d721d4f0..76efd8e2d4 100644
 --- a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.assist.test.tsx
 +++ b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.assist.test.tsx
-@@ -13,6 +13,7 @@ vi.mock('@/lib/voice-live', async importOriginal => ({
+@@ -1,18 +1,25 @@
+ // @vitest-environment jsdom
+ import { act, cleanup, renderHook } from '@testing-library/react'
+-import { afterEach, describe, expect, it, vi } from 'vitest'
++import { afterEach, describe, expect, it, type Mock, vi } from 'vitest'
+ 
+ import { onAssistAutostart } from '@/lib/assist'
++import { $voiceCall } from '@/store/voice-tasks'
+ 
+ import { useVoiceLiveConversation } from './use-voice-live-conversation'
+ 
+ // The Assist Android app keeps a GPT-Live call alive in the background while
+ // the Webapp tells it one runs, and starts one from the phone's assist gesture.
+ 
++const live = vi.hoisted(() => ({ sessions: [] as Array<{ close: Mock; report: Mock }> }))
++
+ vi.mock('@/lib/voice-live', async importOriginal => ({
    ...((await importOriginal()) as Record<string, unknown>),
    VoiceLiveSession: class {
      close = vi.fn()
 +    report = vi.fn()
++    constructor() {
++      live.sessions.push(this)
++    }
      async start(): Promise<void> {}
    }
  }))
+@@ -32,13 +39,14 @@ afterEach(() => {
+   delete window.assistAutostart
+ })
+ 
+-function mountLive(enabled: boolean) {
++function mountLive(enabled: boolean, onEnded?: () => void) {
+   return renderHook(
+     props =>
+       useVoiceLiveConversation({
+         busy: false,
+         consumePendingResponse: vi.fn(),
+         enabled: props.enabled,
++        onEnded,
+         onSubmit: vi.fn(),
+         pendingResponse: () => null,
+         seedHistory: () => []
+@@ -79,6 +87,37 @@ describe('useVoiceLiveConversation — Assist app call', () => {
+ 
+     expect(hook.result.current.status).toBe('idle')
+   })
++
++  // The headset button (ASSIST / VOICE_COMMAND) during a call hangs it up, also when the call's
++  // chat is no longer on screen; with no call running the next press starts one again.
++  it('hangs up a running call on the assist gesture instead of starting another', async () => {
++    const app = installApp()
++    const onEnded = vi.fn()
++    const hook = mountLive(false, onEnded)
++
++    await act(async () => hook.rerender({ enabled: true }))
++    const session = live.sessions.at(-1)!
++    hook.unmount()
++    const start = vi.fn()
++    const stop = onAssistAutostart(start)
++
++    window.assistAutostart = true
++    await act(async () => {
++      window.dispatchEvent(new Event('assistautostart'))
++    })
++
++    expect(start).not.toHaveBeenCalled()
++    expect(session.report).toHaveBeenCalledWith({ detail: 'call ended: assist button', kind: 'event' })
++    expect(session.close).toHaveBeenCalled()
++    expect(app.callEnded).toHaveBeenCalledTimes(1)
++    expect(onEnded).toHaveBeenCalled()
++    expect($voiceCall.get()).toBeNull()
++
++    window.assistAutostart = true
++    window.dispatchEvent(new Event('assistautostart'))
++    expect(start).toHaveBeenCalledTimes(1)
++    stop()
++  })
+ })
+ 
+ describe('onAssistAutostart', () => {
 diff --git a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.test.ts b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.test.ts
 index 9fe78672f6..53944b1f3d 100644
 --- a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.test.ts
@@ -301,7 +388,7 @@ index 9fe78672f6..53944b1f3d 100644
 +  })
 +})
 diff --git a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts
-index c7b1c85cd8..283bf9ab71 100644
+index c7b1c85cd8..c6f05d200d 100644
 --- a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts
 +++ b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts
 @@ -12,7 +12,7 @@ import {
@@ -313,7 +400,17 @@ index c7b1c85cd8..283bf9ab71 100644
  
  import { useComposerScope } from '../scope'
  
-@@ -71,8 +71,13 @@ interface VoiceLiveConversationOptions {
+@@ -64,6 +64,9 @@ interface VoiceLiveConversationOptions {
+    *  delegation supersedes one still running. */
+   onInterrupt?: () => Promise<void> | void
+   onStopWord?: () => void
++  /** The call was ended through $voiceCall (the assist button, a new call
++   *  elsewhere): the composer turns its conversation off. */
++  onEnded?: () => void
+   /** Submit a Hermes turn: `text` is the user's last words (the bubble and the
+    *  persisted row), `voiceContext` the recent spoken exchange for the model.
+    *  Without `onDelegate`, or when it refuses, a delegation runs this way. */
+@@ -71,8 +74,13 @@ interface VoiceLiveConversationOptions {
    /** Run a delegation as its own side turn, in parallel with the chat's turn and
     *  every other delegation: resolves its task id (its tools and answer arrive as
     *  voice task events), or why this chat cannot (a gateway without
@@ -329,16 +426,17 @@ index c7b1c85cd8..283bf9ab71 100644
    pendingResponse: () => PendingVoiceResponse | null
    consumePendingResponse: () => void
    /** Text turns to seed the live model with when the session opens. */
-@@ -179,6 +184,8 @@ export function useVoiceLiveConversation({
+@@ -179,6 +187,9 @@ export function useVoiceLiveConversation({
    onFatalError,
    onInterrupt,
    onDelegate,
 +  ensureChat,
 +  onLine,
++  onEnded,
    onStopWord,
    onSubmit,
    pendingResponse,
-@@ -238,13 +245,20 @@ export function useVoiceLiveConversation({
+@@ -238,13 +249,21 @@ export function useVoiceLiveConversation({
    // Whether this conversation told the Assist app (lib/assist) a call runs:
    // only its own end, not every unmount, stops the app's call service.
    const assistCallRef = useRef(false)
@@ -356,10 +454,11 @@ index c7b1c85cd8..283bf9ab71 100644
      onInterrupt,
      onDelegate,
 +    onLine,
++    onEnded,
      onStopWord,
      onSubmit,
      pendingResponse,
-@@ -255,9 +269,11 @@ export function useVoiceLiveConversation({
+@@ -255,9 +274,12 @@ export function useVoiceLiveConversation({
    latest.current = {
      activeToolLabel,
      beforeMicOpen,
@@ -368,10 +467,11 @@ index c7b1c85cd8..283bf9ab71 100644
      onInterrupt,
      onDelegate,
 +    onLine,
++    onEnded,
      onStopWord,
      onSubmit,
      pendingResponse,
-@@ -331,82 +347,107 @@ export function useVoiceLiveConversation({
+@@ -331,82 +353,107 @@ export function useVoiceLiveConversation({
      [refreshStatus]
    )
  
@@ -539,7 +639,7 @@ index c7b1c85cd8..283bf9ab71 100644
  
    const start = useCallback(async () => {
      if (sessionRef.current || startingRef.current) {
-@@ -415,6 +456,8 @@ export function useVoiceLiveConversation({
+@@ -415,6 +462,8 @@ export function useVoiceLiveConversation({
  
      startingRef.current = true
      const epoch = ++startEpochRef.current
@@ -548,7 +648,7 @@ index c7b1c85cd8..283bf9ab71 100644
      assistCallRef.current = true
      window.Assist?.callStarted()
  
-@@ -424,6 +467,13 @@ export function useVoiceLiveConversation({
+@@ -424,6 +473,13 @@ export function useVoiceLiveConversation({
        // A wake-pause failure must not block an explicit start.
      }
  
@@ -562,7 +662,7 @@ index c7b1c85cd8..283bf9ab71 100644
      if (!enabledRef.current || startEpochRef.current !== epoch) {
        startingRef.current = false
  
-@@ -452,7 +502,7 @@ export function useVoiceLiveConversation({
+@@ -452,7 +508,7 @@ export function useVoiceLiveConversation({
              userUtteranceRef.current = ''
  
              if (sessionRef.current === session && isVoiceStopCommand(utterance)) {
@@ -571,7 +671,7 @@ index c7b1c85cd8..283bf9ab71 100644
                latest.current.onStopWord?.()
              }
            }, UTTERANCE_SETTLE_MS)
-@@ -463,6 +513,7 @@ export function useVoiceLiveConversation({
+@@ -463,6 +519,7 @@ export function useVoiceLiveConversation({
            }
  
            sessionRef.current = null
@@ -579,7 +679,7 @@ index c7b1c85cd8..283bf9ab71 100644
            setDelegation(null)
            clearTasks()
            setStatus('idle')
-@@ -517,7 +568,7 @@ export function useVoiceLiveConversation({
+@@ -517,7 +574,7 @@ export function useVoiceLiveConversation({
            // A spoken stop command ends the conversation instead of becoming a turn.
            if (prompt && isVoiceStopCommand(prompt)) {
              report('stop')
@@ -588,7 +688,7 @@ index c7b1c85cd8..283bf9ab71 100644
              latest.current.onStopWord?.()
  
              return
-@@ -600,7 +651,7 @@ export function useVoiceLiveConversation({
+@@ -600,7 +657,7 @@ export function useVoiceLiveConversation({
            }
  
            waitingFor = 'prompt.voice unanswered'
@@ -597,7 +697,7 @@ index c7b1c85cd8..283bf9ab71 100644
              delegation => {
                delegatesInFlightRef.current -= 1
  
-@@ -655,6 +706,19 @@ export function useVoiceLiveConversation({
+@@ -655,6 +712,19 @@ export function useVoiceLiveConversation({
          onError: (message, fatal) => {
            notify({ kind: fatal ? 'error' : 'warning', message, title: voiceCopy.liveError })
          },
@@ -617,16 +717,22 @@ index c7b1c85cd8..283bf9ab71 100644
          onSpeakingChange: speaking => {
            speakingRef.current = speaking
            levelStore.set(speaking ? 0.6 : 0)
-@@ -679,6 +743,8 @@ export function useVoiceLiveConversation({
+@@ -679,6 +749,14 @@ export function useVoiceLiveConversation({
        }
  
        refreshStatus()
-+      callRef.current = { chatId: callChatRef.current, end }
++      callRef.current = {
++        chatId: callChatRef.current,
++        end: async reason => {
++          await end(reason)
++          latest.current.onEnded?.()
++        }
++      }
 +      $voiceCall.set(callRef.current)
        // The session is up and the mic open: chime, so a call started
        // without looking (headset button, assist gesture) is audible.
        playWakeSound()
-@@ -700,7 +766,7 @@ export function useVoiceLiveConversation({
+@@ -700,7 +778,7 @@ export function useVoiceLiveConversation({
        setStatus('idle')
        latest.current.onFatalError?.()
      }
@@ -635,7 +741,7 @@ index c7b1c85cd8..283bf9ab71 100644
  
    // Drive the reply back into the voice: stream commentary as Hermes writes
    // it (sentence-chunked), quiet tool progress as thinking appends, and clear
-@@ -811,13 +877,14 @@ export function useVoiceLiveConversation({
+@@ -811,13 +889,14 @@ export function useVoiceLiveConversation({
      }
  
      if (!enabled && wasEnabledRef.current) {
@@ -789,6 +895,42 @@ index 94109e4030..f77bcbe4fc 100644
 +    expect(hydrate).not.toHaveBeenCalled()
 +  })
  })
+diff --git a/apps/desktop/src/lib/assist.ts b/apps/desktop/src/lib/assist.ts
+index 7d245c4f1e..438582e5ca 100644
+--- a/apps/desktop/src/lib/assist.ts
++++ b/apps/desktop/src/lib/assist.ts
+@@ -1,3 +1,5 @@
++import { $voiceCall } from '@/store/voice-tasks'
++
+ /**
+  * The Assist Android app hosts the Webapp in a WebView and injects `Assist`:
+  * a GPT-Live call keeps the app in the foreground (its microphone service), and
+@@ -26,9 +28,23 @@ function takeAutostart(): boolean {
+   return fromApp || flagged
+ }
+ 
+-/** Calls `start` now if the app asks for a call, and whenever it asks later. */
++/** Calls `start` now if the app asks for a call, and whenever it asks later.
++ *  While a call runs (in any chat, $voiceCall) the same gesture hangs it up:
++ *  the headset button ends the call it started. */
+ export function onAssistAutostart(start: () => void): () => void {
+-  const check = () => takeAutostart() && start()
++  const check = () => {
++    if (!takeAutostart()) {
++      return
++    }
++
++    const call = $voiceCall.get()
++
++    if (call) {
++      void call.end('assist button')
++    } else {
++      start()
++    }
++  }
+ 
+   check()
+   window.addEventListener('assistautostart', check)
 diff --git a/apps/desktop/src/lib/voice-live.routing.test.ts b/apps/desktop/src/lib/voice-live.routing.test.ts
 index 39d7d2bdc8..9712d36ff9 100644
 --- a/apps/desktop/src/lib/voice-live.routing.test.ts

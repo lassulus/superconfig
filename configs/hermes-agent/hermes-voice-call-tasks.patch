@@ -51,7 +51,7 @@ index fd7ff67f84..c5393fe48e 100644
      ['no-session', null, async () => ({ task_id: 'unused' })],
      ['not_found', 'runtime-1', async () => Promise.reject(refusal('not_found'))],
 diff --git a/apps/desktop/src/app/chat/composer/hooks/use-composer-voice.ts b/apps/desktop/src/app/chat/composer/hooks/use-composer-voice.ts
-index 74225ad56e..d45a84d466 100644
+index 0511af0f2c..e285457045 100644
 --- a/apps/desktop/src/app/chat/composer/hooks/use-composer-voice.ts
 +++ b/apps/desktop/src/app/chat/composer/hooks/use-composer-voice.ts
 @@ -69,13 +69,15 @@ interface UseComposerVoiceArgs {
@@ -150,10 +150,10 @@ index 53944b1f3d..2203a62e23 100644
 +  })
  })
 diff --git a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts
-index 283bf9ab71..c51f18b938 100644
+index c6f05d200d..963b56d03a 100644
 --- a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts
 +++ b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts
-@@ -71,8 +71,9 @@ interface VoiceLiveConversationOptions {
+@@ -74,8 +74,9 @@ interface VoiceLiveConversationOptions {
    /** Run a delegation as its own side turn, in parallel with the chat's turn and
     *  every other delegation: resolves its task id (its tools and answer arrive as
     *  voice task events), or why this chat cannot (a gateway without
@@ -165,7 +165,7 @@ index 283bf9ab71..c51f18b938 100644
    /** The chat the call writes into, created first for a fresh draft so the call
     *  shows in the chat list at once; null when there is none. */
    ensureChat?: () => Promise<null | string>
-@@ -247,6 +248,8 @@ export function useVoiceLiveConversation({
+@@ -251,6 +252,8 @@ export function useVoiceLiveConversation({
    const assistCallRef = useRef(false)
    // The chat this call writes into, and the call's entry in $voiceCall while it runs.
    const callChatRef = useRef<null | string>(null)
@@ -174,7 +174,7 @@ index 283bf9ab71..c51f18b938 100644
    const callRef = useRef<null | VoiceCall>(null)
    // The task-event subscription of a composer that unmounted mid-call: dropped when the call ends.
    const orphanStopRef = useRef<(() => void) | null>(null)
-@@ -361,6 +364,21 @@ export function useVoiceLiveConversation({
+@@ -367,6 +370,21 @@ export function useVoiceLiveConversation({
    // eslint-disable-next-line hermes-desktop/no-atom-mirrored-ref -- legitimate non-atom ref write (see eslint rule comment)
    useEffect(() => {
      const stop = onVoiceTaskEvent((event: VoiceTaskEvent) => {
@@ -196,7 +196,7 @@ index 283bf9ab71..c51f18b938 100644
        const task = [...tasksRef.current.values()].find(candidate => candidate.taskId === event.taskId)
  
        if (!task) {
-@@ -468,6 +486,7 @@ export function useVoiceLiveConversation({
+@@ -474,6 +492,7 @@ export function useVoiceLiveConversation({
      }
  
      try {
@@ -204,7 +204,7 @@ index 283bf9ab71..c51f18b938 100644
        callChatRef.current = (await latest.current.ensureChat?.()) ?? null
      } catch {
        // No chat yet: the first delegation creates it, as before.
-@@ -651,7 +670,7 @@ export function useVoiceLiveConversation({
+@@ -657,7 +676,7 @@ export function useVoiceLiveConversation({
            }
  
            waitingFor = 'prompt.voice unanswered'

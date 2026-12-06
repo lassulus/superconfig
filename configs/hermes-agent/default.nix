@@ -101,8 +101,9 @@ let
   # moment a GPT-Live call listens (hermes-voice-start-chime.patch, local).
   # A call is saved into its chat: a fresh draft's chat is created when the
   # call starts, every delegation's request and answer and every settled
-  # spoken line become rows of the chat (between its turns), and switching
-  # chats no longer ends the call (hermes-voice-call-in-chat.patch, local;
+  # spoken line become rows of the chat (between its turns), switching
+  # chats no longer ends the call, and the assist gesture (headset button)
+  # during a call hangs it up (hermes-voice-call-in-chat.patch, local;
   # upstream PR 157882 records calls server-side instead, only its row shape
   # is taken).
   # A call's delegations share one task list: each records what it starts
