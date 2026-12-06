@@ -34,6 +34,7 @@ let
                     (hermesPatch ./hermes-voice-parallel-turns.patch "wheel"
                       "^b/(agent|gateway|hermes_cli|tui_gateway)/"
                     )
+                    (hermesPatch ./hermes-voice-call-in-chat.patch "wheel" "^b/(agent|gateway|hermes_cli|tui_gateway)/")
                   ];
                 });
               }
@@ -54,6 +55,7 @@ let
           (hermesPatch ./hermes-voice-parallel-turns.patch "webapp" "^b/apps/")
           (hermesPatch ./hermes-assist-hooks.patch "webapp" "^b/apps/")
           (hermesPatch ./hermes-voice-start-chime.patch "webapp" "^b/apps/")
+          (hermesPatch ./hermes-voice-call-in-chat.patch "webapp" "^b/apps/")
         ];
       })
     else
@@ -95,6 +97,12 @@ let
   # tells it to keep the app in the foreground, and its assist gesture starts
   # a call (hermes-assist-hooks.patch, local). A rising chime marks the
   # moment a GPT-Live call listens (hermes-voice-start-chime.patch, local).
+  # A call is saved into its chat: a fresh draft's chat is created when the
+  # call starts, every delegation's request and answer and every settled
+  # spoken line become rows of the chat (between its turns), and switching
+  # chats no longer ends the call (hermes-voice-call-in-chat.patch, local;
+  # upstream PR 157882 records calls server-side instead, only its row shape
+  # is taken).
   package =
     self.inputs.hermes-agent.packages.${pkgs.stdenv.hostPlatform.system}.default.override
       (old: {
