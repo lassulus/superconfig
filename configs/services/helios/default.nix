@@ -1,8 +1,10 @@
-# Helios (pkgs/helios-server) for the NixOS SC election 2026 at
-# vote.lassul.us: voters log in with GitHub and are matched against the
-# election's voter list, which helios-voters builds from the eligible voter
-# list at upload time. Runs on the machine with the public name, listening
-# on localhost only; mail goes out through the local Stalwart.
+# Helios (pkgs/helios-server) at vote.lassul.us, for polls in the Nix
+# community, starting with the NixOS SC election 2026: voters log in with
+# GitHub and are matched against the election's voter list, which
+# helios-voters builds at upload time from a source (the eligible voter
+# list, the committers, a nixpkgs or GitHub team). Runs on the machine with
+# the public name, listening on localhost only; mail goes out through the
+# local Stalwart.
 {
   config,
   pkgs,
@@ -11,7 +13,8 @@
 }:
 let
   domain = "vote.lassul.us";
-  # read by helios-voters when run; only the githubId column is used
+  # `helios-voters eligible`'s default, read when run; only the githubId
+  # column is used
   votersUrl = "https://raw.githubusercontent.com/NixOS/SC-election-2026/main/eligible.csv";
   vars = config.clan.core.vars.generators;
   port = toString config.lass.servicePorts.helios;
@@ -89,14 +92,18 @@ in
     };
   };
 
-  # `helios-voters > voters.csv` (as root, for the app's key; GITHUB_TOKEN
-  # set instead takes that): the voter list for the upload
+  # `helios-voters SOURCE > voters.csv` (as root, for the app's key;
+  # GITHUB_TOKEN set instead takes that): an election's voter list for the
+  # upload; `helios-voters` alone lists the sources
   environment.systemPackages = [
     (pkgs.writeShellScriptBin "helios-voters" ''
       GITHUB_APP_ID=$(cat ${vars.helios-github-app.files.app-id.path})
       export GITHUB_APP_ID
       export GITHUB_APP_KEY_FILE=${vars.helios-github-app.files.private-key.path}
-      exec ${voters}/bin/helios-voters-csv "''${1:-${votersUrl}}"
+      export HELIOS_VOTERS_ELIGIBLE_URL=${votersUrl}
+      # nixpkgs-team evaluates nixpkgs' lib.teams
+      export PATH=${config.nix.package}/bin:$PATH
+      exec ${voters}/bin/helios-voters-csv "$@"
     '')
   ];
 

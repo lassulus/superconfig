@@ -29,9 +29,10 @@ let
   # GitHub as far as Helios and helios-voters use it, with a GitHub App's
   # answers: an empty scope in the token response, /user/emails only with
   # the email permission, and the app (id 12345, owned by Lassulus)
-  # installed on its owner's and another account. 1001 renamed alice-old to
-  # Alice-New, 1003 was deleted; the first lookup of 1002 hits the rate
-  # limit.
+  # installed on its owner's, another account and the NixOS org (whose
+  # team "locked" it may not read). 1001 renamed alice-old to Alice-New,
+  # 1003 was deleted; the first lookup of 1002 hits the rate limit. The
+  # committers repo lists alice-new (case aside) and gone-user, freed.
   github = pkgs.writeScript "github" ''
     #!${
       pkgs.python3.withPackages (ps: [
@@ -39,14 +40,16 @@ let
         ps.cryptography
       ])
     }/bin/python3
-    import json, time, urllib.parse
+    import io, json, tarfile, time, urllib.parse
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
     import base64, jwt
 
     CLIENT = "Basic " + base64.b64encode(b"test-client:test-client-secret").decode()
     PUBLIC_KEY = open("${keys}/app.pub").read()
     INSTALLATION_TOKEN = "Bearer ghs_installation"
+    ORG_TOKEN = "Bearer ghs_nixos"
     LOGINS = {1001: "Alice-New", 1002: "bob-2", 4242: "Lassulus"}
+    COMMITTERS = ["alice-new", "bob-2", "gone-user"]
     ELIGIBLE = (
         "githubId,githubUsername,email\n"
         "1001,alice-old,alice@mail.example\n"
@@ -58,7 +61,7 @@ let
 
     class Handler(BaseHTTPRequestHandler):
         def reply(self, status, body, headers=()):
-            data = body.encode() if isinstance(body, str) else json.dumps(body).encode()
+            data = body if isinstance(body, bytes) else body.encode() if isinstance(body, str) else json.dumps(body).encode()
             self.send_response(status)
             self.send_header("Content-Length", str(len(data)))
             for name, value in headers:
@@ -88,7 +91,33 @@ let
                     return self.reply(200, {"slug": "vote-test", "owner": {"login": "Lassulus"}})
                 if path == "/app/installations":
                     return self.reply(200, [{"id": 7, "account": {"login": "someone-else"}},
-                                            {"id": 42, "account": {"login": "lassulus"}}])
+                                            {"id": 42, "account": {"login": "lassulus"}},
+                                            {"id": 99, "account": {"login": "NixOS"}}])
+            if path.startswith("/orgs/"):
+                if self.headers.get("Authorization") != ORG_TOKEN:
+                    return self.reply(401, {"message": "Bad credentials"})
+                if path == "/orgs/NixOS/teams/locked":
+                    return self.reply(403, {"message": "Resource not accessible by integration"})
+                if path == "/orgs/NixOS/teams/sc":
+                    return self.reply(200, {"slug": "sc"})
+                if path == "/orgs/NixOS/teams/sc/members":
+                    return self.reply(200, [{"login": "Alice-New", "id": 1001}, {"login": "Lassulus", "id": 4242}])
+                return self.reply(404, {"message": "Not Found"})
+            if path == "/nixpkgs-committers.tar.gz":
+                # as codeload.github.com has it: empty files named by login
+                archive = io.BytesIO()
+                with tarfile.open(fileobj=archive, mode="w:gz") as tar:
+                    for name in ["README.md"] + [f"members/{login}" for login in COMMITTERS]:
+                        tar.addfile(tarfile.TarInfo(f"nixpkgs-committers-main/{name}"), io.BytesIO())
+                return self.reply(200, archive.getvalue())
+            if path.startswith("/users/") and not installation:
+                return self.reply(401, {"message": "Bad credentials"})
+            if path.startswith("/users/"):
+                login = path[7:].lower()
+                for github_id, current in LOGINS.items():
+                    if current.lower() == login:
+                        return self.reply(200, {"login": current, "id": github_id})
+                return self.reply(404, {"message": "Not Found"})
             if path == "/rate_limit" or path.startswith("/user/") and path[6:].isdigit():
                 if not installation:
                     return self.reply(401, {"message": "Bad credentials"})
@@ -116,9 +145,11 @@ let
             if self.path.startswith("/app/installations/"):
                 if not self.app():
                     return self.reply(401, {"message": "A JSON web token could not be decoded"})
-                if self.path != "/app/installations/42/access_tokens":
+                tokens = {"/app/installations/42/access_tokens": "ghs_installation",
+                          "/app/installations/99/access_tokens": "ghs_nixos"}
+                if self.path not in tokens:
                     return self.reply(404, {"message": "Not Found"})
-                return self.reply(201, {"token": "ghs_installation", "expires_at": "2099-01-01T00:00:00Z"})
+                return self.reply(201, {"token": tokens[self.path], "expires_at": "2099-01-01T00:00:00Z"})
             assert self.path == "/login/oauth/access_token", self.path
             form = urllib.parse.parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode())
             body_auth = form.get("client_id") == ["test-client"] and form.get("client_secret") == ["test-client-secret"]
@@ -171,6 +202,19 @@ let
         voter_file = election.add_voters_file(SimpleUploadedFile("voters.csv", f.read()))
     tasks.voter_file_process.enqueue(voter_file_id=voter_file.id)
   '';
+  # lib.teams as nixpkgs has it: members are maintainers with a githubId
+  # (or, in old entries, none)
+  nixpkgs = pkgs.writeTextDir "flake.nix" ''
+    {
+      outputs = _: {
+        lib.teams.sc.members = [
+          { github = "alice-old"; githubId = 1001; }
+          { github = "carol"; githubId = 1003; }
+          { github = "no-id"; }
+        ];
+      };
+    }
+  '';
 in
 pkgs.testers.runNixOSTest {
   name = "helios";
@@ -185,6 +229,10 @@ pkgs.testers.runNixOSTest {
       })
     ];
     environment.systemPackages = [ voters ];
+    nix.settings.experimental-features = [
+      "nix-command"
+      "flakes"
+    ];
     systemd.services.github = {
       wantedBy = [ "multi-user.target" ];
       serviceConfig.ExecStart = github;
@@ -271,20 +319,52 @@ pkgs.testers.runNixOSTest {
         assert "Scope has changed" in result, result
 
     with subtest("helios-voters: current logins from the ids"):
-        voters = "GITHUB_API_URL=http://127.0.0.1:8081 GITHUB_APP_ID=12345 helios-voters http://127.0.0.1:8081/eligible.csv"
+        voters = "GITHUB_API_URL=http://127.0.0.1:8081 GITHUB_APP_ID=12345 GITHUB_APP_KEY_FILE=${keys}/app.pem helios-voters"
+        eligible = f"{voters} eligible http://127.0.0.1:8081/eligible.csv"
         # another app's key: GitHub refuses the app's token, nothing out
-        status, out = machine.execute(f"GITHUB_APP_KEY_FILE=${keys}/other.pem {voters} 2>/tmp/err")
+        status, out = machine.execute(f"{eligible.replace('/app.pem', '/other.pem')} 2>/tmp/err")
         assert status != 0 and out == "", (status, out)
         machine.succeed("grep -q 'the app: HTTP 401' /tmp/err")
-        out = machine.succeed(f"GITHUB_APP_KEY_FILE=${keys}/app.pem {voters} 2>/tmp/err > /tmp/voters.csv; cat /tmp/voters.csv")
+        out = machine.succeed(f"{eligible} 2>/tmp/err > /tmp/voters.csv; cat /tmp/voters.csv")
         # renamed: the new login; deleted: left out; each once
         assert out == "github,Alice-New\ngithub,bob-2\n", out
         err = machine.succeed("cat /tmp/err")
-        assert "rate limited" in err and "1 ids no longer exist" in err and "1003" in err, err
+        assert "rate limited" in err and "1 accounts no longer exist" in err and "1003" in err, err
         assert "mail.example" not in out + err
         # GITHUB_TOKEN instead of the app: the same list
-        out = machine.succeed(f"GITHUB_TOKEN=pat-test {voters}")
+        out = machine.succeed(f"GITHUB_TOKEN=pat-test {eligible}")
         assert out == "github,Alice-New\ngithub,bob-2\n", out
+        # no source: the usage, nothing out
+        status, out = machine.execute(f"{voters} 2>/tmp/err")
+        assert status != 0 and out == "", (status, out)
+        machine.succeed("grep -q 'github-team ORG/SLUG' /tmp/err")
+
+    with subtest("helios-voters: the committers repo, logins checked"):
+        out = machine.succeed(f"HELIOS_VOTERS_COMMITTERS_URL=http://127.0.0.1:8081/nixpkgs-committers.tar.gz {voters} committers 2>/tmp/err")
+        assert out == "github,Alice-New\ngithub,bob-2\n", out
+        machine.succeed("grep -q '1 accounts no longer exist.*gone-user' /tmp/err")
+
+    with subtest("helios-voters: a nixpkgs team, by githubId"):
+        machine.succeed("cp -r ${nixpkgs} /tmp/nixpkgs && chmod -R u+w /tmp/nixpkgs")
+        out = machine.succeed(f"HELIOS_VOTERS_NIXPKGS=path:/tmp/nixpkgs {voters} nixpkgs-team sc 2>/tmp/err")
+        assert out == "github,Alice-New\n", out
+        err = machine.succeed("cat /tmp/err")
+        assert "without a githubId, skipped: no-id" in err and "1003" in err, err
+        status, out = machine.execute(f"HELIOS_VOTERS_NIXPKGS=path:/tmp/nixpkgs {voters} nixpkgs-team nope 2>/tmp/err")
+        assert status != 0 and out == "", (status, out)
+        machine.succeed("grep -q 'no team nope' /tmp/err")
+
+    with subtest("helios-voters: a GitHub team, as the app's installation on the org"):
+        out = machine.succeed(f"{voters} github-team NixOS/sc")
+        assert out == "github,Alice-New\ngithub,Lassulus\n", out
+        # not installed on that org
+        status, out = machine.execute(f"{voters} github-team OtherOrg/sc 2>/tmp/err")
+        assert status != 0 and out == "", (status, out)
+        machine.succeed("grep -q 'not installed on OtherOrg; an owner of OtherOrg has to install it (organization permission Members: read)' /tmp/err")
+        # installed, but without Members: read
+        status, out = machine.execute(f"{voters} github-team NixOS/locked 2>/tmp/err")
+        assert status != 0 and out == "", (status, out)
+        machine.succeed("grep -q 'needs the organization permission Members: read' /tmp/err")
 
     with subtest("the worker loads that voter file, voters matched by login"):
         machine.succeed("chmod a+r /tmp/voters.csv")
