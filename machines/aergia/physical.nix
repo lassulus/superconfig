@@ -87,7 +87,8 @@
     }
   ];
   boot.resumeDevice = "/dev/mapper/aergia1";
-  services.logind.lidSwitch = "suspend-then-hibernate";
+  # a dev server now: keeps running with the lid closed
+  services.logind.settings.Login.HandleLidSwitch = "ignore";
   # systemd.sleep.extraConfig = ''
   #   HibernateDelaySec=1800
   # '';
