@@ -358,8 +358,9 @@
                   ${./configs/services/git/ci-trigger.py}
                 touch $out
               '';
-              # VM test of modules/secrets
+              # VM tests of modules/secrets
               secrets-pass = import ./modules/secrets/test.nix { inherit self pkgs; };
+              secrets-rollout = import ./modules/secrets/rollout-test.nix { inherit self pkgs; };
             };
         };
       flake.lib = import ./lib { inherit (nixpkgs) lib; };
