@@ -33,6 +33,12 @@
       advanced = {
         pan_id = 4222;
       };
+      # mark devices unavailable when they stop answering, e.g. a bulb whose
+      # wall switch cut its power; otherwise HA keeps showing it as on
+      availability = {
+        enabled = true;
+        active.timeout = 1; # minutes (lowest), mains-powered devices
+      };
       devices = {
         # lights https://www.zigbee2mqtt.io/devices/9290022166.html#philips-9290022166
         "0x0017880106ed3bd8".friendly_name = "l_wohn";
