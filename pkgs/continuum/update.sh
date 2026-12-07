@@ -31,6 +31,41 @@ new_date=$(git -C "$src" log -1 --format=%cs)
 nix shell nixpkgs#cargo -c cargo generate-lockfile --manifest-path "$src/Cargo.toml"
 cp "$src/Cargo.lock" "$dir/Cargo.lock"
 
+# importCargoLock wants a hash per git rev in the lock (keyed by one crate of
+# it): fetch each with nixpkgs' fetchgit, as importCargoLock does. The probe
+# build is *expected* to fail with a hash mismatch; awk must not exit early or
+# tee dies of SIGPIPE.
+block="    outputHashes = {"
+while read -r crate url rev; do
+  got=$({ nix build --no-link --impure --expr "(builtins.getFlake (toString ./.)).inputs.nixpkgs.legacyPackages.$system.fetchgit { url = \"$url\"; rev = \"$rev\"; hash = \"\"; }" 2>&1 || true; } |
+    tee /dev/stderr | awk '/got:/ && !seen { print $2; seen = 1 }' || true)
+  if [ -z "$got" ]; then
+    echo "$attr: no hash for git dependency $crate ($url $rev)" >&2
+    exit 1
+  fi
+  block+=$'\n'"      \"$crate\" = \"$got\";"
+  echo "$attr: $crate hash -> $got"
+done < <(awk -F'"' '
+  /^name = / { name = $2 }
+  /^version = / { version = $2 }
+  /^source = "git\+/ {
+    url = rev = substr($2, 5)
+    sub(/[?#].*/, "", url)
+    sub(/.*#/, "", rev)
+    if (!(rev in seen)) { seen[rev] = 1; print name "-" version, url, rev }
+  }' "$dir/Cargo.lock")
+if [ "$block" = "    outputHashes = {" ]; then
+  block+=" };"
+else
+  block+=$'\n'"    };"
+fi
+# replace the outputHashes attrset, one line ({ };) or several
+awk -v block="$block" '
+  skip { if (/^ *};/) skip = 0; next }
+  /^ *outputHashes = \{/ { print block; if (!/};/) skip = 1; next }
+  { print }' "$pkg" >"$src/package.nix"
+cp "$src/package.nix" "$pkg"
+
 # Blank the src hash (the first one) too: with the old one in place nix
 # reuses the cached FOD.
 sed -i \

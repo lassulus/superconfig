@@ -11,16 +11,22 @@
 }:
 rustPlatform.buildRustPackage {
   pname = "continuum";
-  version = "1.0.0-unstable-2026-11-19";
+  version = "1.0.0-unstable-2026-12-04";
 
   src = fetchgit {
     url = "https://cgit.krebsco.de/continuum";
-    rev = "10786d2e598865cd6e763df08f692cfc0f756908";
-    hash = "sha256-jq8kkb6wSO6Kd2EBq9WhCCkByOX27tb23fY57skIZGo=";
+    rev = "5c6c878ae8c7ce8b04f4b540a04cbed7a4b37f38";
+    hash = "sha256-8blY4H5x719PCJLEUQmE6ykJDY8YH1fY1bCsY2zswWc=";
   };
 
-  # upstream has no Cargo.lock
-  cargoLock.lockFile = ./Cargo.lock;
+  # upstream has no Cargo.lock; update.sh writes it and the hashes of the git
+  # dependencies in it (upstream's [patch.crates-io])
+  cargoLock = {
+    lockFile = ./Cargo.lock;
+    outputHashes = {
+      "libp2p-stream-0.5.0-alpha" = "sha256-FekUGLrNqjSG+95MrEaO0n/USQIofY9ChgUS2nP6T7M=";
+    };
+  };
   postPatch = ''
     cp ${./Cargo.lock} Cargo.lock
   '';
@@ -41,6 +47,8 @@ rustPlatform.buildRustPackage {
     "tor"
     "federation"
     "dashboard"
+    # /swagger-ui, built in by default until upstream made it a feature
+    "swagger-ui"
   ];
 
   # utoipa-swagger-ui downloads the Swagger UI in its build script otherwise
