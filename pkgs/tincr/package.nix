@@ -53,6 +53,12 @@ lib.throwIf (srcHas "crates/tincd/src/udp_path.rs" "fn release_unanswered_seen("
   lib.throwIf
   (srcHas "crates/tincd/src/daemon.rs" "mod dormant;")
   "pkgs/tincr: the pinned tincr has the OnDemand doorbell, remove ondemand.patch"
+  # Probes an unanswered peer from a fresh UDP port, so NAT mappings of the
+  # listen port held by another host (a stale phone mapping on atlas's
+  # router, the yellow container on neoprism) no longer keep a pair on TCP.
+  lib.throwIf
+  (srcHas "crates/tincd/src/listen.rs" "fn open_fresh_udp(")
+  "pkgs/tincr: the pinned tincr probes from a fresh UDP port, remove fresh-udp-port.patch"
   rustPlatform.buildRustPackage
   {
     pname = "tincr";
@@ -66,6 +72,7 @@ lib.throwIf (srcHas "crates/tincd/src/udp_path.rs" "fn release_unanswered_seen("
       ./readvertise-roamed-udp.patch
       ./provisional-mtu-floor.patch
       ./ondemand.patch
+      ./fresh-udp-port.patch
     ];
 
     cargoHash = "sha256-Qh4Fjh14ujoM8G9Im3G0OxLXkTiDYqoDesVvkonc34U=";

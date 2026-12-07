@@ -1,0 +1,771 @@
+From 44981fb347a1c11cfcc232165d5c6ea2eab5f46a Mon Sep 17 00:00:00 2001
+From: slopulus <slop@lassul.us>
+Date: Mon, 7 Dec 2026 22:02:31 +0100
+Subject: [PATCH 1/2] tincd/tests: reproduce UDP stuck behind colliding NAT
+ mappings (atlas <-> neoprism)
+
+atlas sits behind a home NAT next to other tinc nodes on the same
+port. A departed one (the phone) still owns the NAT's public:655
+mapping towards neoprism, so atlas's UDP leaves from another port
+(1002 here). neoprism's host masquerades its container yellow, also
+on 655, keeping the source port, and yellow's earlier UDP to
+home:1002 owns that conntrack flow.
+
+Result without a fix (both status 0x82, no udp_confirmed, 30 s):
+- atlas probes neoprism from :655 -> home:1002 -> neoprism:655, where
+  conntrack hands every datagram to yellow (30 received from
+  10.77.4.2:1002); neoprism's tincd never logs a UDP address of atlas;
+- neoprism probes atlas at its edge address home:655, which the stale
+  mapping forwards to the phone (30 dropped by its counter), never to
+  atlas.
+Neither end hears the other, forever; data stays on TCP.
+---
+ crates/tincd/tests/netns/nat_hub.rs | 235 ++++++++++++++++++++++++++++
+ 1 file changed, 235 insertions(+)
+
+diff --git a/crates/tincd/tests/netns/nat_hub.rs b/crates/tincd/tests/netns/nat_hub.rs
+index 1b6e97ac..6dc61d11 100644
+--- a/crates/tincd/tests/netns/nat_hub.rs
++++ b/crates/tincd/tests/netns/nat_hub.rs
+@@ -13,7 +13,11 @@
+ //! listener. `observer` learns both via gossip and must not dial the
+ //! latter for leaf.
+ 
++use std::fs::File;
++use std::net::{SocketAddr, UdpSocket};
++use std::os::fd::AsRawFd;
+ use std::process::{Command, Stdio};
++use std::thread;
+ use std::time::Duration;
+ 
+ use super::common::linux::{run_ip, run_ip_in};
+@@ -291,3 +295,234 @@ fn wrong_peer_id_is_learnt_once() {
+         "one rejected ID expected:\n{log}"
+     );
+ }
++
++const UDP_CONFIRMED: u32 = 0x80;
++/// Where home's NAT maps atlas's UDP: `HUB_PORT` there is taken.
++const REMAPPED_PORT: u16 = 1002;
++
++/// `status` of `peer` in `node`'s `dump nodes`.
++fn peer_status(node: &Node, peer: &str) -> Option<u32> {
++    node.ctl().dump(3).iter().find_map(|row| {
++        let f: Vec<&str> = row.strip_prefix("18 3 ")?.split_whitespace().collect();
++        (f.first() == Some(&peer)).then_some(())?;
++        u32::from_str_radix(f.get(10)?, 16).ok()
++    })
++}
++
++/// A UDP socket bound to `port` inside `ns`, after one datagram to `dst`.
++fn udp_sender_in(ns: &str, port: u16, dst: SocketAddr) -> UdpSocket {
++    let ns = File::open(format!("/run/netns/{ns}")).expect("open netns");
++    thread::spawn(move || {
++        // SAFETY: plain syscall on a valid fd; only this thread moves.
++        let rc = unsafe { libc::setns(ns.as_raw_fd(), libc::CLONE_NEWNET) };
++        assert_eq!(rc, 0, "setns: {}", std::io::Error::last_os_error());
++        let sock = UdpSocket::bind(("0.0.0.0", port)).expect("bind");
++        sock.send_to(b"yellow", dst).expect("send");
++        sock.set_nonblocking(true).unwrap();
++        sock
++    })
++    .join()
++    .expect("netns thread")
++}
++
++/// Sources of the datagrams queued on `sock`.
++fn drain_sources(sock: &UdpSocket) -> Vec<SocketAddr> {
++    let mut buf = [0u8; 2048];
++    std::iter::from_fn(|| sock.recv_from(&mut buf).ok().map(|(_, src)| src)).collect()
++}
++
++/// 2026-12-07, atlas <-> neoprism. Both ends share their public address
++/// with other tinc nodes on the same port:
++/// - home NAT: lass's phone left but still owns `home:HUB_PORT` towards
++///   neoprism (neoprism probes atlas there, which keeps it alive), so
++///   atlas's UDP leaves home from `REMAPPED_PORT`;
++/// - neoprism's host masquerades its container yellow keeping the source
++///   port, and yellow's earlier UDP to `home:REMAPPED_PORT` owns that
++///   flow, so what atlas sends neoprism lands in the container.
++///
++/// Both ends must still confirm UDP.
++#[test]
++fn colliding_nat_mappings_on_both_ends() {
++    let test_name = "nat_hub::colliding_nat_mappings_on_both_ends";
++    if !enter_bwrap(test_name) {
++        return;
++    }
++    let tmp = TmpGuard::new("nathub", "collide");
++    let _netns = ["home", "atlas", "phone", "neo", "yellow"].map(ChildNetNs::new);
++    veth_pair(
++        ("atlas", "a-eth", "192.168.66.2/24"),
++        ("home", "h-atlas", "192.168.66.1/24"),
++    );
++    veth_pair(
++        ("phone", "p-eth", "192.168.67.2/24"),
++        ("home", "h-phone", "192.168.67.1/24"),
++    );
++    veth_pair(
++        ("yellow", "y-eth", "10.233.0.96/24"),
++        ("neo", "neo-y", "10.233.0.1/24"),
++    );
++    for (ns, wan, outer, inner) in [
++        ("home", "home-wan", "10.77.4.1/24", "10.77.4.2/24"),
++        ("neo", "neo-wan", "10.77.5.1/24", "10.77.5.2/24"),
++    ] {
++        let out = format!("o-{ns}");
++        run_ip(&["link", "add", &out, "type", "veth", "peer", "name", wan]);
++        run_ip(&["link", "set", wan, "netns", ns]);
++        run_ip(&["addr", "add", outer, "dev", &out]);
++        run_ip(&["link", "set", &out, "up"]);
++        run_ip_in(ns, &["addr", "add", inner, "dev", wan]);
++        run_ip_in(ns, &["link", "set", wan, "up"]);
++        run_ip_in(
++            ns,
++            &["route", "add", "default", "via", &outer.replace("/24", "")],
++        );
++    }
++    for (ns, gw) in [
++        ("atlas", "192.168.66.1"),
++        ("phone", "192.168.67.1"),
++        ("yellow", "10.233.0.1"),
++    ] {
++        run_ip_in(ns, &["route", "add", "default", "via", gw]);
++    }
++    fs::write("/proc/sys/net/ipv4/ip_forward", "1").unwrap();
++    for ns in ["home", "neo"] {
++        nsexec(ns, &["sh", "-c", "echo 1 > /proc/sys/net/ipv4/ip_forward"]);
++    }
++    // A home router: masquerade, nothing unsolicited reaches it.
++    let home_rules = format!(
++        "table inet nat {{\n\
++           chain postrouting {{\n\
++             type nat hook postrouting priority 100; policy accept;\n\
++             ip saddr 192.168.66.2 udp sport {HUB_PORT} oifname \"home-wan\" \
++               masquerade to :{REMAPPED_PORT}\n\
++             oifname \"home-wan\" masquerade\n\
++           }}\n\
++           chain input {{\n\
++             type filter hook input priority 0; policy accept;\n\
++             iifname \"home-wan\" drop\n\
++           }}\n\
++         }}\n"
++    );
++    // neoprism's host: containers go out masqueraded (source port kept).
++    let neo_rules = "table inet nat {\n\
++           chain postrouting {\n\
++             type nat hook postrouting priority 100; policy accept;\n\
++             ip saddr 10.233.0.0/24 oifname \"neo-wan\" masquerade\n\
++           }\n\
++         }\n";
++    let dir = tmp.path();
++    if !load_nft("home", test_name, &dir.join("home.nft"), &home_rules)
++        || !load_nft("neo", test_name, &dir.join("neo.nft"), neo_rules)
++    {
++        return;
++    }
++
++    let conf = "AutoConnect = no\nLocalDiscovery = no\nPingInterval = 1\n\
++                UDPDiscoveryTimeout = 3\nUDPDiscoveryKeepaliveInterval = 1\n\
++                UDPDiscoveryInterval = 1\n";
++    let node = |name, seed, ip: &str| {
++        let mut n = Node::new(dir, name, seed)
++            .with_conf(conf)
++            .iface("tinc0")
++            .subnet(&format!("{ip}/32"))
++            .log_level("tincd=info,tincd::net=debug");
++        n.port = HUB_PORT;
++        n
++    };
++    let mut neoprism = node("neoprism", 0x06, "10.42.1.3");
++    let mut atlas = node("atlas", 0x09, "10.42.1.1");
++    let mut phone = node("phone", 0x0a, "10.42.1.2");
++    neoprism.write_config_multi(&[&atlas, &phone], &[]);
++    for (n, others) in [(&atlas, [&neoprism, &phone]), (&phone, [&neoprism, &atlas])] {
++        n.write_config_multi(&others, &[]);
++        let path = n.confbase.join("tinc.conf");
++        let text = fs::read_to_string(&path).unwrap();
++        fs::write(path, text + "ConnectTo = neoprism\n").unwrap();
++        set_address(n, &neoprism, "10.77.5.2", HUB_PORT);
++    }
++    let start = |n: &mut Node, ns: &str, ip: &str| {
++        run_ip_in(ns, &["tuntap", "add", "mode", "tun", "name", "tinc0"]);
++        start_in(n, Some(ns));
++        run_ip_in(ns, &["addr", "add", &format!("{ip}/24"), "dev", "tinc0"]);
++        run_ip_in(ns, &["link", "set", "tinc0", "up"]);
++    };
++    // Data starts the tunnel; UDP probing follows it.
++    let ping = |ns: &str| {
++        Command::new("ip")
++            .args([
++                "netns",
++                "exec",
++                ns,
++                "ping",
++                "-c",
++                "1",
++                "-W",
++                "1",
++                "10.42.1.3",
++            ])
++            .stdout(Stdio::null())
++            .stderr(Stdio::null())
++            .status()
++            .expect("spawn ping");
++    };
++    let confirmed = |a: &Node, b: &str| peer_status(a, b).is_some_and(|s| s & UDP_CONFIRMED != 0);
++    start(&mut neoprism, "neo", "10.42.1.3");
++
++    // The phone's UDP takes `home:HUB_PORT` towards neoprism.
++    start(&mut phone, "phone", "10.42.1.2");
++    let phone_up = try_poll(Duration::from_secs(20), || {
++        ping("phone");
++        (confirmed(&neoprism, "phone") && confirmed(&phone, "neoprism")).then_some(())
++    });
++    // It leaves without a word: the mapping stays, its inbound UDP vanishes.
++    let phone_log = phone.stop();
++    let silent = format!(
++        "table inet f {{\n\
++           chain input {{\n\
++             type filter hook input priority 0; policy drop;\n\
++             udp dport {HUB_PORT} counter drop\n\
++           }}\n\
++         }}\n"
++    );
++    assert!(load_nft(
++        "phone",
++        test_name,
++        &dir.join("phone.nft"),
++        &silent
++    ));
++    assert!(
++        phone_up.is_some(),
++        "phone never confirmed UDP\n{phone_log}\n{}",
++        neoprism.stop()
++    );
++
++    // yellow's UDP takes `neo:HUB_PORT` <-> `home:REMAPPED_PORT`.
++    let home_remapped = SocketAddr::from(([10, 77, 4, 2], REMAPPED_PORT));
++    let yellow = udp_sender_in("yellow", HUB_PORT, home_remapped);
++
++    start(&mut atlas, "atlas", "10.42.1.1");
++    let up = try_poll(Duration::from_secs(30), || {
++        ping("atlas");
++        (confirmed(&atlas, "neoprism") && confirmed(&neoprism, "atlas")).then_some(())
++    });
++    let views = (
++        peer_status(&atlas, "neoprism"),
++        peer_status(&neoprism, "atlas"),
++    );
++    let to_yellow = drain_sources(&yellow);
++    let to_phone = Command::new("ip")
++        .args(["netns", "exec", "phone", "nft", "list", "ruleset"])
++        .output()
++        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
++        .unwrap_or_default();
++    let neo_log = neoprism.stop();
++    let logs = format!(
++        "=== atlas ===\n{}\n=== neoprism ===\n{neo_log}\n=== phone ===\n{phone_log}\n\
++         === yellow received from ===\n{to_yellow:?}\n=== phone's nft ===\n{to_phone}",
++        atlas.stop()
++    );
++    assert!(
++        up.is_some(),
++        "no UDP between atlas and neoprism (atlas, neoprism status: {views:?})\n{logs}"
++    );
++}
+-- 
+2.56.1
+
+
+From b2bbf16ed6fca90d2ef2c9231970d612e7e558e1 Mon Sep 17 00:00:00 2001
+From: slopulus <slop@lassul.us>
+Date: Mon, 7 Dec 2026 22:02:36 +0100
+Subject: [PATCH 2/2] tincd: probe a peer from a fresh UDP port once probes
+ stay unanswered
+
+Every probe left from the listen port. When the NAT mappings that port
+gets towards a peer belong to someone else (another node on the same
+port behind either NAT, a stale mapping kept alive by the peer's own
+probes to our edge address), neither end ever hears the other and the
+pair stays on TCP for good (atlas <-> neoprism).
+
+After UDPDiscoveryTimeout without an answer, also send each probe from
+a fresh ephemeral UDP socket (one per address family, opened on first
+need, kept for the daemon's lifetime). NATs give it new mappings. The
+peer learns it as our reflexive address and replies there, which
+confirms both ends; data then follows rx_sock, i.e. the fresh socket.
+The fresh socket has no TCP side and is never picked for exploration.
+
+C tinc behaves like the base: it sends only from its listen sockets
+and alternates edge address and reflexive address forever.
+---
+ crates/tincd/src/daemon/dp.rs         |  4 ++
+ crates/tincd/src/daemon/net/rx.rs     |  9 ++-
+ crates/tincd/src/daemon/setup.rs      | 62 +++++++++++---------
+ crates/tincd/src/daemon/tx_control.rs | 81 +++++++++++++++++++++++++--
+ crates/tincd/src/listen.rs            | 35 ++++++++++--
+ crates/tincd/src/listen/tests.rs      |  8 +--
+ crates/tincd/src/udp_path.rs          | 23 +++++---
+ docs/FIREWALL.md                      |  4 ++
+ docs/TROUBLESHOOTING.md               | 10 ++++
+ 9 files changed, 184 insertions(+), 52 deletions(-)
+
+diff --git a/crates/tincd/src/daemon/dp.rs b/crates/tincd/src/daemon/dp.rs
+index 74b49c61..fd108f95 100644
+--- a/crates/tincd/src/daemon/dp.rs
++++ b/crates/tincd/src/daemon/dp.rs
+@@ -37,6 +37,10 @@ pub(crate) struct DataPlane {
+     /// a strict cycle. One global counter, not per-node.
+     pub choose_udp_x: u8,
+ 
++    /// Transient: set around a probe from the fresh-port socket in
++    /// `try_udp`, read by `choose_udp_address`.
++    pub send_fresh: bool,
++
+     /// `compression.h` state. Persistent compress/decompress
+     /// dictionaries. `Compressor::new()` does the setup;
+     /// adding persistent `z_stream` state doesn't churn wire-up sites.
+diff --git a/crates/tincd/src/daemon/net/rx.rs b/crates/tincd/src/daemon/net/rx.rs
+index df2b42b0..3d8d9789 100644
+--- a/crates/tincd/src/daemon/net/rx.rs
++++ b/crates/tincd/src/daemon/net/rx.rs
+@@ -41,14 +41,17 @@ pub const MAX_PENDING_META: usize = 64;
+ impl Daemon {
+     /// accept → tarpit-check → `configure_tcp` → allocate → register.
+     pub(in crate::daemon) fn on_tcp_accept(&mut self, i: u8) {
+-        let Some(slot) = self.listeners.get(usize::from(i)) else {
++        let Some(tcp) = self
++            .listeners
++            .get(usize::from(i))
++            .and_then(|slot| slot.listener.tcp.as_ref())
++        else {
+             return;
+         };
+-        let listener = &slot.listener;
+ 
+         // socket2 accept4(SOCK_CLOEXEC) avoids fd leaks into script
+         // children for free.
+-        let (sock, peer_sockaddr) = match listener.tcp.accept() {
++        let (sock, peer_sockaddr) = match tcp.accept() {
+             Ok(pair) => {
+                 set_nosigpipe(&pair.0);
+                 pair
+diff --git a/crates/tincd/src/daemon/setup.rs b/crates/tincd/src/daemon/setup.rs
+index 94f2ad2a..eb2db487 100644
+--- a/crates/tincd/src/daemon/setup.rs
++++ b/crates/tincd/src/daemon/setup.rs
+@@ -387,36 +387,45 @@ fn register_listeners(
+     for (i, l) in listeners.into_iter().enumerate() {
+         #[expect(clippy::expect_used, reason = "at most MAXSOCKETS listeners")]
+         let i = u8::try_from(i).expect("MAXSOCKETS fits u8");
+-        ev.add(l.tcp_fd(), Io::Read, IoWhat::Tcp(i))
+-            .map_err(|e| SetupError::io("register TCP listener with event loop", e))?;
+-        ev.add(l.udp_fd(), Io::Read, IoWhat::Udp(i))
+-            .map_err(|e| SetupError::io("register UDP listener with event loop", e))?;
+-        // Linux: dup into `linux::Fast` (UDP_SEGMENT cmsg, one sendmsg per batch;
+-        // kernel ≥4.18 assumed, ENOPROTOOPT panics with a clear message in
+-        // `egress/linux.rs`). Elsewhere `Portable`. The listener keeps its fd for
+-        // `recvmmsg`; the dup shares the file description, so bound addr and TOS carry
+-        // over.
+-        #[cfg(any(target_os = "linux", target_os = "android"))]
+-        let egress: Box<dyn UdpEgress> = Box::new(
+-            Fast::new(&l.udp).map_err(|e| SetupError::io("dup UDP socket for egress", e))?,
+-        );
+-        #[cfg(target_os = "macos")]
+-        let egress: Box<dyn UdpEgress> = Box::new(
+-            Fast::new(&l.udp).map_err(|e| SetupError::io("dup UDP socket for egress", e))?,
+-        );
+-        #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))]
+-        let egress: Box<dyn UdpEgress> = Box::new(
+-            Portable::new(&l.udp).map_err(|e| SetupError::io("dup UDP socket for egress", e))?,
+-        );
+-        listener_slots.push(ListenerSlot {
+-            listener: l,
+-            last_tos: 0,
+-            egress,
+-        });
++        listener_slots.push(register_listener(i, l, ev)?);
+     }
+     Ok(listener_slots)
+ }
+ 
++/// Register listener `i` on the event loop and wrap it into a `ListenerSlot`.
++pub(super) fn register_listener(
++    i: u8,
++    l: Listener,
++    ev: &mut EventLoop<IoWhat>,
++) -> Result<ListenerSlot, SetupError> {
++    if let Some(tcp) = l.tcp_fd() {
++        ev.add(tcp, Io::Read, IoWhat::Tcp(i))
++            .map_err(|e| SetupError::io("register TCP listener with event loop", e))?;
++    }
++    ev.add(l.udp_fd(), Io::Read, IoWhat::Udp(i))
++        .map_err(|e| SetupError::io("register UDP listener with event loop", e))?;
++    // Linux: dup into `linux::Fast` (UDP_SEGMENT cmsg, one sendmsg per batch;
++    // kernel ≥4.18 assumed, ENOPROTOOPT panics with a clear message in
++    // `egress/linux.rs`). Elsewhere `Portable`. The listener keeps its fd for
++    // `recvmmsg`; the dup shares the file description, so bound addr and TOS carry
++    // over.
++    #[cfg(any(target_os = "linux", target_os = "android"))]
++    let egress: Box<dyn UdpEgress> =
++        Box::new(Fast::new(&l.udp).map_err(|e| SetupError::io("dup UDP socket for egress", e))?);
++    #[cfg(target_os = "macos")]
++    let egress: Box<dyn UdpEgress> =
++        Box::new(Fast::new(&l.udp).map_err(|e| SetupError::io("dup UDP socket for egress", e))?);
++    #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))]
++    let egress: Box<dyn UdpEgress> = Box::new(
++        Portable::new(&l.udp).map_err(|e| SetupError::io("dup UDP socket for egress", e))?,
++    );
++    Ok(ListenerSlot {
++        listener: l,
++        last_tos: 0,
++        egress,
++    })
++}
++
+ /// Parse `DNSAddress`/`DNSSuffix` into `DnsConfig`. Rust-only
+ /// extension. Off (returns `Ok(None)`) unless both are set.
+ /// `Alias =` lines from hosts/ files, lowercased. Node names win over
+@@ -736,6 +745,7 @@ impl DataPlane {
+         Self {
+             tunnels: IntHashMap::default(),
+             choose_udp_x: 0,
++            send_fresh: false,
+             compressor: compress::Compressor::new(),
+             tx_priority: 0,
+             tx_scratch: Vec::with_capacity(12 + usize::from(MTU) + tinc_sptps::DATAGRAM_OVERHEAD),
+diff --git a/crates/tincd/src/daemon/tx_control.rs b/crates/tincd/src/daemon/tx_control.rs
+index d158264f..5ed2be8d 100644
+--- a/crates/tincd/src/daemon/tx_control.rs
++++ b/crates/tincd/src/daemon/tx_control.rs
+@@ -5,7 +5,8 @@
+ #![forbid(unsafe_code)]
+ 
+ use super::net::TunnelSendOutcome;
+-use super::{ConnId, Daemon, PKT_PROBE};
++use super::{ConnId, Daemon, PKT_PROBE, setup};
++use crate::listen::{self, Listener};
+ use crate::underlay::UnderlayAddr;
+ 
+ use std::net::SocketAddr;
+@@ -399,6 +400,8 @@ impl Daemon {
+         }
+ 
+         let tunnel = self.dp.tunnels.entry(target).or_default();
++        // Before the release below restarts the clock.
++        let stuck = tunnel.path.unanswered_for(now, timeout);
+         if tunnel.path.release_unanswered_seen(now, timeout) {
+             log::info!(target: "tincd::net",
+                        "UDP probes to {target_name} at {} went unanswered; trying other addresses",
+@@ -470,6 +473,17 @@ impl Daemon {
+                     }
+                 }
+             }
++            // Unanswered for a whole timeout: whoever gets what our port's
++            // NAT mappings towards the peer carry (a stale mapping, another
++            // node behind either NAT on the same port), it isn't the peer.
++            // A fresh source port gets fresh mappings on every NAT.
++            if stuck && self.open_fresh_udp() {
++                self.dp.send_fresh = true;
++                let fresh = self.send_udp_probe(target, target_name, pmtu::MIN_PROBE_SIZE);
++                self.dp.send_fresh = false;
++                nw |= fresh.needs_write;
++                sent |= fresh.udp_sent;
++            }
+             if let Some(t) = self.dp.tunnels.get_mut(&target) {
+                 t.path
+                     .pmtu_mut(now)
+@@ -554,6 +568,58 @@ impl Daemon {
+         *self.last_routes.get(nid.0 as usize)?
+     }
+ 
++    /// [`Self::choose_path_address`], sent from the fresh-port socket of
++    /// the address's family while `dp.send_fresh` is set.
++    pub(super) fn choose_udp_address(&mut self, to_nid: NodeId) -> Option<(SocketAddr, u8)> {
++        let (addr, sock) = self.choose_path_address(to_nid)?;
++        let fresh = self
++            .dp
++            .send_fresh
++            .then(|| {
++                self.listeners.iter().position(|s| {
++                    s.listener.tcp.is_none() && s.listener.local.is_ipv4() == addr.is_ipv4()
++                })
++            })
++            .flatten()
++            .and_then(|i| u8::try_from(i).ok());
++        Some((addr, fresh.unwrap_or(sock)))
++    }
++
++    /// Opens a fresh-port UDP socket per listener address family, once.
++    /// Returns whether any is open.
++    fn open_fresh_udp(&mut self) -> bool {
++        if self.listeners.iter().any(|s| s.listener.tcp.is_none()) {
++            return true;
++        }
++        let mut opened: Vec<Listener> = Vec::new();
++        for slot in &self.listeners {
++            let v4 = slot.listener.local.is_ipv4();
++            if opened.iter().any(|l| l.local.is_ipv4() == v4) {
++                continue;
++            }
++            match listen::open_fresh_udp(&slot.listener, &self.settings.sockopts) {
++                Ok(l) => opened.push(l),
++                Err(e) => log::warn!(target: "tincd::net",
++                                     "Fresh UDP port on {}: {e}", slot.listener.local.ip()),
++            }
++        }
++        for l in opened {
++            let Ok(i) = u8::try_from(self.listeners.len()) else {
++                break;
++            };
++            let local = l.local;
++            match setup::register_listener(i, l, &mut self.ev) {
++                Ok(slot) => {
++                    log::info!(target: "tincd::net",
++                               "Probing unanswered peers from fresh UDP port {local}");
++                    self.listeners.push(slot);
++                }
++                Err(e) => log::warn!(target: "tincd::net", "Fresh UDP port {local}: {e}"),
++            }
++        }
++        self.listeners.iter().any(|s| s.listener.tcp.is_none())
++    }
++
+     /// Three modes: `send_locally` → `choose_local` from `edge_addrs`
+     /// [2,3]; `udp_confirmed` → stashed addr; otherwise 1-in-3 cycle:
+     /// 2 of 3 calls explore an edge addr, 3rd uses reflexive — probes
+@@ -561,9 +627,15 @@ impl Daemon {
+     ///
+     /// `adapt_socket` folded in (dual-stack: v6 target needs v6 socket).
+     /// `&mut self` for the cycle counter.
+-    pub(super) fn choose_udp_address(&mut self, to_nid: NodeId) -> Option<(SocketAddr, u8)> {
++    fn choose_path_address(&mut self, to_nid: NodeId) -> Option<(SocketAddr, u8)> {
+         let listener_addrs: Vec<SocketAddr> =
+             self.listeners.iter().map(|s| s.listener.local).collect();
++        // Fresh-port sockets come last. Only the path they confirmed uses them.
++        let n_listen = self
++            .listeners
++            .iter()
++            .take_while(|s| s.listener.tcp.is_some())
++            .count();
+ 
+         let send_locally = self
+             .dp
+@@ -579,8 +651,9 @@ impl Daemon {
+                 .filter_map(|&eid| self.edge_local_addr(eid))
+                 .map(UnderlayAddr::get)
+                 .collect();
++            let listen_addrs = listener_addrs.get(..n_listen).unwrap_or_default();
+             if let Some((addr, sock)) =
+-                local_addr::choose_local(&candidates, &mut os_rng(), &listener_addrs)
++                local_addr::choose_local(&candidates, &mut os_rng(), listen_addrs)
+             {
+                 return Some((addr, sock));
+             }
+@@ -633,7 +706,7 @@ impl Daemon {
+             .get();
+         // Exploring: any listener may be the one the peer can reach.
+         #[expect(clippy::cast_possible_truncation)] // ≤ MAXSOCKETS
+-        let any = (os_rng().next_u32() as usize % listener_addrs.len().max(1)) as u8;
++        let any = (os_rng().next_u32() as usize % n_listen.max(1)) as u8;
+         let sock = local_addr::adapt_socket(&addr, any, &listener_addrs);
+         Some((addr, sock))
+     }
+diff --git a/crates/tincd/src/listen.rs b/crates/tincd/src/listen.rs
+index dd465de0..8a198341 100644
+--- a/crates/tincd/src/listen.rs
++++ b/crates/tincd/src/listen.rs
+@@ -188,8 +188,8 @@ pub(crate) struct Listener {
+     #[cfg_attr(not(test), expect(dead_code))]
+     pub bindto: bool,
+     /// TCP listener, accepting peer conns. `Socket` owns the fd; Drop
+-    /// closes.
+-    pub tcp: Socket,
++    /// closes. `None` for a fresh-port UDP socket ([`open_fresh_udp`]).
++    pub tcp: Option<Socket>,
+     /// UDP socket, receives VPN packets.
+     pub udp: Socket,
+     /// The local bound address. `SocketAddr` not `SockAddr` — we know
+@@ -200,8 +200,8 @@ pub(crate) struct Listener {
+ impl Listener {
+     /// Borrowed TCP listener fd for `EventLoop::add`.
+     #[must_use]
+-    pub(crate) fn tcp_fd(&self) -> BorrowedFd<'_> {
+-        self.tcp.as_fd()
++    pub(crate) fn tcp_fd(&self) -> Option<BorrowedFd<'_>> {
++        self.tcp.as_ref().map(AsFd::as_fd)
+     }
+ 
+     /// Borrowed UDP socket fd for `EventLoop::add`.
+@@ -381,7 +381,7 @@ pub(crate) fn adopt_listeners_from(
+         // `bindto = false`: see fn doc.
+         listeners.push(Listener {
+             bindto: false,
+-            tcp,
++            tcp: Some(tcp),
+             udp,
+             local,
+         });
+@@ -402,6 +402,29 @@ pub(crate) fn adopt_listeners(n: usize, opts: &SockOpts) -> io::Result<Vec<Liste
+     adopt_listeners_from(SD_LISTEN_FDS_START, n, opts)
+ }
+ 
++/// A UDP socket on `like`'s address with a fresh ephemeral port and the
++/// listeners' sockopts, no TCP side: a source port no NAT on the way has
++/// a mapping for yet.
++///
++/// # Errors
++/// `socket`/`bind`.
++pub(crate) fn open_fresh_udp(like: &Listener, opts: &SockOpts) -> io::Result<Listener> {
++    let v6only = like.local.is_ipv4() || like.udp.only_v6().unwrap_or(true);
++    let opts = SockOpts {
++        shard_group: false,
++        ..opts.clone()
++    };
++    let addr = SocketAddr::new(like.local.ip(), 0);
++    let udp = setup_udp(&SockAddr::from(addr), &opts, v6only)?;
++    let local = udp.local_addr()?.as_socket().unwrap_or(addr);
++    Ok(Listener {
++        bindto: false,
++        tcp: None,
++        udp,
++        local,
++    })
++}
++
+ /// Open one UDP socket: like TCP without `listen`, plus broadcast
+ /// (`LocalDiscovery`), buffer sizes and PMTU sockopts. `O_NONBLOCK` is set here
+ /// (the data path needs it; TCP listeners only `accept` when epoll says so).
+@@ -583,7 +606,7 @@ fn open_one(
+ 
+     Some(Listener {
+         bindto,
+-        tcp,
++        tcp: Some(tcp),
+         udp,
+         local,
+     })
+diff --git a/crates/tincd/src/listen/tests.rs b/crates/tincd/src/listen/tests.rs
+index d083ed8e..9ce89faa 100644
+--- a/crates/tincd/src/listen/tests.rs
++++ b/crates/tincd/src/listen/tests.rs
+@@ -187,7 +187,7 @@ fn open_cloexec() {
+     let l = &listeners[0];
+ 
+     // F_GETFD bit 0 = FD_CLOEXEC.
+-    for fd in [l.tcp.as_fd(), l.udp.as_fd()] {
++    for fd in [l.tcp_fd().unwrap(), l.udp.as_fd()] {
+         let flags = FdFlag::from_bits_truncate(fcntl(fd, FcntlArg::F_GETFD).unwrap());
+         assert!(flags.contains(FdFlag::FD_CLOEXEC), "fd missing CLOEXEC");
+     }
+@@ -204,7 +204,7 @@ fn open_v6only_set() {
+         return;
+     };
+     // socket2 has `only_v6()` getter. Check it.
+-    assert!(l.tcp.only_v6().unwrap());
++    assert!(l.tcp.as_ref().unwrap().only_v6().unwrap());
+ }
+ 
+ /// UDP socket is non-blocking. TCP listener doesn't need to be
+@@ -410,7 +410,7 @@ fn open_fwmark_set() {
+     let listeners = open_listeners(0, AddrFamily::Ipv4, &o);
+     assert_eq!(listeners.len(), 1);
+     // Read back from both sockets — TCP and UDP.
+-    let tcp_mark = getsockopt(&listeners[0].tcp.as_fd(), sockopt::Mark).unwrap();
++    let tcp_mark = getsockopt(&listeners[0].tcp_fd().unwrap(), sockopt::Mark).unwrap();
+     let udp_mark = getsockopt(&listeners[0].udp.as_fd(), sockopt::Mark).unwrap();
+     assert_eq!(tcp_mark, 0x1234);
+     assert_eq!(udp_mark, 0x1234);
+@@ -557,7 +557,7 @@ fn adopt_listeners_from_high_fd() {
+     assert_eq!(udp_addr.port(), want_addr.port());
+ 
+     // CLOEXEC was set. Probe via F_GETFD.
+-    let flags = fcntl(listeners[0].tcp.as_fd(), FcntlArg::F_GETFD).unwrap();
++    let flags = fcntl(listeners[0].tcp_fd().unwrap(), FcntlArg::F_GETFD).unwrap();
+     assert!(
+         FdFlag::from_bits_truncate(flags).contains(FdFlag::FD_CLOEXEC),
+         "adopted TCP fd should be CLOEXEC"
+diff --git a/crates/tincd/src/udp_path.rs b/crates/tincd/src/udp_path.rs
+index 8b5059a5..9d8d5549 100644
+--- a/crates/tincd/src/udp_path.rs
++++ b/crates/tincd/src/udp_path.rs
+@@ -180,6 +180,17 @@ impl UdpPath {
+         }
+     }
+ 
++    /// Unconfirmed, and our probes went unanswered for `timeout`.
++    #[must_use]
++    pub(crate) fn unanswered_for(&self, now: Instant, timeout: Duration) -> bool {
++        !self.confirmed()
++            && self
++                .pmtu
++                .as_ref()
++                .and_then(|p| p.unanswered_since)
++                .is_some_and(|t| now.saturating_duration_since(t) >= timeout)
++    }
++
+     /// A seen address proves only the peer→us leg. Once our probes to it
+     /// went unanswered for `timeout` (a flushed NAT mapping, a rewritten
+     /// source), it is no better than a hint: release it so edge addresses
+@@ -189,18 +200,12 @@ impl UdpPath {
+         let Endpoint::Seen { addr, .. } = self.endpoint else {
+             return false;
+         };
+-        if self.confirmed() {
++        if !self.unanswered_for(now, timeout) {
+             return false;
+         }
+-        let Some(p) = self.pmtu.as_mut() else {
+-            return false;
+-        };
+-        if p.unanswered_since
+-            .is_none_or(|t| now.saturating_duration_since(t) < timeout)
+-        {
+-            return false;
++        if let Some(p) = self.pmtu.as_mut() {
++            p.unanswered_since = None;
+         }
+-        p.unanswered_since = None;
+         self.endpoint = Endpoint::Hint(addr);
+         true
+     }
+diff --git a/docs/FIREWALL.md b/docs/FIREWALL.md
+index 46ab8075..348e4831 100644
+--- a/docs/FIREWALL.md
++++ b/docs/FIREWALL.md
+@@ -12,6 +12,10 @@ The UPnP/PCP port-mapper uses outbound UDP only.
+ Its replies are accepted by the `ct state established` rule every
+ stateful firewall already has, so they need no extra inbound rule.
+ 
++A peer whose UDP probes go unanswered for `UDPDiscoveryTimeout` is
++also probed from one extra ephemeral UDP port. That is outbound
++too; only egress filters pinned to source port 655 need to allow it.
++
+ ## nftables
+ 
+ ```sh
+diff --git a/docs/TROUBLESHOOTING.md b/docs/TROUBLESHOOTING.md
+index e873de15..fc1e6faf 100644
+--- a/docs/TROUBLESHOOTING.md
++++ b/docs/TROUBLESHOOTING.md
+@@ -131,6 +131,16 @@ one extra hop.
+    peer's host file. `tinc info PEER` shows `Options: tcponly` /
+    `indirect` when set.
+ 
++5. **Your NAT mapping towards the peer belongs to someone else** -
++   another node behind the same NAT (or a container masqueraded
++   behind the peer's host) on the same `Port`, or a stale mapping a
++   departed device left behind. Your probes then land elsewhere.
++   After `UDPDiscoveryTimeout` without an answer, tincd also probes
++   from a fresh ephemeral port (INFO `Probing unanswered peers from
++   fresh UDP port ...`), which gets new mappings on every NAT. If
++   that confirms, the peer's `tinc info` shows that port as your
++   address.
++
+ **Fix** - open UDP `Port` inbound, enable `UPnP = yes` if behind a
+ consumer router, or accept TCP relay for that peer. For the
+ asymmetric case there is nothing to fix on the tincd side.
+-- 
+2.56.1
+
