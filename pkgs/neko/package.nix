@@ -4,6 +4,7 @@
   buildGoModule,
   buildNpmPackage,
   fetchFromGitHub,
+  fetchpatch,
   autoreconfHook,
   pkg-config,
   wrapGAppsHook3,
@@ -122,6 +123,29 @@ buildGoModule {
   # first address's socket (or TCP candidate) for a peer and drops checks
   # arriving on the others.
   patches = [ ./udpmux-ips.patch ];
+
+  # CVE-2026-135388 (pion/dtls v3 < 3.1.13, v2 all): the handshake signature
+  # check takes the primitive from the certificate's key type but the digest
+  # from the peer-chosen signature scheme, so an on-path attacker who has the
+  # peer's (public) certificate can forge ServerKeyExchange/CertificateVerify
+  # and impersonate that peer. WebRTC fingerprint checks don't help: the
+  # attacker presents the genuine certificate. The browser sessions on atlas
+  # and styx forward neko's WebRTC ports from neoprism's public addresses.
+  # Fix: upstream commit cb560535 (in 3.1.13) applied to the vendored v3.1.2
+  # (vendor/ is the copy of goModules made in configurePhase); 3.1.13 itself
+  # would pull in pion/transport/v5. The patch fails to apply once neko
+  # vendors a fixed dtls, then drop it.
+  postConfigure = ''
+    chmod -R u+w vendor/github.com/pion/dtls/v3
+    patch -p1 -d vendor/github.com/pion/dtls/v3 < ${
+      fetchpatch {
+        name = "CVE-2026-135388.patch";
+        url = "https://github.com/pion/dtls/commit/cb560535461a483f2930a91a474e72fa6b615b87.patch";
+        includes = [ "crypto.go" ];
+        hash = "sha256-DR9cfbSl7XCjRYXFa+quw8YGGxDt5I79572iosd8eJQ=";
+      }
+    }
+  '';
 
   ldflags = [
     "-s"

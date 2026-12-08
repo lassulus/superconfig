@@ -58,6 +58,8 @@ in
 
   services.niks3 = {
     enable = true;
+    # the module's default with security fixes (pkgs/niks3-server)
+    serverPackage = self.packages.${pkgs.stdenv.hostPlatform.system}.niks3-server;
     s3 = {
       inherit endpoint bucket region;
       accessKeyFile = vars.niks3.files."s3-access-key".path;

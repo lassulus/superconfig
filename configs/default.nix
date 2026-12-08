@@ -20,7 +20,6 @@ in
     ../modules
 
     # Import individual configurations
-    ./security-fixes
     ./build-fixes
     ./nixpkgs.nix
     ./gc.nix
@@ -324,4 +323,16 @@ in
   # disable doc usually
   documentation.nixos.enable = lib.mkDefault false;
 
+  # overlays/security/cve-2026-74533.nix, only where Bluetooth is on: the
+  # other 6.18 machines don't rebuild their kernel for it
+  boot.kernelPatches =
+    lib.mkIf
+      (
+        config.hardware.bluetooth.enable
+        && lib.versions.majorMinor config.boot.kernelPackages.kernel.version == "6.18"
+      )
+      [
+        pkgs.kernelPatches.cve-2026-74533-bluetooth-iso
+        pkgs.kernelPatches.cve-2026-90256-bluetooth-l2cap
+      ];
 }

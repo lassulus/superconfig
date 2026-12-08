@@ -143,13 +143,26 @@ buildGoModule (finalAttrs: {
     statik
   ];
 
+  # CVE-2026-116587 (go-jose < 4.1.6): a JWS whose header embeds a JWK with a
+  # crafted RSA private key burns CPU in rsa.PrivateKey.Validate during
+  # ParseSigned, before algorithm or signature are checked; zitadel
+  # (id.lassul.us) parses client assertions, JWT bearer grants and access
+  # tokens from anyone. go-jose 4.1.6 in go.mod: the replace fails once
+  # upstream has moved past 4.1.4, then drop it and the vendorHash below.
   postPatch = ''
     substituteInPlace internal/api/ui/login/static/resources/generate.go \
       --replace-fail "pnpm sass" "sass"
+    substituteInPlace go.mod \
+      --replace-fail "github.com/go-jose/go-jose/v4 v4.1.4" "github.com/go-jose/go-jose/v4 v4.1.6"
+    printf '%s\n' \
+      "github.com/go-jose/go-jose/v4 v4.1.6 h1:sNRkftxFJxwsILiQukqp5z83QBSmntVwmgRY7AqBDO4=" \
+      "github.com/go-jose/go-jose/v4 v4.1.6/go.mod h1:x4oUasVrzR7071A4TnHLGSPpNOm2a21K9Kf04k1rs08=" \
+      >> go.sum
   '';
 
   proxyVendor = true;
-  vendorHash = goModulesHash;
+  # goModulesHash with go-jose 4.1.6 (CVE-2026-116587 in postPatch)
+  vendorHash = "sha256-bWdb1mS613cF0rzCxotgk4ym79TdzAUV/Qv8k4qFs48=";
   ldflags = [
     "-s"
     "-w"
