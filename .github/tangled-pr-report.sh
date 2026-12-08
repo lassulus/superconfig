@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Comments the result of a ci.yml run for a tangled.org PR round on the PR,
 # as slopulus (app password TANGLED_APP_PASSWORD).
-# Env: PR, SHA, RESULTS (the needed jobs' results), ANY_JOBS (a machine was
-# built), GH_TOKEN (read the run's jobs), TANGLED_APP_PASSWORD.
+# Env: PR, SHA, RESULTS (the needed jobs' results), GH_TOKEN (read the run's
+# jobs), TANGLED_APP_PASSWORD.
 set -euo pipefail
 run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
 ok=true
@@ -10,8 +10,7 @@ for r in $RESULTS; do
   [ "$r" = success ] || [ "$r" = skipped ] || ok=false
 done
 if $ok; then
-  if [ "$ANY_JOBS" = true ]; then what="checks and changed machines built"; else what="checks built, no machine changed"; fi
-  body="CI ✓ \`${SHA:0:12}\`: $what. [run]($run_url)"
+  body="CI ✓ \`${SHA:0:12}\`: checks and machines built. [run]($run_url)"
 else
   # job names come from the PR (machine and check names): letters only
   failed=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" \

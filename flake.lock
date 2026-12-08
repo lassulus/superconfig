@@ -105,36 +105,6 @@
     },
     "crane": {
       "locked": {
-        "lastModified": 1791754810,
-        "narHash": "sha256-cN0Mgk+sQtCJcGWs9H4M0CnLRAuC4I8aCwiBTcBJs6E=",
-        "owner": "ipetkov",
-        "repo": "crane",
-        "rev": "bd63bf1d0a0f6dcacd7549c714a671ee63b0db6a",
-        "type": "github"
-      },
-      "original": {
-        "owner": "ipetkov",
-        "repo": "crane",
-        "type": "github"
-      }
-    },
-    "crane_2": {
-      "locked": {
-        "lastModified": 1796168165,
-        "narHash": "sha256-YWX0RjFUUEPLpV0YAtHc9YNWkcR8Y7RDJ97E5Dmo5gE=",
-        "owner": "ipetkov",
-        "repo": "crane",
-        "rev": "5b11710bb76ad7a97764dc630775a89d34d8c019",
-        "type": "github"
-      },
-      "original": {
-        "owner": "ipetkov",
-        "repo": "crane",
-        "type": "github"
-      }
-    },
-    "crane_3": {
-      "locked": {
         "lastModified": 1796168165,
         "narHash": "sha256-YWX0RjFUUEPLpV0YAtHc9YNWkcR8Y7RDJ97E5Dmo5gE=",
         "owner": "ipetkov",
@@ -320,31 +290,6 @@
         "type": "github"
       }
     },
-    "hestia": {
-      "inputs": {
-        "crane": "crane",
-        "nixpkgs": [
-          "nixpkgs"
-        ],
-        "treefmt-nix": [
-          "treefmt-nix"
-        ]
-      },
-      "locked": {
-        "lastModified": 1794563122,
-        "narHash": "sha256-pwWHcjMuLPUdo3f7rlAqCV6/mZfN6JS2+9BfDVKYcCA=",
-        "owner": "lassulus",
-        "repo": "hestia",
-        "rev": "084070e0c41b343a1d7065de5165081cdc996e83",
-        "type": "github"
-      },
-      "original": {
-        "owner": "lassulus",
-        "ref": "nar-low-memory",
-        "repo": "hestia",
-        "type": "github"
-      }
-    },
     "home-manager": {
       "inputs": {
         "nixpkgs": [
@@ -363,27 +308,6 @@
       "original": {
         "owner": "nix-community",
         "repo": "home-manager",
-        "type": "github"
-      }
-    },
-    "iets": {
-      "inputs": {
-        "crane": "crane_2",
-        "nixpkgs": [
-          "nixpkgs"
-        ]
-      },
-      "locked": {
-        "lastModified": 1796682722,
-        "narHash": "sha256-FI3c+i5BoDun5RAau5B2UBN7LSO9jfOPNPmHcq51Tio=",
-        "owner": "numtide",
-        "repo": "iets",
-        "rev": "be6a2f93510e8aed5506ede6c89391dafe15372b",
-        "type": "github"
-      },
-      "original": {
-        "owner": "numtide",
-        "repo": "iets",
         "type": "github"
       }
     },
@@ -700,8 +624,6 @@
         "disko": "disko",
         "droid-nix": "droid-nix",
         "hermes-agent": "hermes-agent",
-        "hestia": "hestia",
-        "iets": "iets",
         "kartei": "kartei",
         "llm-agents": "llm-agents",
         "niks3": "niks3",
@@ -805,7 +727,7 @@
     },
     "tincr": {
       "inputs": {
-        "crane": "crane_3",
+        "crane": "crane",
         "fenix": "fenix",
         "nixpkgs": [
           "nixpkgs"

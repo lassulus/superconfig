@@ -127,13 +127,13 @@ tg pr create -R lass.pds.lassul.us/superconfig \
 
 The user reviews and merges on tangled.org. Every hour (or on demand)
 `.github/workflows/mirror-from-knot.yml` fast-forwards GitHub master to the
-knot's master and then runs CI (`.github/workflows/ci.yml`): the build of all
-NixOS machines on GitHub runners, with hestia (GitHub Actions cache) as
-binary cache; every CI build is pushed to cache.lassul.us (niks3), so
-deploys substitute the toplevels from there. Every 5 minutes
+knot's master and then runs CI (`.github/workflows/ci.yml`): the checks on
+GitHub runners, the NixOS machines on the build farm (`configs/nix-farm`,
+farm.lassul.us), whose builders push every output to cache.lassul.us
+(niks3), so deploys substitute the toplevels from there. Every 5 minutes
 `.github/workflows/tangled-prs.yml` runs the same CI on new rounds of open
-PRs (without pushing to the cache) and comments the result on the PR; wait
-for "CI ✓" before asking for review. Never push or merge on
+PRs (their builds reach the cache too) and comments the result on the PR;
+wait for "CI ✓" before asking for review. Never push or merge on
 GitHub: a diverged GitHub master stops the mirror.
 
 ## Machine Facts and Secrets via vars

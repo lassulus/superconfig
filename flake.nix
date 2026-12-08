@@ -73,9 +73,9 @@
     # wrappers.url = "git+file:/home/lass/src/wrappers";
     wrappers.inputs.nixpkgs.follows = "nixpkgs";
 
-    # S3-backed binary cache cache.lassul.us (configs/nix-cache.nix), CI
-    # pushes its builds there. Fork for `push --ignore-upstream-key` (not
-    # upstream yet). It rebases onto
+    # S3-backed binary cache cache.lassul.us (configs/nix-cache.nix), the
+    # build farm and CI push their builds there. Fork for
+    # `push --ignore-upstream-key` (not upstream yet). It rebases onto
     # Mic92/niks3 daily (its .github/workflows/rebase-upstream.yml), so
     # `nix flake update niks3` follows upstream.
     niks3.url = "github:lassulus/niks3";
@@ -91,23 +91,9 @@
     nix-grpc-store.inputs.nixpkgs.follows = "nixpkgs";
     nix-grpc-store.inputs.niks3.follows = "niks3";
 
-    # CI's binary cache on the GitHub Actions cache. Fork branch with the
-    # fix for pack reads hanging after an Azure 503 (Mic92/hestia PR 189)
-    # plus streamed NARs (the barnacle VM image did not fit in a macOS
-    # runner's memory); back to the Mic92/hestia@v3 release binary once
-    # both are released.
-    hestia.url = "github:lassulus/hestia/nar-low-memory";
-    hestia.inputs.nixpkgs.follows = "nixpkgs";
-    hestia.inputs.treefmt-nix.follows = "treefmt-nix";
-
     byoidc.url = "github:lassulus/byoidc";
     byoidc.inputs.nixpkgs.follows = "nixpkgs";
     byoidc.inputs.treefmt-nix.follows = "treefmt-nix";
-
-    # Nix evaluator in Rust, CI evaluates the machines with its eval-jobs
-    # (.github/workflows/ci.yml). No import from derivation there.
-    iets.url = "github:numtide/iets";
-    iets.inputs.nixpkgs.follows = "nixpkgs";
 
     # Nix on Android, the phone massulus (machines/massulus/droid-nix.nix)
     droid-nix.url = "github:lassulus/droid-nix";
@@ -295,8 +281,8 @@
         map (dir: ./tools + "/${dir}/flake-module.nix") toolDirs
       );
       flake.nixosConfigurations = clan.config.nixosConfigurations;
-      # The machine toplevels as plain derivations, for CI's build matrix
-      # (nix-eval-jobs, .github/workflows/ci.yml).
+      # The machine toplevels as plain derivations, for CI's machine jobs
+      # (.github/workflows/ci.yml) and tools/cve-scan.
       flake.ciToplevels = nixpkgs.lib.mapAttrs (
         _: c: c.config.system.build.toplevel
       ) clan.config.nixosConfigurations;
@@ -335,12 +321,12 @@
                   a: if lib.hasPrefix "--unset " a then lib.splitString " " a else [ a ]
                 ) o.makeWrapperArgs;
               });
-          # CI pushes its builds to cache.lassul.us with it (.github/niks3-push.sh)
+          # CI pushes the builds of its GitHub runners to cache.lassul.us with
+          # it (.github/niks3-push.sh)
           packages.niks3 = inputs.niks3.packages.${system}.niks3;
-          # CI's binary cache daemon (the `binary` of the Mic92/hestia action)
-          packages.hestia = inputs.hestia.packages.${system}.default;
-          # CI's eval job evaluates ciToplevels with it
-          packages.iets = inputs.iets.packages.${system}.default;
+          # CI builds the machines on the build farm with it
+          # (.github/farm-build.sh)
+          packages.nix-with-grpc = inputs.nix-grpc-store.lib.wrapNix pkgs pkgs.nixVersions.latest;
           devShells.default = pkgs.mkShellNoCC {
             packages = [
               self.packages.${pkgs.system}.pass

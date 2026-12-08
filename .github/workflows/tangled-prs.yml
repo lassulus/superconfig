@@ -7,8 +7,9 @@ name: tangled-prs
 # slopulus).
 #
 # Workflows and scripts always come from master; the PR commit is only
-# evaluated and built by Nix, and nothing is pushed to cache.lassul.us
-# (master's CI does that after the merge).
+# evaluated and built by Nix: the machines on the build farm
+# (configs/nix-farm), whose builders push every output to cache.lassul.us,
+# PR rounds included; the jobs on GitHub runners push theirs there too.
 on:
   schedule:
     - cron: "*/5 * * * *"
@@ -47,8 +48,8 @@ jobs:
       matrix: ${{ fromJSON(needs.poll.outputs.matrix) }}
     permissions:
       contents: read
-      actions: read # hestia: detect evicted cache entries upfront
-      id-token: write # requested by ci.yml's jobs; unused, CI_PUSH=false
+      actions: read # ci.yml's summary: the run's job results
+      id-token: write # ci.yml: the build farm and niks3
     uses: ./.github/workflows/ci.yml
     with:
       pr: ${{ matrix.pr }}
