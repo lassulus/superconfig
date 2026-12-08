@@ -127,6 +127,9 @@
           }
         );
         specialArgs.self = self;
+        # the flake's nixpkgs instance (nixpkgs.nix) also for clan's
+        # per-system evaluations of the machines (vars generation)
+        pkgsForSystem = system: self.pkgs.${system} or null;
         modules = import ./clan_modules { inherit nixpkgs; };
         vars.settings.secretStore = "password-store";
         meta.domain = "s";
@@ -288,12 +291,11 @@
       flake.ciToplevels = nixpkgs.lib.mapAttrs (
         _: c: c.config.system.build.toplevel
       ) clan.config.nixosConfigurations;
-      # The phone, CI builds it on aarch64 (.github/workflows/ci.yml)
+      # The phone, CI builds it on aarch64 (.github/workflows/ci.yml). Its
+      # overlay only trims the phone's closure (*-phone packages), so it
+      # stays machine-local, on top of the flake's nixpkgs instance.
       flake.droidNixConfigurations.massulus = inputs.droid-nix.lib.droidNixConfiguration {
-        pkgs = import nixpkgs {
-          system = "aarch64-linux";
-          overlays = [ (import ./machines/massulus/overlay.nix) ];
-        };
+        pkgs = self.pkgs.aarch64-linux.appendOverlays [ (import ./machines/massulus/overlay.nix) ];
         modules = [ ./machines/massulus/droid-nix.nix ];
         extraSpecialArgs.self = self;
       };

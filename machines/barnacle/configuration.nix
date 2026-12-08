@@ -10,8 +10,8 @@
     self.inputs.nix-index-database.darwinModules.nix-index
     self.inputs.nix-rosetta-builder.darwinModules.default
     ./retiolum.nix
-    # nixpkgs overlays, shared with the NixOS machines (configs/default.nix)
-    ../../configs/build-fixes
+    # the flake's nixpkgs instance, shared with the NixOS machines
+    ../../configs/nixpkgs.nix
   ];
   clan.core.networking.targetHost = "root@localhost";
   programs.nix-index-database.comma.enable = true;
@@ -126,8 +126,7 @@
       # vector type 29" — newer kernels (6.18+) expose AT_MINSIGSTKSZ which
       # Rosetta doesn't handle yet.
       # https://github.com/lima-vm/lima/issues/3592
-      boot.kernelPackages =
-        (import self.inputs.nixpkgs { system = "aarch64-linux"; }).linuxKernel.packages.linux_6_12;
+      boot.kernelPackages = self.pkgs.aarch64-linux.linuxKernel.packages.linux_6_12;
     };
   };
 

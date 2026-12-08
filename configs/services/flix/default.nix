@@ -506,15 +506,6 @@
     mode = "0775";
   };
 
-  # sonarr needs unsecure packages
-  nixpkgs.config.permittedInsecurePackages = [
-    "aspnetcore-runtime-wrapped-6.0.36"
-    "aspnetcore-runtime-6.0.36"
-    "dotnet-sdk-wrapped-6.0.428"
-    "dotnet-sdk-6.0.428"
-    "olm-3.2.16"
-  ];
-
   # indexers
   services.prowlarr = {
     enable = true;

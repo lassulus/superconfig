@@ -148,16 +148,18 @@ in
       pkgs.bubblewrap
     ];
     serviceConfig.User = lib.mkForce "radio";
-  };
-
-  nixpkgs.config.packageOverrides = opkgs: {
-    liquidsoap = opkgs.liquidsoap.override {
-      runtimePackages = with opkgs; [
-        bubblewrap
-        curl
-        ffmpeg
-      ];
-    };
+    # the module runs pkgs.liquidsoap, it has no package option
+    serviceConfig.ExecStart =
+      let
+        liquidsoap = pkgs.liquidsoap.override {
+          runtimePackages = with pkgs; [
+            bubblewrap
+            curl
+            ffmpeg
+          ];
+        };
+      in
+      lib.mkForce "${liquidsoap}/bin/liquidsoap ${config.services.liquidsoap.streams.radio}";
   };
   services.icecast = {
     enable = true;

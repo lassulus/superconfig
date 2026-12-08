@@ -22,10 +22,10 @@ in
     # Import individual configurations
     ./security-fixes
     ./build-fixes
+    ./nixpkgs.nix
     ./gc.nix
     ./mc.nix
     ./zsh.nix
-    ./htop.nix
     ./tor-ssh.nix
     ./networkd.nix
     ./pinned-registry.nix
@@ -171,8 +171,6 @@ in
     EDITOR=vim
   '';
 
-  nixpkgs.config.allowUnfree = true;
-
   environment.systemPackages = with pkgs; [
     self.packages.${pkgs.system}.nvim
     self.packages.${pkgs.system}.tmux
@@ -190,7 +188,8 @@ in
     alacritty.terminfo
 
     #monitoring tools
-    htop
+    # wins over the plain htop clan-core adds
+    (lib.hiPrio (pkgs.callPackage ./htop.nix { }))
     iotop
 
     #network
@@ -324,4 +323,5 @@ in
 
   # disable doc usually
   documentation.nixos.enable = lib.mkDefault false;
+
 }

@@ -1,7 +1,7 @@
 { inputs, lib, ... }:
 {
   perSystem =
-    { system, ... }:
+    { pkgs, system, ... }:
     {
       # nix build .#kiosk-stick-iso, then dd result/iso/kiosk-stick.iso to the stick
       packages = lib.optionalAttrs (system == "x86_64-linux") {
@@ -9,7 +9,7 @@
           (inputs.nixpkgs.lib.nixosSystem {
             modules = [
               ./configuration.nix
-              { nixpkgs.hostPlatform = system; }
+              { nixpkgs.pkgs = pkgs; }
             ];
           }).config.system.build.isoImage;
       };

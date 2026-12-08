@@ -59,9 +59,19 @@ EVAL_EXPR = """
 let
   flake = builtins.getFlake %(flake)s;
   base = flake.%(kind)sConfigurations.${%(machine)s};
+  # the machines may get an external nixpkgs instance (nixpkgs.pkgs), so this
+  # imports it again with the extra config
   sys = base.extendModules {
     modules = [
-      { nixpkgs.config.problems.matchers = [ { kind = "maintainerless"; handler = "warn"; } ]; }
+      {
+        nixpkgs.pkgs = base.pkgs.lib.mkForce (import base.pkgs.path {
+          localSystem = base.pkgs.stdenv.hostPlatform;
+          inherit (base.pkgs) overlays;
+          config = base.pkgs.config // {
+            problems.matchers = [ { kind = "maintainerless"; handler = "warn"; } ];
+          };
+        });
+      }
     ];
   };
   top = if %(kind_str)s == "nixos" then sys.config.system.build.toplevel else sys.system;
