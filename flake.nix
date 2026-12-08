@@ -258,6 +258,8 @@
       ];
       imports = [
         ./formatter.nix
+        ./nixpkgs.nix
+        ./overlays/flake-module.nix
         ./pkgs/flake-module.nix
         ./keys/flake-module.nix
         ./skills/flake-module.nix
