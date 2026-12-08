@@ -98,7 +98,10 @@ in
     # sticker conversion
     path = [
       pkgs.lottieconverter
-      pkgs.ffmpeg-headless
+      # CVE-2026-145314, see overlays/security/cve-2026-145314.nix
+      (pkgs.ffmpeg-headless.overrideAttrs (old: {
+        patches = old.patches ++ [ ../../../../overlays/security/cve-2026-145314.patch ];
+      }))
     ];
 
     # the secrets go into the config only at runtime: the appservice tokens
