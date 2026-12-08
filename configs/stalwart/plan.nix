@@ -254,6 +254,13 @@ in
       level = "info";
     };
   })
+  # failed logins too (debug by default): who trips the login ban
+  (reconcile "EventTracingLevel" [ "event" ] {
+    auth-failed = {
+      event = "auth.failed";
+      level = "info";
+    };
+  })
   # DNSSEC-validating kresd
   (update "DnsResolver" {
     "@type" = "Custom";
