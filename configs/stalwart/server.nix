@@ -223,8 +223,8 @@ in
     };
   };
 
-  # App passwords and shares after every start of Stalwart and hourly (new
-  # mailboxes get the shares).
+  # App passwords and shares after every start of Stalwart (a new mailbox
+  # gets its shares at the next start).
   systemd.services.stalwart-reconcile = {
     wantedBy = [ "multi-user.target" ];
     requires = [ "stalwart.service" ];
@@ -245,9 +245,5 @@ in
       Restart = "on-failure";
       RestartSec = "10s";
     };
-  };
-  systemd.timers.stalwart-reconcile = {
-    wantedBy = [ "timers.target" ];
-    timerConfig.OnUnitActiveSec = "1h";
   };
 }
