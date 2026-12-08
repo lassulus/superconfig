@@ -27,7 +27,8 @@ import androidx.webkit.WebViewFeature;
  * through `Assist` when a call starts and ends, and CallService keeps the app in the foreground
  * meanwhile. The WebView's window always counts as visible, so Chromium never pauses the page:
  * the call goes on behind other apps and with the screen off. ASSIST and VOICE_COMMAND start a
- * call (the page asks autostart(), or gets the assistautostart event once loaded).
+ * call (the page asks autostart(), or gets the assistautostart event once loaded); during a call
+ * the same event hangs it up, and so does the headset button (CallService's media session).
  */
 public class MainActivity extends Activity {
     private static final String URL = "https://hermes.lassul.us";
@@ -79,6 +80,17 @@ public class MainActivity extends Activity {
             }, 1);
         }
         take(getIntent());
+        CallService.headsetButton = new Runnable() {
+            @Override
+            public void run() {
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        tellPage();
+                    }
+                });
+            }
+        };
         page.loadUrl(URL);
     }
 
@@ -88,10 +100,14 @@ public class MainActivity extends Activity {
         take(intent);
         if (autostart) {
             // The page is loaded already, maybe in a call: tell it instead of reloading.
-            page.evaluateJavascript(
-                    "window.assistAutostart = true; window.dispatchEvent(new Event('assistautostart'));",
-                    null);
+            tellPage();
         }
+    }
+
+    // The page starts a call, or hangs up the running one.
+    private void tellPage() {
+        page.evaluateJavascript(
+                "window.assistAutostart = true; window.dispatchEvent(new Event('assistautostart'));", null);
     }
 
     // ASSIST and VOICE_COMMAND come over the lock screen, until the call ends.
@@ -108,6 +124,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        CallService.headsetButton = null;
         stopService(new Intent(this, CallService.class));
         page.destroy();
         super.onDestroy();
