@@ -26,6 +26,35 @@ The repository manages multiple overlay networks:
 - `modules/`: Custom NixOS module definitions
 - Stockholm modules are also imported for krebs infrastructure
 
+### nixpkgs, Security Fixes and Build Fixes
+- `nixpkgs.nix`: the one nixpkgs instance per system, imported once with
+  `overlays.default` and the nixpkgs config (allowUnfree,
+  permittedInsecurePackages). It is the perSystem `pkgs` of packages, checks
+  and devShells, flake output `pkgs.<system>`, and `nixpkgs.pkgs` of every
+  machine (`configs/nixpkgs.nix`). Modules NEVER set `nixpkgs.overlays` or
+  `nixpkgs.config`; that goes here or into an overlay.
+- `overlays/security/<cve>.nix`: one plain overlay (`final: prev: { ... }`)
+  per CVE in a nixpkgs package, patch files next to it, named after the CVE.
+  Header comment: what is vulnerable, who is exposed, where the fix comes
+  from. Overriding a package here reaches every consumer: the machines and
+  the flake's own packages (`pkgs/`, `tools/`), not the packages other flakes
+  build (`inputs.<x>.packages`).
+- `overlays/fixes/<package>.nix`: one overlay per build or evaluation fix of
+  a nixpkgs package (failing build, missing passthru, insecure marker).
+- Every security overlay (and build fix, where it can tell) asserts what it
+  expects from nixpkgs (usually the version it patches) with
+  `prev.lib.assertMsg`, evaluated with the attribute it sets, so the
+  evaluation fails once nixpkgs ships the fix. The flake check
+  `overlay-tripwires` evaluates every attribute the overlays set, also those
+  no machine uses. When it trips: check upstream, then drop or update the
+  overlay.
+- Packages of this flake (`pkgs/`) get their fixes in the package itself,
+  with the same kind of header comment, written so that it fails (e.g.
+  `substituteInPlace --replace-fail`, a patch that no longer applies) once
+  upstream has the fix.
+- Overlays only for one machine (e.g. `machines/massulus/overlay.nix`, the
+  phone's closure trimming) stay with that machine.
+
 ## Common Development Commands
 
 ```bash
