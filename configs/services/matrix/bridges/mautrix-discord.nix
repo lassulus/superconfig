@@ -1,4 +1,5 @@
 {
+  self,
   config,
   pkgs,
   ...
@@ -8,9 +9,10 @@ let
   appservice = appservices.bridges.discord;
 in
 {
-  # links libolm, which nixpkgs marks insecure: overlays/fixes/olm.nix
   services.mautrix-discord = {
     enable = true;
+    # links libolm, which nixpkgs marks insecure; the package has no goolm option
+    package = pkgs.mautrix-discord.override { olm = self.lib.secureify pkgs.olm; };
     # AS_TOKEN / HS_TOKEN of the registration Synapse uses (./appservices.nix);
     # the module writes them into its own registration on every start
     environmentFile = appservice.tokens;

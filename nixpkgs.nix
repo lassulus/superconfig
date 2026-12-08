@@ -21,18 +21,7 @@
       _module.args.pkgs = import inputs.nixpkgs {
         inherit system;
         overlays = [ self.overlays.default ];
-        config = {
-          allowUnfree = true;
-          permittedInsecurePackages = [
-            # sonarr (configs/services/flix)
-            "aspnetcore-runtime-wrapped-6.0.36"
-            "aspnetcore-runtime-6.0.36"
-            "dotnet-sdk-wrapped-6.0.428"
-            "dotnet-sdk-6.0.428"
-            # daedalus
-            "python3.13-ecdsa-0.19.1"
-          ];
-        };
+        config.allowUnfree = true;
       };
     };
 
