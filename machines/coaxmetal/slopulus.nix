@@ -176,6 +176,13 @@ in
     settings.voice.voice_chat_mode = "gpt-live";
     settings.voice.gpt_live.voice = "marin";
     settings.voice.gpt_live.model = "gpt-live-1.1";
+    # Voice turns (GPT-Live delegations) on the main model (Opus). Set
+    # explicitly: the activation merges settings into the existing
+    # config.yaml, so dropping the old Sonnet pin left it in place.
+    settings.auxiliary.voice_chat = {
+      provider = "main";
+      model = "";
+    };
     # In lass's first calls the voice invented mails Hermes never sent and
     # said "marking it read" without delegating, so nothing happened.
     settings.voice.gpt_live.instructions = ''
