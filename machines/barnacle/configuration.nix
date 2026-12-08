@@ -12,6 +12,8 @@
     ./retiolum.nix
     # the flake's nixpkgs instance, shared with the NixOS machines
     ../../configs/nixpkgs.nix
+    # build farm (configs/nix-farm) as remote builder for x86_64-linux
+    ../../configs/nix-farm/client.nix
   ];
   clan.core.networking.targetHost = "root@localhost";
   programs.nix-index-database.comma.enable = true;

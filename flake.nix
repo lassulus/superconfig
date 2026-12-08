@@ -82,6 +82,15 @@
     niks3.inputs.nixpkgs.follows = "nixpkgs";
     niks3.inputs.treefmt-nix.follows = "treefmt-nix";
 
+    # Build farm (configs/nix-farm): nix-grpc-daemon, its envoy balancer and
+    # the grpc:// store plugin. Not in nixpkgs. Its NixOS modules build the
+    # packages from the source tree they come with (nix/packages), so the
+    # source has to be there at evaluation time, without import from
+    # derivation (CI evaluates without IFD).
+    nix-grpc-store.url = "github:Mic92/nix-grpc-store";
+    nix-grpc-store.inputs.nixpkgs.follows = "nixpkgs";
+    nix-grpc-store.inputs.niks3.follows = "niks3";
+
     # CI's binary cache on the GitHub Actions cache. Fork branch with the
     # fix for pack reads hanging after an Azure 503 (Mic92/hestia PR 189)
     # plus streamed NARs (the barnacle VM image did not fit in a macOS
@@ -370,6 +379,7 @@
                 inherit pkgs;
                 inherit (self.packages.${system}) helios-server;
               };
+              nix-farm = import ./configs/nix-farm/test.nix { inherit pkgs self; };
             };
         };
       flake.lib = import ./lib { inherit (nixpkgs) lib; };

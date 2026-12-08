@@ -7,6 +7,9 @@
   imports = [
     ../../configs
     ../../configs/retiolum.nix
+    # build farm (configs/nix-farm): builds for it, uses it as remote builder
+    ../../configs/nix-farm/builder.nix
+    ../../configs/nix-farm/client.nix
     ../../configs/services/continuum
     ../../configs/services/agentd
     # shared browser sessions (browser.lassul.us through neoprism)

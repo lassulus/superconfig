@@ -4,6 +4,9 @@
   imports = [
     ../../configs
     ../../configs/retiolum.nix
+    # build farm (configs/nix-farm): builds for it, uses it as remote builder
+    ../../configs/nix-farm/builder.nix
+    ../../configs/nix-farm/client.nix
     ../../configs/browsers.nix
     ../../configs/network-manager.nix
     ../../configs/syncthing.nix

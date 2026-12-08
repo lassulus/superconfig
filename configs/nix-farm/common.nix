@@ -1,0 +1,54 @@
+# Build farm: nix-grpc-store (https://github.com/Mic92/nix-grpc-store, see
+# its docs/farm.md). Values shared by its parts, which run on different
+# machines and so cannot read each other's config:
+#
+# - scheduler.nix (neoprism): nix-grpc-daemon with only the scheduler role,
+#   its lock in niks3's database (configs/nix-cache.nix), and envoy in front
+#   of the farm, public at farm.lassul.us.
+# - builder.nix: nix-grpc-daemon with only the builder role, reached by envoy
+#   over retiolum, at the lowest CPU and IO priority. Publishes every output
+#   to cache.lassul.us through niks3.
+# - client.nix: the farm in nix.buildMachines, with a client certificate.
+# - ca.nix: the farm's private CA, node.nix: what scheduler and builders
+#   share.
+# - test.nix: NixOS test of these modules (checks.x86_64-linux.nix-farm).
+#
+# CI (.github/workflows/ci.yml) builds the machines with
+# `nix build --store grpc://farm.lassul.us:50051` and the job's GitHub OIDC
+# token (node.nix).
+{
+  # envoy on the scheduler machine, public
+  domain = "farm.lassul.us";
+  port = 50051;
+  # nix-grpc-daemon of the scheduler and the builders, retiolum only
+  nodePort = 50052;
+  scheduler = "neoprism";
+  # where the builders publish their outputs (configs/nix-cache.nix)
+  niks3Url = "https://niks3.lassul.us";
+  cacheUrl = "https://cache.lassul.us";
+
+  # Script lines of a clan vars generator that depends on nix-farm-ca
+  # (ca.nix): writes $out/<name>.key and $out/<name>.crt, a certificate for
+  # the common name `cn` signed by the farm CA.
+  issue =
+    {
+      name,
+      cn,
+      san ? null,
+      usage,
+    }:
+    ''
+      openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+        -keyout "$out/${name}.key" -out ${name}.csr -subj "/CN=${cn}"
+      {
+        echo "basicConstraints=critical,CA:FALSE"
+        echo "keyUsage=critical,digitalSignature"
+        echo "extendedKeyUsage=${usage}"
+        ${if san == null then "" else ''echo "subjectAltName=${san}"''}
+      } > ${name}.ext
+      openssl x509 -req -in ${name}.csr \
+        -CA "$in/nix-farm-ca/ca.crt" -CAkey "$in/nix-farm-ca/ca.key" \
+        -set_serial "0x$(openssl rand -hex 16)" -days 3650 \
+        -extfile ${name}.ext -out "$out/${name}.crt"
+    '';
+}

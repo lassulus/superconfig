@@ -147,6 +147,8 @@
 
     # binary cache (cache.lassul.us, niks3.lassul.us)
     ../../configs/nix-cache.nix
+    # build farm (configs/nix-farm): scheduler and balancer, farm.lassul.us
+    ../../configs/nix-farm/scheduler.nix
   ];
 
   # lassul.us shouldn't be the default vhost here (nginx.nix already sets one)

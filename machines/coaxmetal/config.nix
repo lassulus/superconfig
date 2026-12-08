@@ -7,6 +7,8 @@
   imports = [
     ../../configs
     ../../configs/retiolum.nix
+    # build farm (configs/nix-farm) as remote builder
+    ../../configs/nix-farm/client.nix
     ../../configs/pipewire.nix
     ../../configs/browsers.nix
     ../../configs/network-manager.nix

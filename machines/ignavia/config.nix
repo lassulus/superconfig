@@ -10,6 +10,8 @@
   imports = [
     ../../configs
     ../../configs/retiolum.nix
+    # build farm (configs/nix-farm) as remote builder
+    ../../configs/nix-farm/client.nix
     ../../configs/services/continuum
     ../../configs/tpm2.nix
     ../../configs/phonetpm-ssh.nix
