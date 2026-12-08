@@ -1,5 +1,4 @@
 {
-  self,
   config,
   lib,
   ...
@@ -25,14 +24,7 @@
       "8888" = "jicofo-rest";
     };
 
-  # jitsi-meet 1.0.8792 is marked insecure in nixpkgs; secureify via overlay
-  # rather than nixpkgs.config.permittedInsecurePackages (which doesn't
-  # list-merge across modules and gets clobbered).
-  nixpkgs.overlays = [
-    (_final: prev: {
-      jitsi-meet = self.lib.secureify prev.jitsi-meet;
-    })
-  ];
+  # jitsi-meet is marked insecure in nixpkgs: overlays/fixes/jitsi-meet.nix
   services.jitsi-meet = {
     enable = true;
     hostName = "jitsi.lassul.us";

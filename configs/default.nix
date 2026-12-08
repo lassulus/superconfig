@@ -20,7 +20,6 @@ in
     ../modules
 
     # Import individual configurations
-    ./build-fixes
     ./nixpkgs.nix
     ./gc.nix
     ./mc.nix

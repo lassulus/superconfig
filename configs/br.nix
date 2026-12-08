@@ -1,20 +1,6 @@
-{ lib, pkgs, ... }:
+{ pkgs, ... }:
 {
-  # nixpkgs' sane module requires passthru.saneBackendNames since NixOS/nixpkgs#582714, brscan4 lacks it
-  nixpkgs.overlays = [
-    (_final: prev: {
-      brscan4 =
-        assert lib.assertMsg (
-          !prev.brscan4 ? saneBackendNames
-        ) "nixpkgs brscan4 sets saneBackendNames now, drop the overlay in configs/br.nix";
-        prev.brscan4.overrideAttrs (old: {
-          passthru = (old.passthru or { }) // {
-            saneBackendNames = [ "brother4" ];
-          };
-        });
-    })
-  ];
-
+  # brscan4 needs overlays/fixes/brscan4.nix
   hardware.sane = {
     enable = true;
     brscan4 = {
