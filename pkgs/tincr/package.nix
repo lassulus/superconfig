@@ -59,6 +59,12 @@ lib.throwIf (srcHas "crates/tincd/src/udp_path.rs" "fn release_unanswered_seen("
   lib.throwIf
   (srcHas "crates/tincd/src/listen.rs" "fn open_fresh_udp(")
   "pkgs/tincr: the pinned tincr probes from a fresh UDP port, remove fresh-udp-port.patch"
+  # Rekeys tunnels in-band on KeyExpire, so the old session keeps carrying
+  # data while the handshake travels a stalled relay (radio <-> starkstrom
+  # died at every hourly rekey).
+  lib.throwIf
+  (srcHas "crates/tincd/src/daemon/periodic.rs" "Periodic SPTPS rekey of every validkey tunnel, in-band")
+  "pkgs/tincr: the pinned tincr rekeys in-band, remove rekey-keep-old-tx.patch"
   rustPlatform.buildRustPackage
   {
     pname = "tincr";
@@ -73,6 +79,7 @@ lib.throwIf (srcHas "crates/tincd/src/udp_path.rs" "fn release_unanswered_seen("
       ./provisional-mtu-floor.patch
       ./ondemand.patch
       ./fresh-udp-port.patch
+      ./rekey-keep-old-tx.patch
     ];
 
     cargoHash = "sha256-328xquESqf/HKOgXqa6Yhd02+BWEzaMFJZbwVYEs/pc=";
