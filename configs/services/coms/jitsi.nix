@@ -1,6 +1,7 @@
 {
   config,
   lib,
+  self,
   ...
 }:
 {
@@ -24,7 +25,9 @@
       "8888" = "jicofo-rest";
     };
 
-  # jitsi-meet is marked insecure in nixpkgs: overlays/fixes/jitsi-meet.nix
+  # nixpkgs marks jitsi-meet insecure for the libolm it bundles (E2EE in the
+  # browser); the module has no package option, so allow it on this machine
+  nixpkgs.overlays = [ (_: prev: { jitsi-meet = self.lib.secureify prev.jitsi-meet; }) ];
   services.jitsi-meet = {
     enable = true;
     hostName = "jitsi.lassul.us";
