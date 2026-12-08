@@ -176,12 +176,6 @@ in
     settings.voice.voice_chat_mode = "gpt-live";
     settings.voice.gpt_live.voice = "marin";
     settings.voice.gpt_live.model = "gpt-live-1.1";
-    # Voice turns (GPT-Live delegations) on a faster model than Opus: one
-    # Sonnet call took ~2 s here, an Opus call 5-9 s.
-    settings.auxiliary.voice_chat = {
-      provider = "anthropic";
-      model = "claude-sonnet-5";
-    };
     # In lass's first calls the voice invented mails Hermes never sent and
     # said "marking it read" without delegating, so nothing happened.
     settings.voice.gpt_live.instructions = ''
