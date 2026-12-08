@@ -1,4 +1,4 @@
-# The mautrix bridges. They run at home, Synapse stays on neoprism
+# The Matrix bridges. They run at home, Synapse stays on neoprism
 # (./synapse.nix); see ./appservices.nix for why and how they're wired.
 { config, lib, ... }:
 let
@@ -12,11 +12,12 @@ in
     ./mautrix-signal.nix
     ./mautrix-telegram.nix
     ./mautrix-whatsapp.nix
+    ./rocketchat-bridge.nix
   ];
 
   lass.ports =
     lib.mapAttrs' (
-      name: bridge: lib.nameValuePair (toString bridge.port) "mautrix-${name}"
+      _: bridge: lib.nameValuePair (toString bridge.port) bridge.service
     ) appservices.bridges
     // {
       ${toString config.services.postgresql.settings.port} = "postgresql";
@@ -26,8 +27,8 @@ in
   # the modules only order the bridges after a local Synapse, which used to
   # bring postgres up first; without it they race the postgres socket
   systemd.services = lib.mapAttrs' (
-    name: _:
-    lib.nameValuePair "mautrix-${name}" {
+    _: bridge:
+    lib.nameValuePair bridge.service {
       after = [ "postgresql.target" ];
       requires = [ "postgresql.target" ];
     }

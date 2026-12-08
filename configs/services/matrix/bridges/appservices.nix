@@ -67,9 +67,23 @@ let
       };
       receive_ephemeral = true;
     };
+    rocketchat = {
+      # tools/rocketchat-bridge, ours, not a mautrix project
+      service = "rocketchat-bridge";
+      port = 29335;
+      sender_localpart = "GXiBIkjJdniPenu5qNRv0xNGNBPe6Lhc";
+      namespaces.users = [
+        (user "^@rocketchatbot:lassul\\.us$")
+        (user "^@rocketchat_.*:lassul\\.us$")
+      ];
+      receive_ephemeral = true;
+    };
   };
 
-  generator = name: "mautrix-${name}-appservice";
+  # systemd unit, user and database of a bridge; the mautrix ones are named
+  # after their project, our own bridges set their name
+  serviceName = name: registrations.${name}.service or "mautrix-${name}";
+  generator = name: "${serviceName name}-appservice";
 
   appservice = name: registration: {
     # env file with AS_TOKEN and HS_TOKEN
@@ -105,7 +119,10 @@ let
       address = "http://${bridgeHost.ip4}:${toString port}";
     in
     appservice name (
-      removeAttrs registration [ "port" ]
+      removeAttrs registration [
+        "port"
+        "service"
+      ]
       // {
         url = address;
         "de.sorunome.msc2409.push_ephemeral" = true;
@@ -113,6 +130,7 @@ let
     )
     // {
       inherit port address;
+      service = serviceName name;
     };
 
   # Double puppeting: a bridge with this registration's AS_TOKEN in its
@@ -135,7 +153,7 @@ in
   options.lass.matrix-appservices = lib.mkOption {
     type = lib.types.attrs;
     readOnly = true;
-    description = "Addresses and registrations shared by Synapse and the mautrix bridges.";
+    description = "Addresses and registrations shared by Synapse and the bridges.";
   };
 
   config = {

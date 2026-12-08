@@ -1,0 +1,4 @@
+# Displayname template for Rocket.Chat users.
+#   .Name     - the full name, or the username if the user has none
+#   .Username - the username
+displayname_template: "{{ .Name }} (RC)"
