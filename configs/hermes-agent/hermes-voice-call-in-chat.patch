@@ -27,6 +27,12 @@ the chat list or another chat unmounted the composer and ended the call.
 - The Assist app's assist gesture (headset button) during a call hangs it
   up through $voiceCall, also when the call's chat is not on screen
   (`call ended: assist button`); with no call it starts one, as before.
+- A spoken hang-up ("hang up", "end the call", "bye bye", "auflegen", added to the
+  built-in stop phrases) lets the voice's goodbye play out (until it has
+  been quiet 0.8 s, at most 3 s), then ends the call through $voiceCall
+  (`call ended: voice said bye`); the Live persona tells the voice to say
+  only a short goodbye then. GPT-Live has no function tools for the Live
+  model (client delegation), so there is no end_call tool.
 ---
 diff --git a/apps/desktop/src/app/chat/composer/hooks/use-composer-voice.ts b/apps/desktop/src/app/chat/composer/hooks/use-composer-voice.ts
 index 97ffa51a87..0511af0f2c 100644
@@ -244,10 +250,10 @@ index 73d721d4f0..76efd8e2d4 100644
  
  describe('onAssistAutostart', () => {
 diff --git a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.test.ts b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.test.ts
-index 9fe78672f6..53944b1f3d 100644
+index 9fe78672f6..b2b98d1e5b 100644
 --- a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.test.ts
 +++ b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.test.ts
-@@ -6,7 +6,7 @@ import { renderMessageStream } from '@/app/session/hooks/use-message-stream/test
+@@ -6,12 +6,14 @@ import { renderMessageStream } from '@/app/session/hooks/use-message-stream/test
  import { en } from '@/i18n/en'
  import { chunkForCommentary, toLiveHistory, type VoiceLiveHandlers } from '@/lib/voice-live'
  import { $notifications, clearNotifications } from '@/store/notifications'
@@ -256,7 +262,14 @@ index 9fe78672f6..53944b1f3d 100644
  
  import {
    BACKGROUND_AFTER_MS,
-@@ -27,7 +27,7 @@ import {
+   DELEGATION_PENDING_AFTER_MS,
+   delegationPrompt,
++  GOODBYE_MAX_MS,
++  GOODBYE_QUIET_MS,
+   useVoiceLiveConversation,
+   type VoiceDelegation,
+   voiceTaskInterim
+@@ -27,7 +29,7 @@ import {
  const transport = vi.hoisted(() => ({
    failure: null as unknown,
    handlers: [] as VoiceLiveHandlers[],
@@ -265,7 +278,7 @@ index 9fe78672f6..53944b1f3d 100644
  }))
  
  vi.mock('@/lib/voice-live', async importOriginal => {
-@@ -93,6 +93,8 @@ async function failedStart(failure: unknown): Promise<void> {
+@@ -93,6 +95,8 @@ async function failedStart(failure: unknown): Promise<void> {
  }
  
  function resetToasts() {
@@ -274,7 +287,7 @@ index 9fe78672f6..53944b1f3d 100644
    clearNotifications()
    transport.failure = null
    transport.handlers.length = 0
-@@ -524,3 +526,112 @@ describe('GPT-Live delegations as side turns', () => {
+@@ -524,3 +528,152 @@ describe('GPT-Live delegations as side turns', () => {
      ])
    })
  })
@@ -317,7 +330,47 @@ index 9fe78672f6..53944b1f3d 100644
 +    transport.sessions.length = 0
 +  })
 +
-+  afterEach(cleanup)
++  afterEach(() => {
++    cleanup()
++    vi.useRealTimers()
++  })
++
++  // lass said "Hang up" four times; the voice said "Okay, bye" and the call stayed open. A spoken
++  // hang-up now ends the call, after the voice's goodbye has played out.
++  it('hangs up on a spoken hang-up once the voice has said goodbye', async () => {
++    vi.useFakeTimers()
++    const { handlers, session } = await startCall()
++
++    act(() => {
++      handlers.onTranscript?.({ endMs: 1, speaker: 'user', startMs: 0, text: 'Hang up.' })
++      handlers.onSpeakingChange?.(true) // "Okay, bye"
++      vi.advanceTimersByTime(2_000)
++    })
++
++    expect(session.close).not.toHaveBeenCalled()
++
++    act(() => {
++      handlers.onSpeakingChange?.(false)
++      vi.advanceTimersByTime(GOODBYE_QUIET_MS + 100)
++    })
++
++    expect(session.close).toHaveBeenCalled()
++    expect(session.report).toHaveBeenCalledWith({ detail: 'call ended: voice said bye', kind: 'event' })
++    expect($voiceCall.get()).toBeNull()
++  })
++
++  it('hangs up after the longest goodbye wait when the voice keeps talking', async () => {
++    vi.useFakeTimers()
++    const { handlers, session } = await startCall()
++
++    act(() => {
++      handlers.onTranscript?.({ endMs: 1, speaker: 'user', startMs: 0, text: 'hang up please' })
++      handlers.onSpeakingChange?.(true)
++      vi.advanceTimersByTime(1_500 + GOODBYE_MAX_MS + 100)
++    })
++
++    expect(session.report).toHaveBeenCalledWith({ detail: 'call ended: voice said bye', kind: 'event' })
++  })
 +
 +  it('writes delegations and settled lines into the chat it created at the start', async () => {
 +    const onDelegate = vi.fn<(text: string, voiceContext: string, chatId: null | string) => Promise<VoiceDelegation>>(
@@ -388,7 +441,7 @@ index 9fe78672f6..53944b1f3d 100644
 +  })
 +})
 diff --git a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts
-index c7b1c85cd8..c6f05d200d 100644
+index c7b1c85cd8..37fb4fa689 100644
 --- a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts
 +++ b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts
 @@ -12,7 +12,7 @@ import {
@@ -400,7 +453,18 @@ index c7b1c85cd8..c6f05d200d 100644
  
  import { useComposerScope } from '../scope'
  
-@@ -64,6 +64,9 @@ interface VoiceLiveConversationOptions {
+@@ -24,6 +24,10 @@ const SUBMIT_SETTLE_GRACE_MS = 15_000
+ /** Quiet after the last user transcript fragment before the utterance is judged
+  *  as a whole ("stop" ends the chat; "stop the container" is a request). */
+ const UTTERANCE_SETTLE_MS = 1_500
++/** A spoken hang-up lets the voice's goodbye play out: the call ends once the
++ *  voice has been quiet this long, and at the latest after GOODBYE_MAX_MS. */
++export const GOODBYE_QUIET_MS = 800
++export const GOODBYE_MAX_MS = 3_000
+ /** A side-turn delegation still running after this long goes to the background:
+  *  the voice learns so quietly (thinking, not commentary: it already acknowledged
+  *  the request itself, and spoken words would queue in front of the result) and
+@@ -64,6 +68,9 @@ interface VoiceLiveConversationOptions {
     *  delegation supersedes one still running. */
    onInterrupt?: () => Promise<void> | void
    onStopWord?: () => void
@@ -410,7 +474,7 @@ index c7b1c85cd8..c6f05d200d 100644
    /** Submit a Hermes turn: `text` is the user's last words (the bubble and the
     *  persisted row), `voiceContext` the recent spoken exchange for the model.
     *  Without `onDelegate`, or when it refuses, a delegation runs this way. */
-@@ -71,8 +74,13 @@ interface VoiceLiveConversationOptions {
+@@ -71,8 +78,13 @@ interface VoiceLiveConversationOptions {
    /** Run a delegation as its own side turn, in parallel with the chat's turn and
     *  every other delegation: resolves its task id (its tools and answer arrive as
     *  voice task events), or why this chat cannot (a gateway without
@@ -426,7 +490,7 @@ index c7b1c85cd8..c6f05d200d 100644
    pendingResponse: () => PendingVoiceResponse | null
    consumePendingResponse: () => void
    /** Text turns to seed the live model with when the session opens. */
-@@ -179,6 +187,9 @@ export function useVoiceLiveConversation({
+@@ -179,6 +191,9 @@ export function useVoiceLiveConversation({
    onFatalError,
    onInterrupt,
    onDelegate,
@@ -436,7 +500,15 @@ index c7b1c85cd8..c6f05d200d 100644
    onStopWord,
    onSubmit,
    pendingResponse,
-@@ -238,13 +249,21 @@ export function useVoiceLiveConversation({
+@@ -223,6 +238,7 @@ export function useVoiceLiveConversation({
+   const speakingRef = useRef(false)
+   const userUtteranceRef = useRef('')
+   const utteranceTimerRef = useRef<null | number>(null)
++  const goodbyeTimerRef = useRef<null | number>(null)
+   const delegationRef = useRef<null | string>(null)
+   const spokenLengthRef = useRef(0)
+   const spokenResponseIdRef = useRef<null | string>(null)
+@@ -238,13 +254,21 @@ export function useVoiceLiveConversation({
    // Whether this conversation told the Assist app (lib/assist) a call runs:
    // only its own end, not every unmount, stops the app's call service.
    const assistCallRef = useRef(false)
@@ -458,7 +530,7 @@ index c7b1c85cd8..c6f05d200d 100644
      onStopWord,
      onSubmit,
      pendingResponse,
-@@ -255,9 +274,12 @@ export function useVoiceLiveConversation({
+@@ -255,9 +279,12 @@ export function useVoiceLiveConversation({
    latest.current = {
      activeToolLabel,
      beforeMicOpen,
@@ -471,7 +543,7 @@ index c7b1c85cd8..c6f05d200d 100644
      onStopWord,
      onSubmit,
      pendingResponse,
-@@ -331,82 +353,107 @@ export function useVoiceLiveConversation({
+@@ -331,82 +358,112 @@ export function useVoiceLiveConversation({
      [refreshStatus]
    )
  
@@ -609,6 +681,11 @@ index c7b1c85cd8..c6f05d200d 100644
 +      startEpochRef.current += 1
 +      startingRef.current = false
 +
++      if (goodbyeTimerRef.current) {
++        window.clearTimeout(goodbyeTimerRef.current)
++        goodbyeTimerRef.current = null
++      }
++
 +      if (utteranceTimerRef.current) {
 +        window.clearTimeout(utteranceTimerRef.current)
 +        utteranceTimerRef.current = null
@@ -639,7 +716,7 @@ index c7b1c85cd8..c6f05d200d 100644
  
    const start = useCallback(async () => {
      if (sessionRef.current || startingRef.current) {
-@@ -415,6 +462,8 @@ export function useVoiceLiveConversation({
+@@ -415,6 +472,8 @@ export function useVoiceLiveConversation({
  
      startingRef.current = true
      const epoch = ++startEpochRef.current
@@ -648,7 +725,7 @@ index c7b1c85cd8..c6f05d200d 100644
      assistCallRef.current = true
      window.Assist?.callStarted()
  
-@@ -424,6 +473,13 @@ export function useVoiceLiveConversation({
+@@ -424,12 +483,52 @@ export function useVoiceLiveConversation({
        // A wake-pause failure must not block an explicit start.
      }
  
@@ -662,16 +739,56 @@ index c7b1c85cd8..c6f05d200d 100644
      if (!enabledRef.current || startEpochRef.current !== epoch) {
        startingRef.current = false
  
-@@ -452,7 +508,7 @@ export function useVoiceLiveConversation({
+       return
+     }
+ 
++    // A spoken hang-up: the voice's goodbye plays out (until it has been quiet for
++    // GOODBYE_QUIET_MS, at most GOODBYE_MAX_MS), then the call ends.
++    const hangUp = () => {
++      if (goodbyeTimerRef.current) {
++        return
++      }
++
++      const deadline = Date.now() + GOODBYE_MAX_MS
++      let quietSince: null | number = null
++
++      const check = () => {
++        goodbyeTimerRef.current = null
++
++        if (sessionRef.current !== session) {
++          return
++        }
++
++        const now = Date.now()
++        quietSince = speakingRef.current ? null : (quietSince ?? now)
++
++        if ((quietSince !== null && now - quietSince >= GOODBYE_QUIET_MS) || now >= deadline) {
++          void end('voice said bye')
++          latest.current.onStopWord?.()
++
++          return
++        }
++
++        goodbyeTimerRef.current = window.setTimeout(check, 100)
++      }
++
++      check()
++    }
++
+     const session = new VoiceLiveSession(
+       {
+         // The voice model answers a bare "stop" itself (it just goes quiet) and
+@@ -452,8 +551,7 @@ export function useVoiceLiveConversation({
              userUtteranceRef.current = ''
  
              if (sessionRef.current === session && isVoiceStopCommand(utterance)) {
 -              void end()
-+              void end('stop phrase')
-               latest.current.onStopWord?.()
+-              latest.current.onStopWord?.()
++              hangUp()
              }
            }, UTTERANCE_SETTLE_MS)
-@@ -463,6 +519,7 @@ export function useVoiceLiveConversation({
+         },
+@@ -463,6 +561,7 @@ export function useVoiceLiveConversation({
            }
  
            sessionRef.current = null
@@ -679,16 +796,17 @@ index c7b1c85cd8..c6f05d200d 100644
            setDelegation(null)
            clearTasks()
            setStatus('idle')
-@@ -517,7 +574,7 @@ export function useVoiceLiveConversation({
+@@ -517,8 +616,7 @@ export function useVoiceLiveConversation({
            // A spoken stop command ends the conversation instead of becoming a turn.
            if (prompt && isVoiceStopCommand(prompt)) {
              report('stop')
 -            void end()
-+            void end('stop phrase')
-             latest.current.onStopWord?.()
+-            latest.current.onStopWord?.()
++            hangUp()
  
              return
-@@ -600,7 +657,7 @@ export function useVoiceLiveConversation({
+           }
+@@ -600,7 +698,7 @@ export function useVoiceLiveConversation({
            }
  
            waitingFor = 'prompt.voice unanswered'
@@ -697,7 +815,7 @@ index c7b1c85cd8..c6f05d200d 100644
              delegation => {
                delegatesInFlightRef.current -= 1
  
-@@ -655,6 +712,19 @@ export function useVoiceLiveConversation({
+@@ -655,6 +753,19 @@ export function useVoiceLiveConversation({
          onError: (message, fatal) => {
            notify({ kind: fatal ? 'error' : 'warning', message, title: voiceCopy.liveError })
          },
@@ -717,7 +835,7 @@ index c7b1c85cd8..c6f05d200d 100644
          onSpeakingChange: speaking => {
            speakingRef.current = speaking
            levelStore.set(speaking ? 0.6 : 0)
-@@ -679,6 +749,14 @@ export function useVoiceLiveConversation({
+@@ -679,6 +790,14 @@ export function useVoiceLiveConversation({
        }
  
        refreshStatus()
@@ -732,7 +850,7 @@ index c7b1c85cd8..c6f05d200d 100644
        // The session is up and the mic open: chime, so a call started
        // without looking (headset button, assist gesture) is audible.
        playWakeSound()
-@@ -700,7 +778,7 @@ export function useVoiceLiveConversation({
+@@ -700,7 +819,7 @@ export function useVoiceLiveConversation({
        setStatus('idle')
        latest.current.onFatalError?.()
      }
@@ -741,7 +859,7 @@ index c7b1c85cd8..c6f05d200d 100644
  
    // Drive the reply back into the voice: stream commentary as Hermes writes
    // it (sentence-chunked), quiet tool progress as thinking appends, and clear
-@@ -811,13 +889,14 @@ export function useVoiceLiveConversation({
+@@ -811,13 +930,14 @@ export function useVoiceLiveConversation({
      }
  
      if (!enabled && wasEnabledRef.current) {
@@ -990,6 +1108,48 @@ index 738137016b..3caf24d68b 100644
 +      this.handlers.onLine?.(who, text)
      }
    }
+ 
+diff --git a/apps/desktop/src/lib/voice-stop-word.test.ts b/apps/desktop/src/lib/voice-stop-word.test.ts
+index 23c88a379b..599aaaacca 100644
+--- a/apps/desktop/src/lib/voice-stop-word.test.ts
++++ b/apps/desktop/src/lib/voice-stop-word.test.ts
+@@ -29,6 +29,12 @@ describe('isVoiceStopCommand', () => {
+     }
+   })
+ 
++  it('matches a request to hang up', () => {
++    for (const phrase of ['Hang up.', 'hang up now', 'please hang up', 'hermes, hang up', 'end the call', 'bye bye', 'Auflegen.', 'Leg auf!', 'Tschüss.']) {
++      expect(isVoiceStopCommand(phrase, { mode: 'default' })).toBe(true)
++    }
++  })
++
+   it('matches stop commands addressed to Hermes', () => {
+     for (const phrase of ['hermes stop', 'hey hermes stop', 'hey hermes, stop', 'ok stop', 'okay stop']) {
+       expect(isVoiceStopCommand(phrase, { mode: 'default' })).toBe(true)
+diff --git a/apps/desktop/src/lib/voice-stop-word.ts b/apps/desktop/src/lib/voice-stop-word.ts
+index 894cee548a..4dc95444c0 100644
+--- a/apps/desktop/src/lib/voice-stop-word.ts
++++ b/apps/desktop/src/lib/voice-stop-word.ts
+@@ -34,9 +34,20 @@ const STOP_PHRASES: readonly string[] = [
+   'nevermind',
+   'end conversation',
+   'end the conversation',
++  'end call',
++  'end the call',
++  'hang up',
++  'hang up now',
++  'hang up please',
++  'please hang up',
++  'you can hang up',
+   'goodbye',
+   'good bye',
+   'bye',
++  'bye bye',
++  'auflegen',
++  'leg auf',
++  'tschüss',
+   'cancel'
+ ]
  
 diff --git a/apps/desktop/src/store/voice-tasks.ts b/apps/desktop/src/store/voice-tasks.ts
 index 287118fb24..8ec4debd76 100644
@@ -1326,6 +1486,21 @@ index 0000000000..66262a2a22
 +    if refresh is not None:  # our own rows: a cached agent stays, as after a turn's writes
 +        await refresh(live.route, target)
 +    live.event_stream.publish(ref.session_id, {'count': len(rows)}, event_type='voice.rows')
+diff --git a/speech/voice/live.py b/speech/voice/live.py
+index ad5d4d7d62..6edf999496 100644
+--- a/speech/voice/live.py
++++ b/speech/voice/live.py
+@@ -65,7 +65,9 @@ LIVE_PERSONA = (
+     "- The user greets you, makes small talk, or asks you to repeat a result already provided.\n"
+     "- You need a brief clarification to understand the request.\n\n"
+     "Delegate before giving an answer that depends on backend work. Do not guess the result "
+-    "while waiting; say briefly that you are checking, then wait for the result."
++    "while waiting; say briefly that you are checking, then wait for the result.\n\n"
++    "Ending the call: when the user says hang up, bye or that's all, say only a short goodbye "
++    "and do not delegate; the app hangs up once you have said it."
+ )
+ 
+ # Per-turn note prepended to the MODEL INPUT (never the byte-stable system prompt) when a turn
 diff --git a/tests/gateway/test_session_tui_side.py b/tests/gateway/test_session_tui_side.py
 index c1aa5486ec..9bd326f218 100644
 --- a/tests/gateway/test_session_tui_side.py

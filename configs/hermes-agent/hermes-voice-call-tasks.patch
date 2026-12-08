@@ -100,10 +100,10 @@ index 0511af0f2c..e285457045 100644
      if (typeof delegation === 'string') {
        triggerHaptic('submit')
 diff --git a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.test.ts b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.test.ts
-index 53944b1f3d..2203a62e23 100644
+index b2b98d1e5b..037d8c0c9c 100644
 --- a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.test.ts
 +++ b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.test.ts
-@@ -536,7 +536,7 @@ describe('GPT-Live call in its chat', () => {
+@@ -538,7 +538,7 @@ describe('GPT-Live call in its chat', () => {
      onLine = async () => undefined
    }: {
      ensureChat?: () => Promise<null | string>
@@ -112,7 +112,7 @@ index 53944b1f3d..2203a62e23 100644
      onLine?: (chatId: string, speaker: 'user' | 'voice', text: string) => Promise<unknown>
    } = {}) {
      const hook = renderHook(() =>
-@@ -634,4 +634,36 @@ describe('GPT-Live call in its chat', () => {
+@@ -676,4 +676,36 @@ describe('GPT-Live call in its chat', () => {
      expect(second.session.close).not.toHaveBeenCalled()
      expect($voiceCall.get()?.chatId).toBe('chat-2')
    })
@@ -150,10 +150,10 @@ index 53944b1f3d..2203a62e23 100644
 +  })
  })
 diff --git a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts
-index c6f05d200d..963b56d03a 100644
+index 37fb4fa689..a01f11eb42 100644
 --- a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts
 +++ b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts
-@@ -74,8 +74,9 @@ interface VoiceLiveConversationOptions {
+@@ -78,8 +78,9 @@ interface VoiceLiveConversationOptions {
    /** Run a delegation as its own side turn, in parallel with the chat's turn and
     *  every other delegation: resolves its task id (its tools and answer arrive as
     *  voice task events), or why this chat cannot (a gateway without
@@ -165,7 +165,7 @@ index c6f05d200d..963b56d03a 100644
    /** The chat the call writes into, created first for a fresh draft so the call
     *  shows in the chat list at once; null when there is none. */
    ensureChat?: () => Promise<null | string>
-@@ -251,6 +252,8 @@ export function useVoiceLiveConversation({
+@@ -256,6 +257,8 @@ export function useVoiceLiveConversation({
    const assistCallRef = useRef(false)
    // The chat this call writes into, and the call's entry in $voiceCall while it runs.
    const callChatRef = useRef<null | string>(null)
@@ -174,7 +174,7 @@ index c6f05d200d..963b56d03a 100644
    const callRef = useRef<null | VoiceCall>(null)
    // The task-event subscription of a composer that unmounted mid-call: dropped when the call ends.
    const orphanStopRef = useRef<(() => void) | null>(null)
-@@ -367,6 +370,21 @@ export function useVoiceLiveConversation({
+@@ -372,6 +375,21 @@ export function useVoiceLiveConversation({
    // eslint-disable-next-line hermes-desktop/no-atom-mirrored-ref -- legitimate non-atom ref write (see eslint rule comment)
    useEffect(() => {
      const stop = onVoiceTaskEvent((event: VoiceTaskEvent) => {
@@ -196,7 +196,7 @@ index c6f05d200d..963b56d03a 100644
        const task = [...tasksRef.current.values()].find(candidate => candidate.taskId === event.taskId)
  
        if (!task) {
-@@ -474,6 +492,7 @@ export function useVoiceLiveConversation({
+@@ -484,6 +502,7 @@ export function useVoiceLiveConversation({
      }
  
      try {
@@ -204,7 +204,7 @@ index c6f05d200d..963b56d03a 100644
        callChatRef.current = (await latest.current.ensureChat?.()) ?? null
      } catch {
        // No chat yet: the first delegation creates it, as before.
-@@ -657,7 +676,7 @@ export function useVoiceLiveConversation({
+@@ -698,7 +717,7 @@ export function useVoiceLiveConversation({
            }
  
            waitingFor = 'prompt.voice unanswered'

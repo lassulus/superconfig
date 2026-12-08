@@ -34,7 +34,9 @@ let
                     (hermesPatch ./hermes-voice-parallel-turns.patch "wheel"
                       "^b/(agent|gateway|hermes_cli|tui_gateway)/"
                     )
-                    (hermesPatch ./hermes-voice-call-in-chat.patch "wheel" "^b/(agent|gateway|hermes_cli|tui_gateway)/")
+                    (hermesPatch ./hermes-voice-call-in-chat.patch "wheel"
+                      "^b/(agent|gateway|hermes_cli|speech|tui_gateway)/"
+                    )
                     (hermesPatch ./hermes-voice-call-tasks.patch "wheel" "^b/(agent|gateway|hermes_cli|tui_gateway)/")
                   ];
                 });
@@ -102,8 +104,9 @@ let
   # A call is saved into its chat: a fresh draft's chat is created when the
   # call starts, every delegation's request and answer and every settled
   # spoken line become rows of the chat (between its turns), switching
-  # chats no longer ends the call, and the assist gesture (headset button)
-  # during a call hangs it up (hermes-voice-call-in-chat.patch, local;
+  # chats no longer ends the call, the assist gesture (headset button)
+  # during a call hangs it up, and so does a spoken "hang up" once the
+  # voice has said goodbye (hermes-voice-call-in-chat.patch, local;
   # upstream PR 157882 records calls server-side instead, only its row shape
   # is taken).
   # A call's delegations share one task list: each records what it starts
