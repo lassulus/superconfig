@@ -24,6 +24,8 @@
     retiolum.allowedTCPPorts = [
       config.lass.servicePorts.home-assistant
       config.lass.servicePorts.zigbee2mqtt
+      # the car's AI box (zs-companion) publishes from anywhere over tincr
+      config.lass.servicePorts.mosquitto
     ];
     wiregrill.allowedTCPPorts = [ config.lass.servicePorts.home-assistant ];
     zttzibeakb.allowedTCPPorts = [ config.lass.servicePorts.home-assistant ];
@@ -67,8 +69,25 @@
           acl = [ "readwrite #" ];
           password = "gg23-mqtt";
         };
+        # zs-companion on the car's AI box: its own telemetry and the HA
+        # discovery configs for it, nothing else
+        users.car = {
+          acl = [
+            "readwrite zs-companion/#"
+            "readwrite homeassistant/+/zs-companion/#"
+          ];
+          passwordFile = config.clan.core.vars.generators.mosquitto-car.files.password.path;
+        };
       }
     ];
+  };
+
+  clan.core.vars.generators.mosquitto-car = {
+    files.password = { };
+    runtimeInputs = [ pkgs.coreutils ];
+    script = ''
+      head -c 24 /dev/urandom | basenc --base64url | tr -d '\n' > "$out/password"
+    '';
   };
 
   environment.systemPackages = [ pkgs.mosquitto ];
