@@ -48,10 +48,10 @@
   # { owner, grantee, type (Mailbox or Calendar), rights (JMAP) }: on all of
   # the owner's mailboxes or calendars
   shares,
-  # { account, client, envVar ? null, restart ? [ ] }: an app password,
-  # created once and written to tokenDir/<account>-<client> (as
-  # `<envVar>=<token>` if set); the units in restart are restarted after
-  # a new one
+  # { account, client, envVar ? null, restart ? [ ], permissions ? null }:
+  # an app password, created once and written to tokenDir/<account>-<client>
+  # (as `<envVar>=<token>` if set), limited to the listed permissions if
+  # set; the units in restart are restarted after a new one
   tokens,
   tokenDir,
 }:
@@ -134,6 +134,7 @@ let
         {
           envVar = null;
           restart = [ ];
+          permissions = null;
         }
         // token
       ) tokens;

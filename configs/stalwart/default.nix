@@ -125,7 +125,8 @@ in
       ];
       # Copied by hand: lass-imap (phone and mail clients), lass-caldav
       # (DAVx⁵), bot-imap, slopulus-{mail,caldav} (coaxmetal's
-      # slopulus-stalwart var). scan-imap goes into paperless' mail account
+      # slopulus-stalwart var), lass-hermes (its slopulus-lass-calendar var).
+      # scan-imap goes into paperless' mail account
       # by itself (configs/services/paperless).
       tokens = [
         {
@@ -168,6 +169,22 @@ in
         {
           account = "slopulus@${domain}";
           client = "caldav";
+        }
+        {
+          # Reminders are per user in Stalwart: through the share slopulus
+          # sees and sets only its own. With this one it reads lass's and
+          # adds, changes and deletes his events; it can do nothing else.
+          account = "lass@${domain}";
+          client = "hermes";
+          permissions = [
+            "authenticate"
+            "davCalPropFind"
+            "davCalQuery"
+            "davCalGet"
+            "davCalMultiGet"
+            "davCalPut"
+            "davCalDelete"
+          ];
         }
       ];
     })

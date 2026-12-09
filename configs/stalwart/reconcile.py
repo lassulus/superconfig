@@ -64,7 +64,10 @@ for token in config["tokens"]:
         continue
     if existing:
         jmap(user, "x:AppPassword/set", {"accountId": account, "destroy": existing})
-    created = jmap(user, "x:AppPassword/set", {"accountId": account, "create": {"t": {"description": client}}})["created"]["t"]
+    new = {"description": client}
+    if token["permissions"] is not None:
+        new["permissions"] = {"@type": "Replace", "permissions": {p: True for p in token["permissions"]}}
+    created = jmap(user, "x:AppPassword/set", {"accountId": account, "create": {"t": new}})["created"]["t"]
     with open(path + ".new", "w") as f:
         f.write(f"{token['envVar']}={created['secret']}\n" if token["envVar"] else created["secret"])
     os.replace(path + ".new", path)

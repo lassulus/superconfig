@@ -172,6 +172,19 @@ pkgs.testers.runNixOSTest {
               client = "caldav";
             }
             {
+              account = "alice@${domain}";
+              client = "hermes";
+              permissions = [
+                "authenticate"
+                "davCalPropFind"
+                "davCalQuery"
+                "davCalGet"
+                "davCalMultiGet"
+                "davCalPut"
+                "davCalDelete"
+              ];
+            }
+            {
               account = "id@${domain}";
               client = "smtp";
               envVar = "SMTP_PASSWORD";
@@ -337,6 +350,24 @@ pkgs.testers.runNixOSTest {
                   f"-X PUT -H 'Content-Type: text/calendar' --data-binary @- {cal}{uid}.ics")
               assert code == "201", code
           machine.succeed(f"curl -fsS -u slop@${domain}:{slop} {cal}a1.ics | grep -q UID:a1")
+          # a token limited to calendar events
+          cal_only = token("alice@${domain}", "hermes")
+          machine.succeed(f"curl -fsS -u alice@${domain}:{cal_only} {cal}a1.ics | grep -q UID:a1")
+          code = machine.succeed(
+              f"printf '{event.format(uid='r1')}' | curl -sS -o /dev/null -w '%{{http_code}}' -u alice@${domain}:{cal_only} "
+              f"-X PUT -H 'Content-Type: text/calendar' --data-binary @- {cal}r1.ics")
+          assert code == "201", code
+          machine.succeed(f"curl -fsS -u alice@${domain}:{cal_only} -X DELETE {cal}r1.ics")
+          py(f"""
+      import imaplib, ssl
+      m = imaplib.IMAP4_SSL("127.0.0.1", 993, ssl_context=ssl._create_unverified_context())
+      try:
+          m.login("alice@${domain}", {cal_only!r})
+      except imaplib.IMAP4.error:
+          pass
+      else:
+          raise SystemExit("IMAP login with the calendar-only token worked")
+      """)
 
       with subtest("folders: a new one with a copy, \\Archive is archive"):
           print(imap("alice@${domain}", alice, """

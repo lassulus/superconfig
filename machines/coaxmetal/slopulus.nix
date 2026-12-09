@@ -304,6 +304,11 @@ in
       # app password `caldav`) comes from hermes-env.
       CALDAV_USER = "slopulus@lassul.us";
       CALDAV_CALENDAR_URL = "https://cal.lassul.us/dav/cal/lass%40lassul.us/calendar/";
+      # Stalwart shows a sharee only its own reminders: Hermes reads lass's
+      # and adds events with reminders for him as lass, with an app password
+      # limited to calendar events (CALDAV_LASS_PASSWORD
+      # from hermes-env).
+      CALDAV_LASS_USER = "lass@lassul.us";
 
       # Home Assistant on acheron, over retiolum (configs/hass opens 8123 there).
       HASS_URL = "http://acheron.r:8123";
@@ -412,6 +417,20 @@ in
     '';
   };
 
+  # lass's calendar-only app password `hermes` from neoprism's Stalwart
+  # (configs/stalwart), entered at the prompt.
+  clan.core.vars.generators.slopulus-lass-calendar = {
+    prompts.token = {
+      description = "neoprism:/var/lib/stalwart-tokens/lass@lassul.us-hermes";
+      type = "hidden";
+    };
+    files."token".deploy = false;
+    runtimeInputs = [ pkgs.coreutils ];
+    script = ''
+      tr -d '\n' < "$prompts/token" > "$out/token"
+    '';
+  };
+
   # Claude subscription OAuth token for the anthropic provider: run
   # `claude setup-token` (long-lived, sk-ant-oat…) and paste it at the
   # prompt. persist=true so it is asked once.
@@ -436,6 +455,7 @@ in
       "hermes-matrix"
       "hermes-api"
       "slopulus-stalwart"
+      "slopulus-lass-calendar"
       "hermes-anthropic"
       "hermes-homeassistant"
       "agentd"
@@ -454,6 +474,7 @@ in
       API_SERVER_KEY=$(cat "$in"/hermes-api/api_key)
       WEBHOOK_SECRET=$(cat "$in"/hermes-api/api_key)
       CALDAV_PASSWORD=$(cat "$in"/slopulus-stalwart/caldav)
+      CALDAV_LASS_PASSWORD=$(cat "$in"/slopulus-lass-calendar/token)
       ANTHROPIC_TOKEN=$(cat "$in"/hermes-anthropic/oauth-token)
       EMAIL_PASSWORD=$(cat "$in"/slopulus-stalwart/mail)
       HASS_TOKEN=$(cat "$in"/hermes-homeassistant/token)
