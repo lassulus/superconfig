@@ -31,6 +31,7 @@ in
     ./monitoring/agent.nix
 
     ./kartei.nix
+    ./initrd-unlock/known-hosts.nix
     {
       # nix-index
       imports = [
