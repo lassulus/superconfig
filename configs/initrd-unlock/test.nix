@@ -12,8 +12,9 @@
 # unlocks from; it reaches the initrd's address only on the wifi.
 #
 # Offline, so Tor cannot bootstrap: the test checks that the initrd's tor
-# runs with the onion key from the vars (the onion name it derives is the
-# public var) and serves the initrd sshd, which listens on 127.0.0.1 for
+# runs with the onion key from the vars (the onion name it derives is
+# ./test/onion-hostname, which a stand-in pass hands to remote-unlock as the
+# secret clan var) and serves the initrd sshd, which listens on 127.0.0.1 for
 # it. To reach that sshd from ap the test adds a ListenAddress 0.0.0.0, and
 # a SOCKS5 proxy on ap (TOR_SOCKS) stands in for the Tor client: it
 # resolves the onion name to the initrd's wifi address. remote-unlock's
@@ -31,6 +32,18 @@ let
   lease = "10.77.0.100";
   passphrase = "supersecret";
   onion = lib.fileContents ./test/onion-hostname;
+  # the password store remote-unlock reads: logs each entry and whether the
+  # bulk key was in use
+  pass = pkgs.writeShellScriptBin "pass" ''
+    [ "$1" = show ] || exit 1
+    echo "$2 bulk=''${PASS_BULK_KEY_FILE:-}" >>/tmp/pass.log
+    case $2 in
+    bulk-operations/age-key) echo AGE-SECRET-KEY-TEST ;;
+    clan-vars/per-machine/machine/initrd-unlock-tor/hostname) cat ${./test/onion-hostname} ;;
+    admin/machine/luks) echo ${passphrase} ;;
+    *) exit 1 ;;
+    esac
+  '';
   vwifiPort = 8212;
 in
 pkgs.testers.runNixOSTest {
@@ -104,11 +117,10 @@ pkgs.testers.runNixOSTest {
       environment.systemPackages = [
         pkgs.iw
         pkgs.netcat
-        (pkgs.callPackage ../../tools/remote-unlock/package.nix { pass = pkgs.emptyDirectory; })
+        (pkgs.callPackage ../../tools/remote-unlock/package.nix { inherit pass; })
       ];
-      # the flake checkout remote-unlock reads the onion and host keys from
+      # the flake checkout remote-unlock reads the host keys from
       environment.etc = {
-        "flake/vars/per-machine/machine/initrd-unlock-tor/hostname/value".source = ./test/onion-hostname;
         "flake/vars/per-machine/machine/initrd-unlock-ssh/ssh_host_ed25519_key.pub/value".source =
           ./test/initrd_ssh_host_ed25519_key.pub;
         "flake/vars/per-machine/machine/ssh/ssh.id_ed25519.pub/value".source =
@@ -384,6 +396,7 @@ pkgs.testers.runNixOSTest {
               f"TMPDIR=/tmp/ru remote-unlock --flake /etc/flake --stdin --tor-timeout 5 machine <{pw} 2>&1"
           )
           assert "starting a private tor" in out and "tor did not bootstrap within 5s" in out, out
+          assert "${onion}" not in out, out
           ap.succeed("test -z \"$(ls -A /tmp/ru)\"")
           ap.fail("pgrep -x tor")
 
@@ -399,19 +412,30 @@ pkgs.testers.runNixOSTest {
           ap.wait_until_fails("pgrep -x tor", timeout=30)
           ap.wait_until_succeeds("test -z \"$(ls -A /tmp/ru)\"", timeout=30)
 
-      with subtest("remote-unlock with TOR_SOCKS: unlock over the wifi after a reboot, wait for the booted system"):
+      with subtest("remote-unlock with TOR_SOCKS and pass: unlock over the wifi after a reboot, wait for the booted system"):
+          ap.succeed("rm -f /tmp/pass.log")
           ap.succeed(
-              f"systemd-run --unit remote-unlock -E TOR_SOCKS=127.0.0.1:9050 -p StandardInput=file:{pw}"
-              + " remote-unlock --flake /etc/flake --stdin machine"
+              "systemd-run --unit remote-unlock -E TOR_SOCKS=127.0.0.1:9050"
+              + " remote-unlock --flake /etc/flake machine"
           )
           ap.wait_until_succeeds("journalctl -u remote-unlock | grep -F 'using the Tor SOCKS proxy 127.0.0.1:9050'")
           ap.execute(f"{ssh_booted} systemctl reboot")
           machine.connected = False
           machine.wait_for_unit("multi-user.target")
           ap.wait_until_succeeds("journalctl -u remote-unlock | grep -F 'machine is up'", timeout=300)
+          ap.succeed("journalctl -u remote-unlock | grep -F 'waiting for the initrd onion of machine'")
           ap.succeed("journalctl -u remote-unlock | grep -F 'answering: Please enter passphrase'")
           ap.fail("journalctl -u remote-unlock | grep -F '${passphrase}'")
+          ap.fail("journalctl -u remote-unlock | grep -F '${onion}'")
           ap.fail("journalctl -u remote-unlock | grep -F 'starting a private tor'")
+          # one decrypt: the bulk key first, the onion and the passphrase with it
+          calls = ap.succeed("cat /tmp/pass.log").splitlines()
+          assert calls[0] == "bulk-operations/age-key bulk=", calls
+          assert len(calls) == 3 and all(c.split(" bulk=")[1] for c in calls[1:]), calls
+          assert {c.split()[0] for c in calls[1:]} == {
+              "clan-vars/per-machine/machine/initrd-unlock-tor/hostname",
+              "admin/machine/luks",
+          }, calls
           assert "/dev/mapper/cryptroot on / type ext4" in machine.succeed("mount")
     '';
 }

@@ -6,10 +6,15 @@
 #
 #  1. reads the passphrase from pass (admin/<machine>/luks, the entry the old
 #     unlock of configs/pass.nix used) or stdin; it is never printed
-#  2. waits for the initrd's onion service, whose name and host key come
-#     from the flake's public vars; the passphrase only goes to that key
-#  3. answers the passphrase prompt there (initrd-unlock)
-#  4. waits for <machine>.r to answer with the booted system's host key
+#  2. reads the initrd's onion name, a secret clan var, from pass
+#     (clan-vars/per-machine/<machine>/initrd-unlock-tor/hostname) in the
+#     same decrypt step: one approval (bulk key, as tools/deploy) for both;
+#     the name is never printed, not even in ssh's errors
+#  3. waits for the initrd's onion service with the initrd host key from
+#     the flake's public vars, pinned as <machine>-initrd; the passphrase
+#     only goes to that key
+#  4. answers the passphrase prompt there (initrd-unlock)
+#  5. waits for <machine>.r to answer with the booted system's host key
 #
 # Tor: the SOCKS5 proxy in $TOR_SOCKS (host:port) if set. Otherwise a
 # private tor for this run: own temporary DataDirectory, a SOCKS port on a
@@ -22,6 +27,7 @@
   writeShellApplication,
   coreutils,
   gnugrep,
+  gnused,
   netcat,
   openssh,
   pass,
@@ -32,6 +38,7 @@ writeShellApplication {
   runtimeInputs = [
     coreutils
     gnugrep
+    gnused
     # libressl's nc: SOCKS5 with -X 5 -x, on Linux and darwin
     netcat
     openssh
@@ -77,13 +84,12 @@ writeShellApplication {
     }
 
     vars=$flake/vars/per-machine/$machine
-    for f in initrd-unlock-tor/hostname initrd-unlock-ssh/ssh_host_ed25519_key.pub ssh/ssh.id_ed25519.pub; do
+    for f in initrd-unlock-ssh/ssh_host_ed25519_key.pub ssh/ssh.id_ed25519.pub; do
       [ -s "$vars/$f/value" ] || {
         echo "$vars/$f/value is missing: no configs/initrd-unlock on $machine, or its vars are not generated" >&2
         exit 1
       }
     done
-    read -r onion <"$vars/initrd-unlock-tor/hostname/value"
     read -r initrd_type initrd_key _ <"$vars/initrd-unlock-ssh/ssh_host_ed25519_key.pub/value"
     read -r booted_type booted_key _ <"$vars/ssh/ssh.id_ed25519.pub/value"
 
@@ -101,11 +107,27 @@ writeShellApplication {
     trap 'exit 143' TERM HUP
 
     {
-      echo "$onion $initrd_type $initrd_key"
+      echo "$machine-initrd $initrd_type $initrd_key"
       echo "booted-$machine $booted_type $booted_key"
     } >"$tmp/known_hosts"
 
-    # first, so nothing waits on a missing passphrase
+    # the secrets first, so nothing waits on a missing one. One decrypt for
+    # all of them: the bulk key, which the pass wrapper then uses for every
+    # entry (as tools/deploy does), unless the caller already set one.
+    step "reading the secrets of $machine from pass"
+    if [ -z "''${PASS_BULK_KEY_FILE:-}" ]; then
+      PASS_BULK_KEY_FILE="" pass show bulk-operations/age-key >"$tmp/bulk-key" || :
+      if [ -s "$tmp/bulk-key" ]; then
+        export PASS_BULK_KEY_FILE=$tmp/bulk-key
+      else
+        echo "no bulk key, every pass entry is decrypted on its own" >&2
+      fi
+    fi
+    onion=$(pass show "clan-vars/per-machine/$machine/initrd-unlock-tor/hostname" | head -n1)
+    [[ $onion =~ ^[a-z2-7]{56}\.onion$ ]] || {
+      echo "clan-vars/per-machine/$machine/initrd-unlock-tor/hostname is not an onion name" >&2
+      exit 1
+    }
     if [ "$stdin" = 1 ]; then
       step "reading the passphrase from stdin"
       IFS= read -r pw || [ -n "''${pw:-}" ] || pw=
@@ -155,8 +177,13 @@ writeShellApplication {
 
     ssh_opts=(-o UserKnownHostsFile="$tmp/known_hosts" -o GlobalKnownHostsFile=/dev/null
       -o StrictHostKeyChecking=yes -o BatchMode=yes)
-    initrd_opts=(-o "ProxyCommand=nc -X 5 -x $socks %h %p" -o ConnectTimeout=120)
+    initrd_opts=(-o HostKeyAlias="$machine-initrd" -o "ProxyCommand=nc -X 5 -x $socks %h %p" -o ConnectTimeout=120)
     booted_opts=(-o HostKeyAlias="booted-$machine" -o ConnectTimeout=10)
+
+    # ssh's and nc's errors name the host: keep the onion out of them
+    hide() {
+      sed "s/$onion/<the initrd onion of $machine>/g"
+    }
 
     # wait_for <what> <seconds> <ssh args...>: until the host shows the key
     # we expect; no authentication is attempted
@@ -165,7 +192,7 @@ writeShellApplication {
       shift 2
       while :; do
         out=$(ssh "''${ssh_opts[@]}" -o IdentityAgent=none -o PubkeyAuthentication=no \
-          -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no "$@" true 2>&1) || :
+          -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no "$@" true 2>&1 | hide) || :
         [[ $out == *"Permission denied"* ]] && return 0
         if ((SECONDS - start >= timeout)); then
           echo "$what did not answer within ''${timeout}s: $(tail -n1 <<<"$out")" >&2
@@ -178,12 +205,12 @@ writeShellApplication {
 
     # boot, wifi, the initrd's Tor bootstrap and publishing the onion
     # service: minutes
-    step "waiting for the initrd of $machine on $onion"
-    wait_for "the initrd's onion service" 1800 "''${initrd_opts[@]}" "root@$onion"
+    step "waiting for the initrd onion of $machine"
+    wait_for "the initrd onion of $machine" 1800 "''${initrd_opts[@]}" "root@$onion"
 
     step "unlocking $machine"
     rc=0
-    printf '%s\n' "$pw" | ssh "''${ssh_opts[@]}" "''${initrd_opts[@]}" "root@$onion" initrd-unlock || rc=$?
+    printf '%s\n' "$pw" | ssh "''${ssh_opts[@]}" "''${initrd_opts[@]}" "root@$onion" initrd-unlock 2> >(hide >&2) || rc=$?
     unset pw
     case $rc in
     0) ;;
