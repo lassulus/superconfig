@@ -119,7 +119,30 @@ in
           sed -i '/^requires_hermes:/d' plugin.yaml
         '';
       })
+      # Time-based session resets (session_reset below); core stopped
+      # rotating gateway conversations, so a room session grew for weeks and
+      # compression lost the details agents then failed to re-check.
+      (pkgs.fetchFromGitHub {
+        name = "session-reset-policy";
+        owner = "fastfinge";
+        repo = "hermes-session-reset-policy";
+        rev = "88b0a7ba5807d16a3ee3bd63cef425f2385083a7";
+        hash = "sha256-beiO7Gs7NcWTvXH0t0kyJN6p5011AGdG1ULYZdVDAuM=";
+      })
     ];
+    # Fresh session after 8 h without a message, or on the first message
+    # after 05:00 once the chat was quiet for 2 h. The new session gets the
+    # last turns plus the old session id to look up.
+    settings.session_reset = {
+      mode = "both";
+      idle_minutes = 480;
+      at_hour = 5;
+      daily_min_idle_minutes = 120;
+      carry_over.enabled = true;
+    };
+    # Above the provider default: more thinking before an agent reports a
+    # state (lass: agents too often don't check things).
+    settings.agent.reasoning_effort = "high";
     # Non-bundled plugins are opt-in. The module links the plugin as
     # plugins/nix-managed-homeassistant, but the left-core migration only
     # recognizes plugins/homeassistant: without the marker it would see
@@ -130,6 +153,7 @@ in
     settings.plugins.enabled = [
       "homeassistant"
       "slopulus-voice"
+      "hermes-session-reset-policy"
     ];
     settings._left_core_installed = [ "homeassistant" ];
 
