@@ -4,6 +4,7 @@
     ./config.nix
     (modulesPath + "/installer/scan/not-detected.nix")
     ./disk.nix
+    ../../configs/initrd-unlock
   ];
 
   networking.hostId = "deadbeef";
@@ -43,6 +44,9 @@
     "thunderbolt"
     "xhci_pci"
     "usbhid"
+    # configs/initrd-unlock: Wi-Fi 6E AX210
+    "iwlwifi"
+    "iwlmvm"
   ];
 
   boot.initrd.kernelModules = [
@@ -105,5 +109,5 @@
   '';
 
   # 1 GiB /boot, one generation's kernel+initrd is ~80 MiB
-  boot.loader.grub.configurationLimit = 10;
+  boot.loader.grub.configurationLimit = 5;
 }
