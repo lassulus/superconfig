@@ -82,10 +82,19 @@ jobs:
           echo "nix-grpc=$nix_grpc" >> "$GITHUB_OUTPUT"
           PATH=$niks3/bin:$PATH .github/niks3-push.sh "$niks3" "$nix_grpc"
 
+  # The checks (NixOS VM tests, mostly), one job each: evaluated here, built
+  # on the build farm like the machines. VM tests need kvm and nixos-test,
+  # which the scheduler only hands to builders offering them
+  # (configs/nix-farm/no-vm-tests.nix). A check that needed uid-range (NixOS
+  # tests with containers) would find no builder: the builders don't
+  # enable configs/container-tests.nix.
   check:
     needs: list
     name: ${{ matrix.check }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # the farm
     strategy:
       fail-fast: false
       matrix:
@@ -103,22 +112,17 @@ jobs:
         run: .github/fetch-pr.sh
       - uses: cachix/install-nix-action@v31
         with:
-          # NixOS tests with containers (systemd-nspawn, no KVM) need the
-          # uid-range feature: 65536 auto-allocated UIDs per build, in their
-          # own cgroup. extra-: Nix's default features stay.
+          # trusted: see the machines job
           extra_nix_config: |
-            extra-experimental-features = auto-allocate-uids cgroups
-            auto-allocate-uids = true
-            extra-system-features = uid-range
-            # what the checks use (e.g. tranquil-pds for pds-reconcile) is
-            # in the machines' closures there; without it every round
-            # compiled them from source
+            trusted-users = root runner
             extra-substituters = https://cache.lassul.us
             extra-trusted-public-keys = cache.lassul.us-1:aOMEO5TU6eLvhyPi0jmgjR2sVlGjMq3rK0MeACjTcQ0=
-
       - env:
+          NIX_GRPC: ${{ needs.list.outputs.nix-grpc }}
           CHECK: ${{ matrix.check }}
-        run: nix build -L --no-link "$FLAKE#checks.x86_64-linux.$CHECK"
+        run: |
+          nix-store --realise "$NIX_GRPC" >/dev/null
+          .github/farm-build.sh "$NIX_GRPC/bin/nix" "$FLAKE#checks.x86_64-linux.$CHECK"
 
   outputs:
     name: packages and devShells

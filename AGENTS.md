@@ -127,8 +127,8 @@ tg pr create -R lass.pds.lassul.us/superconfig \
 
 The user reviews and merges on tangled.org. Every hour (or on demand)
 `.github/workflows/mirror-from-knot.yml` fast-forwards GitHub master to the
-knot's master and then runs CI (`.github/workflows/ci.yml`): the checks on
-GitHub runners, the NixOS machines on the build farm (`configs/nix-farm`,
+knot's master and then runs CI (`.github/workflows/ci.yml`): the checks
+(NixOS VM tests) and the NixOS machines on the build farm (`configs/nix-farm`,
 farm.lassul.us), whose builders push every output to cache.lassul.us
 (niks3), so deploys substitute the toplevels from there. Every 5 minutes
 `.github/workflows/tangled-prs.yml` runs the same CI on new rounds of open
