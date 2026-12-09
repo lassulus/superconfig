@@ -7,6 +7,7 @@
   imports = [
     ./config.nix
     (modulesPath + "/installer/scan/not-detected.nix")
+    ../../configs/initrd-unlock
   ];
 
   boot.loader.grub.enable = true;
@@ -22,6 +23,10 @@
     "xhci_pci"
     "sd_mod"
     "sdhci_pci"
+    # configs/initrd-unlock: Centrino Advanced-N 6205, 82579LM
+    "iwlwifi"
+    "iwldvm"
+    "e1000e"
   ];
   boot.initrd.kernelModules = [ "dm-snapshot" ];
   boot.kernelModules = [ "kvm-intel" ];
@@ -55,5 +60,5 @@
   services.logind.lidSwitch = "ignore";
 
   # 1 GiB /boot, one generation's kernel+initrd is ~80 MiB
-  boot.loader.grub.configurationLimit = 10;
+  boot.loader.grub.configurationLimit = 5;
 }
