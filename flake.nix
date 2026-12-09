@@ -378,6 +378,7 @@
                 inherit (self.packages.${system}) helios-server;
               };
               nix-farm = import ./configs/nix-farm/test.nix { inherit pkgs self; };
+              initrd-unlock = import ./configs/initrd-unlock/test.nix { inherit pkgs; };
             };
         };
       flake.lib = import ./lib { inherit (nixpkgs) lib; };
