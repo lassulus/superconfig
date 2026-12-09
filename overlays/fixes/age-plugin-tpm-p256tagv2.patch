@@ -1,0 +1,345 @@
+diff --git a/cmd/age-plugin-tpm/main.go b/cmd/age-plugin-tpm/main.go
+index 98d580f..2b04299 100644
+--- a/cmd/age-plugin-tpm/main.go
++++ b/cmd/age-plugin-tpm/main.go
+@@ -168,6 +168,7 @@ func RunPlugin(cmd *cobra.Command, args []string) error {
+ 					return nil, fmt.Errorf("failed displaying message: %v", err)
+ 				}
+ 			}
++			//lint:ignore SA1019 intentional: legacy age1tpm1 recipients map to classic P-256 tagged recipients.
+ 			return tag.NewClassicRecipient(data)
+ 		})
+ 		if exitCode := p.RecipientV1(); exitCode != 0 {
+diff --git a/cmd/age-plugin-tpm/main_test.go b/cmd/age-plugin-tpm/main_test.go
+index 535a21b..d8f6b2c 100644
+--- a/cmd/age-plugin-tpm/main_test.go
++++ b/cmd/age-plugin-tpm/main_test.go
+@@ -47,7 +47,7 @@ func TestEncryptDecrypt(t *testing.T) {
+ 
+ 	identity.Unwrap(nil)
+ 
+-	fileKey := []byte("test")
++	fileKey := []byte("0123456789abcdef")
+ 	t.Run("Encrypt", func(t *testing.T) {
+ 		recipient, err := identity.Recipient()
+ 		if err != nil {
+diff --git a/cmd/age-plugin-tpm/scripts_test.go b/cmd/age-plugin-tpm/scripts_test.go
+index 636b1e2..c9791ce 100644
+--- a/cmd/age-plugin-tpm/scripts_test.go
++++ b/cmd/age-plugin-tpm/scripts_test.go
+@@ -20,6 +20,7 @@ func TestMain(m *testing.M) {
+ 			p.HandleRecipient(func(data []byte) (age.Recipient, error) {
+ 				// TODO: Remove
+ 				// Backwards compat waiting for new release
++				//lint:ignore SA1019 intentional: test helper for classic age1tag1 recipients.
+ 				return tag.NewClassicRecipient(data)
+ 			})
+ 			p.HandleIdentity(func(data []byte) (age.Identity, error) {
+diff --git a/go.mod b/go.mod
+index d1e42f2..6b10ad3 100644
+--- a/go.mod
++++ b/go.mod
+@@ -3,20 +3,20 @@ module github.com/foxboron/age-plugin-tpm
+ go 1.25.0
+ 
+ require (
+-	filippo.io/age v1.3.0
++	filippo.io/age v1.4.0
+ 	filippo.io/hpke v0.4.0
+ 	filippo.io/nistec v0.0.4
+ 	github.com/google/go-tpm v0.9.7
+ 	github.com/google/go-tpm-tools v0.4.7
+-	github.com/rogpeppe/go-internal v1.14.1
++	github.com/rogpeppe/go-internal v1.16.0
+ 	github.com/spf13/cobra v1.10.2
+-	golang.org/x/crypto v0.46.0
+-	golang.org/x/term v0.38.0
++	golang.org/x/crypto v0.55.0
++	golang.org/x/term v0.45.0
+ )
+ 
+ require (
+ 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
+ 	github.com/spf13/pflag v1.0.10 // indirect
+-	golang.org/x/sys v0.39.0 // indirect
+-	golang.org/x/tools v0.39.0 // indirect
++	golang.org/x/sys v0.47.0 // indirect
++	golang.org/x/tools v0.49.0 // indirect
+ )
+diff --git a/go.sum b/go.sum
+index aa68425..137b358 100644
+--- a/go.sum
++++ b/go.sum
+@@ -1,7 +1,7 @@
+-c2sp.org/CCTV/age v0.0.0-20251208015420-e9274a7bdbfd h1:ZLsPO6WdZ5zatV4UfVpr7oAwLGRZ+sebTUruuM4Ra3M=
+-c2sp.org/CCTV/age v0.0.0-20251208015420-e9274a7bdbfd/go.mod h1:SrHC2C7r5GkDk8R+NFVzYy/sdj0Ypg9htaPXQq5Cqeo=
+-filippo.io/age v1.3.0 h1:Pd+kiLApjp+OlJ6bBvmioX2QABosEeTxXgl0rpKwqF0=
+-filippo.io/age v1.3.0/go.mod h1:EZorDTYUxt836i3zdori5IJX/v2Lj6kWFU0cfh6C0D4=
++c2sp.org/CCTV/age v0.0.0-20260829155415-4448f2097b2d h1:Blprhc2SbChNZtWcU+BLTM4YdoqYAS9V7cJgOwJKyAs=
++c2sp.org/CCTV/age v0.0.0-20260829155415-4448f2097b2d/go.mod h1:SrHC2C7r5GkDk8R+NFVzYy/sdj0Ypg9htaPXQq5Cqeo=
++filippo.io/age v1.4.0 h1:1WiolPTPrUqRHJEnqIBkUs31omwmDJTLFwVln7MHorI=
++filippo.io/age v1.4.0/go.mod h1:TH/Yr2sSRhCKbaH4XPxpUV0Us8Gv6txYUpiZQWz8Evk=
+ filippo.io/hpke v0.4.0 h1:p575VVQ6ted4pL+it6M00V/f2qTZITO0zgmdKCkd5+A=
+ filippo.io/hpke v0.4.0/go.mod h1:EmAN849/P3qdeK+PCMkDpDm83vRHM5cDipBJ8xbQLVY=
+ filippo.io/nistec v0.0.4 h1:F14ZHT5htWlMnQVPndX9ro9arf56cBhQxq4LnDI491s=
+@@ -23,8 +23,8 @@ github.com/google/uuid v1.6.0 h1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0=
+ github.com/google/uuid v1.6.0/go.mod h1:TIyPZe4MgqvfeYDBFedMoGGpEw/LqOeaOT+nhxU+yHo=
+ github.com/inconshreveable/mousetrap v1.1.0 h1:wN+x4NVGpMsO7ErUn/mUI3vEoE6Jt13X2s0bqwp9tc8=
+ github.com/inconshreveable/mousetrap v1.1.0/go.mod h1:vpF70FUmC8bwa3OWnCshd2FqLfsEA9PFc4w1p2J65bw=
+-github.com/rogpeppe/go-internal v1.14.1 h1:UQB4HGPB6osV0SQTLymcB4TgvyWu6ZyliaW0tI/otEQ=
+-github.com/rogpeppe/go-internal v1.14.1/go.mod h1:MaRKkUm5W0goXpeCfT7UZI6fk/L7L7so1lCWt35ZSgc=
++github.com/rogpeppe/go-internal v1.16.0 h1:O9DK+vNMDVGLr2BeZqmpLeMjiMNkuXfcqntWbZV6S5g=
++github.com/rogpeppe/go-internal v1.16.0/go.mod h1:DrUVZyrJU+txYW5/1kwtXQSMFio52ZOxX7yM1VHvnxs=
+ github.com/russross/blackfriday/v2 v2.1.0/go.mod h1:+Rmxgy9KzJVeS9/2gXHxylqXiyQDYRxCVz55jmeOWTM=
+ github.com/spf13/cobra v1.10.2 h1:DMTTonx5m65Ic0GOoRY2c16WCbHxOOw6xxezuLaBpcU=
+ github.com/spf13/cobra v1.10.2/go.mod h1:7C1pvHqHw5A4vrJfjNwvOdzYu0Gml16OCs2GRiTUUS4=
+@@ -34,14 +34,14 @@ github.com/spf13/pflag v1.0.10/go.mod h1:McXfInJRrz4CZXVZOBLb0bTZqETkiAhM9Iw0y3A
+ go.uber.org/multierr v1.11.0 h1:blXXJkSxSSfBVBlC76pxqeO+LN3aDfLQo+309xJstO0=
+ go.uber.org/multierr v1.11.0/go.mod h1:20+QtiLqy0Nd6FdQB9TLXag12DsQkrbs3htMFfDN80Y=
+ go.yaml.in/yaml/v3 v3.0.4/go.mod h1:DhzuOOF2ATzADvBadXxruRBLzYTpT36CKvDb3+aBEFg=
+-golang.org/x/crypto v0.46.0 h1:cKRW/pmt1pKAfetfu+RCEvjvZkA9RimPbh7bhFjGVBU=
+-golang.org/x/crypto v0.46.0/go.mod h1:Evb/oLKmMraqjZ2iQTwDwvCtJkczlDuTmdJXoZVzqU0=
+-golang.org/x/sys v0.39.0 h1:CvCKL8MeisomCi6qNZ+wbb0DN9E5AATixKsvNtMoMFk=
+-golang.org/x/sys v0.39.0/go.mod h1:OgkHotnGiDImocRcuBABYBEXf8A9a87e/uXjp9XT3ks=
+-golang.org/x/term v0.38.0 h1:PQ5pkm/rLO6HnxFR7N2lJHOZX6Kez5Y1gDSJla6jo7Q=
+-golang.org/x/term v0.38.0/go.mod h1:bSEAKrOT1W+VSu9TSCMtoGEOUcKxOKgl3LE5QEF/xVg=
+-golang.org/x/tools v0.39.0 h1:ik4ho21kwuQln40uelmciQPp9SipgNDdrafrYA4TmQQ=
+-golang.org/x/tools v0.39.0/go.mod h1:JnefbkDPyD8UU2kI5fuf8ZX4/yUeh9W877ZeBONxUqQ=
++golang.org/x/crypto v0.55.0 h1:+KWHjbgOaAQ66dh/YlkZKHlz9ZUlq61AFirAR9ntP8M=
++golang.org/x/crypto v0.55.0/go.mod h1:uq0V9dE/fzQuJtbnL+2EhWOE63vo164FY8xqEnV9xis=
++golang.org/x/sys v0.47.0 h1:o7XGOvZQCADBQQ4Y7VNq2dRWQR7JmOUW8Kxx4ZsNgWs=
++golang.org/x/sys v0.47.0/go.mod h1:4GL1E5IUh+htKOUEOaiffhrAeqysfVGipDYzABqnCmw=
++golang.org/x/term v0.45.0 h1:NwWyBmoJCbfTHpxrWoZ9C6/VxOf7ic219I8xZZFdrf0=
++golang.org/x/term v0.45.0/go.mod h1:9aqxs0blBcrm/n0L9QW0aRVD+ktan8ssZromtqJC43w=
++golang.org/x/tools v0.49.0 h1:3NI7VXzL9+1WZD52Dx2ttoPwD5DWrFGpl9mFZDlmisI=
++golang.org/x/tools v0.49.0/go.mod h1:SJNXV9DBKT0UbdttsQjbfJlAE/q+y36++zo3uL3N0Oo=
+ google.golang.org/protobuf v1.35.1 h1:m3LfL6/Ca+fqnjnlqQXNpFPABW1UD7mjh8KO2mKFytA=
+ google.golang.org/protobuf v1.35.1/go.mod h1:9fA7Ob0pmnwhb644+1+CVWFRbNajQ6iRojtC/QF5bRE=
+ gopkg.in/check.v1 v0.0.0-20161208181325-20d25e280405/go.mod h1:Co6ibVJAznAaIkqp8huTwlJQCZ016jof/cbN4VW5Yz0=
+diff --git a/plugin/crypto_test.go b/plugin/crypto_test.go
+index f2aa3a5..dba19f9 100644
+--- a/plugin/crypto_test.go
++++ b/plugin/crypto_test.go
+@@ -2,11 +2,14 @@ package plugin
+ 
+ import (
+ 	"bytes"
++	"crypto/ecdh"
+ 	"errors"
+ 	"fmt"
+ 	"io"
+ 	"testing"
+ 
++	"filippo.io/age"
++	"filippo.io/hpke"
+ 	"github.com/google/go-tpm/tpm2/transport/simulator"
+ )
+ 
+@@ -28,23 +31,23 @@ func TestEncryptionDecryption(t *testing.T) {
+ 	}{
+ 		{
+ 			msg:     "test encryption/decrypt - no pin",
+-			filekey: []byte("this is a test filekey"),
++			filekey: []byte("0123456789abcdef"),
+ 		},
+ 		{
+ 			msg:        "test encryption/decrypt - pin",
+-			filekey:    []byte("this is a test filekey"),
++			filekey:    []byte("0123456789abcdef"),
+ 			pin:        []byte("123"),
+ 			decryptpin: []byte("123"),
+ 		},
+ 		{
+ 			msg:        "test encryption/decrypt - no pin for decryption",
+-			filekey:    []byte("this is a test filekey"),
++			filekey:    []byte("0123456789abcdef"),
+ 			pin:        []byte("123"),
+ 			shouldfail: true,
+ 		},
+ 		{
+ 			msg:        "test encryption/decrypt - no pin for key, pin for decryption",
+-			filekey:    []byte("this is a test filekey"),
++			filekey:    []byte("0123456789abcdef"),
+ 			pin:        []byte(""),
+ 			decryptpin: []byte("123"),
+ 			shouldfail: false,
+@@ -90,3 +93,70 @@ func TestEncryptionDecryption(t *testing.T) {
+ 		})
+ 	}
+ }
++
++func TestP256TagV1AndV2Compat(t *testing.T) {
++	tpm, err := simulator.OpenSimulator()
++	if err != nil {
++		t.Fatalf("failed opening tpm: %v", err)
++	}
++	defer tpm.Close()
++
++	SetLogger(io.Discard)
++	identity, rsp, err := CreateIdentity(tpm, nil)
++	if err != nil {
++		t.Fatalf("failed creating identity: %v", err)
++	}
++	identity.Callbacks(nil, tpm, func() ([]byte, error) { return nil, nil })
++
++	fileKey := []byte("0123456789abcdef")
++
++	// v2 stanza produced by filippo.io/age v1.4.0
++	v2Stanzas, err := rsp.Wrap(fileKey)
++	if err != nil {
++		t.Fatalf("wrap v2: %v", err)
++	}
++	if v2Stanzas[0].Type != "p256tagv2" {
++		t.Fatalf("expected p256tagv2 stanza, got %q", v2Stanzas[0].Type)
++	}
++	gotV2, err := identity.Unwrap(v2Stanzas)
++	if err != nil || !bytes.Equal(gotV2, fileKey) {
++		t.Fatalf("unwrap v2 failed: got=%x err=%v", gotV2, err)
++	}
++
++	// Legacy v1 p256tag stanza compatibility
++	pk, err := hpke.DHKEM(ecdh.P256()).NewPublicKey(identity.Publickey().Bytes())
++	if err != nil {
++		t.Fatalf("hpke pubkey: %v", err)
++	}
++	enc, sender, err := hpke.NewSender(pk, hpke.HKDFSHA256(), hpke.ChaCha20Poly1305(), []byte("age-encryption.org/p256tag"))
++	if err != nil {
++		t.Fatalf("hpke sender: %v", err)
++	}
++	ct, err := sender.Seal(nil, fileKey)
++	if err != nil {
++		t.Fatalf("hpke seal: %v", err)
++	}
++	v1Tag, err := rsp.Tag(enc)
++	if err != nil {
++		t.Fatalf("v1 tag: %v", err)
++	}
++	v1Stanza := &age.Stanza{
++		Type: "p256tag",
++		Args: []string{b64Encode(v1Tag), b64Encode(enc)},
++		Body: ct,
++	}
++	gotV1, err := identity.Unwrap([]*age.Stanza{v1Stanza})
++	if err != nil || !bytes.Equal(gotV1, fileKey) {
++		t.Fatalf("unwrap v1 failed: got=%x err=%v", gotV1, err)
++	}
++
++	// Malformed body length must fail (partitioning oracle protection)
++	badBody := &age.Stanza{
++		Type: "p256tagv2",
++		Args: v2Stanzas[0].Args,
++		Body: []byte("too-short"),
++	}
++	if _, err := identity.Unwrap([]*age.Stanza{badBody}); err == nil || errors.Is(err, age.ErrIncorrectIdentity) {
++		t.Fatalf("expected malformed stanza error for bad body length, got %v", err)
++	}
++}
+diff --git a/plugin/identity.go b/plugin/identity.go
+index a4b1c10..310dd7f 100644
+--- a/plugin/identity.go
++++ b/plugin/identity.go
+@@ -73,7 +73,7 @@ func (i *Identity) Unwrap(stanzas []*age.Stanza) (fileKey []byte, err error) {
+ 	var resp age.Identity
+ 	for _, stanza := range stanzas {
+ 		switch stanza.Type {
+-		case "p256tag":
++		case "p256tag", "p256tagv2":
+ 			resp = NewTPMTagIdentity(i.tpm, i.pin, i)
+ 		case "tpm-ecc":
+ 			if i.p != nil {
+diff --git a/plugin/recipient.go b/plugin/recipient.go
+index f32f3e0..cacf814 100644
+--- a/plugin/recipient.go
++++ b/plugin/recipient.go
+@@ -22,6 +22,7 @@ func NewTagRecipientFromBytes(s []byte) (*tag.Recipient, error) {
+ }
+ 
+ func NewTagRecipient(ecc *ecdh.PublicKey) (*tag.Recipient, error) {
++	//lint:ignore SA1019 intentional: classic P-256 TPM identities remain supported for backwards compatibility.
+ 	return tag.NewClassicRecipient(MarshalCompressedEC(ecc))
+ }
+ 
+diff --git a/plugin/tagidentity.go b/plugin/tagidentity.go
+index 3929465..9c0f192 100644
+--- a/plugin/tagidentity.go
++++ b/plugin/tagidentity.go
+@@ -25,32 +25,51 @@ func NewTPMTagIdentity(tpm transport.TPMCloser, pin func() ([]byte, error), iden
+ var _ age.Identity = &TPMTagIdentity{}
+ 
+ func (t *TPMTagIdentity) unwrap(block *age.Stanza) ([]byte, error) {
+-	if len(block.Args) < 2 || block.Type != "p256tag" {
++	rsp, err := t.identity.Recipient()
++	if err != nil {
++		return nil, fmt.Errorf("unwrap: failed to get recipient from identity %v", err)
++	}
++
++	var computeTag func(enc []byte) ([]byte, error)
++	switch block.Type {
++	case "p256tagv2":
++		computeTag = rsp.TagV2
++	case "p256tag":
++		computeTag = rsp.Tag
++	default:
+ 		return nil, age.ErrIncorrectIdentity
+ 	}
+ 
++	if len(block.Args) != 2 {
++		return nil, fmt.Errorf("malformed stanza")
++	}
++
+ 	tag, err := b64Decode(block.Args[0])
+ 	if err != nil {
+-		return nil, fmt.Errorf("failed base64 decode session key: %v", err)
++		return nil, fmt.Errorf("failed base64 decode tag: %v", err)
++	}
++	if len(tag) != 4 {
++		return nil, fmt.Errorf("invalid tag length: %d", len(tag))
+ 	}
+ 
+ 	sessionKey, err := b64Decode(block.Args[1])
+ 	if err != nil {
+ 		return nil, fmt.Errorf("failed base64 decode session key: %v", err)
+ 	}
+-
+-	rsp, err := t.identity.Recipient()
+-	if err != nil {
+-		return nil, fmt.Errorf("unwrap: failed to get recipient from identity %v", err)
++	if len(sessionKey) != 65 {
++		return nil, fmt.Errorf("invalid session key length: %d", len(sessionKey))
++	}
++	if len(block.Body) != 32 {
++		return nil, fmt.Errorf("invalid encrypted file key length: %d", len(block.Body))
+ 	}
+ 
+-	itag, err := rsp.Tag(sessionKey)
++	itag, err := computeTag(sessionKey)
+ 	if err != nil {
+ 		return nil, fmt.Errorf("unwrap: failed to get tag from recipient: %v", err)
+ 	}
+ 
+ 	// Check if we are dealing with the correct key
+-	if subtle.ConstantTimeCompare(tag, itag) != 1 {
++	if subtle.ConstantTimeCompare(tag, itag[:4]) != 1 {
+ 		return nil, age.ErrIncorrectIdentity
+ 	}
+ 	var pin []byte
+@@ -65,11 +84,17 @@ func (t *TPMTagIdentity) unwrap(block *age.Stanza) ([]byte, error) {
+ 	if err != nil {
+ 		return nil, fmt.Errorf("failed to unwrap file key: %v", err)
+ 	}
+-	r, err := hpke.NewRecipient(sessionKey, k, hpke.HKDFSHA256(), hpke.ChaCha20Poly1305(), []byte("age-encryption.org/p256tag"))
++	r, err := hpke.NewRecipient(sessionKey, k, hpke.HKDFSHA256(), hpke.ChaCha20Poly1305(), []byte("age-encryption.org/"+block.Type))
+ 	if err != nil {
+ 		return nil, fmt.Errorf("failed to unwrap file key: %v", err)
+ 	}
+-	return r.Open(nil, block.Body)
++	fileKey, err := r.Open(nil, block.Body)
++	if err != nil {
++		// The tag is only a short hint, and might collide with the tag of a
++		// different recipient.
++		return nil, age.ErrIncorrectIdentity
++	}
++	return fileKey, nil
+ }
+ 
+ func (t *TPMTagIdentity) Unwrap(stanzas []*age.Stanza) ([]byte, error) {

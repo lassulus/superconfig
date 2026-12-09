@@ -1,6 +1,5 @@
 { pkgs, ... }:
 {
-  # brscan4 needs overlays/fixes/brscan4.nix
   hardware.sane = {
     enable = true;
     brscan4 = {
