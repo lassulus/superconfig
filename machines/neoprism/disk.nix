@@ -1,5 +1,7 @@
-{ lib, ... }:
+{ lib, pkgs, ... }:
 {
+  # mdmonitor exits at boot without MAILADDR or PROGRAM; log array events to the journal instead
+  boot.swraid.mdadmConf = "PROGRAM ${pkgs.writeShellScript "mdadm-event" ''exec ${pkgs.util-linux}/bin/logger -t mdadm-event -- "$@"''}";
   disko.imageBuilder.extraRootModules = [
     "zfs"
   ];
