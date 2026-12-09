@@ -130,7 +130,8 @@ The user reviews and merges on tangled.org. Every hour (or on demand)
 knot's master and then runs CI (`.github/workflows/ci.yml`): the checks
 (NixOS VM tests) and the NixOS machines on the build farm (`configs/nix-farm`,
 farm.lassul.us), whose builders push every output to cache.lassul.us
-(niks3), so deploys substitute the toplevels from there. Every 5 minutes
+(niks3), so deploys substitute the toplevels from there. Right after a push
+to a PR (configs/services/git/ci-trigger.nix, else within 15 minutes)
 `.github/workflows/tangled-prs.yml` runs the same CI on new rounds of open
 PRs (their builds reach the cache too) and comments the result on the PR;
 wait for "CI ✓" before asking for review. Never push or merge on

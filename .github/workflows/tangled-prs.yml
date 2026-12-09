@@ -1,18 +1,20 @@
 name: tangled-prs
 
 # Builds open superconfig PRs on tangled.org before they are merged: the PRs
-# live on knot.lassul.us, not here, so this polls tangled.org every 5 minutes
-# (and on demand) for rounds not built yet (.github/tangled-prs.sh) and runs
-# ci.yml on each. The result is posted as a comment on the Tangled PR (as
-# slopulus).
+# live on knot.lassul.us, not here, so this asks tangled.org for rounds not
+# built yet (.github/tangled-prs.sh) and runs ci.yml on each. The result is
+# posted as a comment on the Tangled PR (as slopulus). Started right after a
+# push by tangled-ci-trigger on neoprism (configs/services/git/ci-trigger.nix,
+# workflow_dispatch), every 15 minutes by the cron in case it missed one, and
+# on demand.
 #
 # Workflows and scripts always come from master; the PR commit is only
-# evaluated and built by Nix: the machines on the build farm
-# (configs/nix-farm), whose builders push every output to cache.lassul.us,
-# PR rounds included; the jobs on GitHub runners push theirs there too.
+# evaluated and built by Nix, on the build farm (configs/nix-farm), whose
+# builders push every output to cache.lassul.us, PR rounds included; the
+# jobs on GitHub runners push theirs there too.
 on:
   schedule:
-    - cron: "*/5 * * * *"
+    - cron: "*/15 * * * *"
   workflow_dispatch:
     inputs:
       pr:
@@ -21,13 +23,16 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: tangled-prs
-  cancel-in-progress: false
-
 jobs:
+  # One poll at a time: it marks the rounds it starts, so a round is built
+  # once however often the workflow is started. GitHub keeps one waiting
+  # poll and cancels older waiting ones, which the waiting one covers. The
+  # builds of different runs go on in parallel.
   poll:
     runs-on: ubuntu-latest
+    concurrency:
+      group: tangled-prs-poll
+      cancel-in-progress: false
     permissions:
       contents: write # refs/tangled-ci/<sha>: rounds already started
     outputs:

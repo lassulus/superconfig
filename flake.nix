@@ -379,6 +379,12 @@
               };
               nix-farm = import ./configs/nix-farm/test.nix { inherit pkgs self; };
               initrd-unlock = import ./configs/initrd-unlock/test.nix { inherit pkgs; };
+              # configs/services/git/ci-trigger.py against a fake knot
+              tangled-ci-trigger = pkgs.runCommand "tangled-ci-trigger-test" { } ''
+                ${lib.getExe pkgs.python3} ${./configs/services/git/ci-trigger-test.py} \
+                  ${./configs/services/git/ci-trigger.py}
+                touch $out
+              '';
             };
         };
       flake.lib = import ./lib { inherit (nixpkgs) lib; };
