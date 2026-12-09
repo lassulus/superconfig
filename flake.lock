@@ -370,17 +370,14 @@
       "inputs": {
         "nixpkgs": [
           "nixpkgs"
-        ],
-        "treefmt-nix": [
-          "treefmt-nix"
         ]
       },
       "locked": {
-        "lastModified": 1794025228,
-        "narHash": "sha256-pajplMN1WxWsCUgGz/YbRZQMe7dR7bw8tUqrjaMxye8=",
+        "lastModified": 1796778828,
+        "narHash": "sha256-3OIXheW+DHuiMoZ8t+e/z//7Qp/e9/u6D6yQQbW/E0w=",
         "owner": "lassulus",
         "repo": "niks3",
-        "rev": "09bcefa40c59db722d5d054226de6e396397be77",
+        "rev": "6210af9d24832205ca5ccde0668573fac946907f",
         "type": "github"
       },
       "original": {

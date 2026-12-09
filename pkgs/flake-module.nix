@@ -1,4 +1,4 @@
-{ inputs, ... }:
+{ ... }:
 {
   perSystem =
     {
@@ -11,11 +11,9 @@
       packages =
         let
           # pkgs.callPackage plus llm-agents, for packages that patch one of
-          # its agents (pkgs.orca is the GNOME screen reader, not this one),
-          # and the niks3 source for niks3-server.
+          # its agents (pkgs.orca is the GNOME screen reader, not this one).
           callPackage = pkgs.newScope {
             llm-agents = inputs'.llm-agents.packages;
-            niks3-src = inputs.niks3;
           };
 
           allPackages = lib.packagesFromDirectoryRecursive {
