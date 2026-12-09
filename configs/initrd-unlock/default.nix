@@ -4,11 +4,13 @@
 # in with
 #
 #   remote-unlock <machine>                                (tools/remote-unlock)
-#   torify ssh root@<onion> initrd-unlock <<<"$passphrase"
-#   torify ssh -t root@<onion> systemd-tty-ask-password-agent  (by hand)
+#   torify ssh -o HostKeyAlias=<machine>-initrd root@<onion> initrd-unlock <<<"$passphrase"
+#   torify ssh -t -o HostKeyAlias=<machine>-initrd root@<onion> systemd-tty-ask-password-agent
 #
-# <onion> is the public var vars/per-machine/<machine>/initrd-unlock-tor/
-# hostname/value. Both answer the same prompt the console shows
+# <onion> is secret, the clan var initrd-unlock-tor/hostname in the
+# password store (pass show clan-vars/per-machine/<machine>/initrd-unlock-tor/hostname);
+# the initrd host key is pinned as <machine>-initrd (known-hosts.nix).
+# Both answer the same prompt the console shows
 # (systemd-cryptsetup for LUKS, zfs-import's systemd-ask-password for ZFS);
 # whichever answers first wins, so the console keeps working when the
 # network or Tor does not come up.
@@ -307,11 +309,11 @@ in
     '';
   };
 
-  # hostname is public: tools/remote-unlock and configs/initrd-unlock/
-  # known-hosts.nix read it from the repo without decrypting anything
+  # hostname is secret too, it is not needed on the machine: only
+  # tools/remote-unlock reads it from the password store
   clan.core.vars.generators.initrd-unlock-tor = {
     files.hs_ed25519_secret_key.neededFor = "activation";
-    files.hostname.secret = false;
+    files.hostname.deploy = false;
     runtimeInputs = [
       pkgs.coreutils
       pkgs.tor
