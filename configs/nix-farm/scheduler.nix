@@ -1,5 +1,6 @@
 {
   config,
+  lib,
   self,
   pkgs,
   ...
@@ -94,5 +95,34 @@ in
       "lb.crt:${vars.nix-farm-lb.files."lb.crt".path}"
       "lb.key:${vars.nix-farm-lb.files."lb.key".path}"
     ];
+    # The lb module closes a builder connection whose HTTP/2 ping is not
+    # answered within 10 s. During a multi-GB upload the ping waits behind
+    # the data for a builder writing at idle IO priority, so envoy cut big
+    # uploads off. No option for it yet:
+    # https://github.com/Mic92/nix-grpc-store/issues/537
+    serviceConfig.ExecStart =
+      let
+        settings = config.services.envoy.settings;
+        path = [
+          "typed_extension_protocol_options"
+          "envoy.extensions.upstreams.http.v3.HttpProtocolOptions"
+          "explicit_http_config"
+          "http2_protocol_options"
+          "connection_keepalive"
+          "timeout"
+        ];
+        relax =
+          cluster:
+          if lib.hasAttrByPath path cluster then
+            lib.recursiveUpdate cluster (lib.setAttrByPath path "120s")
+          else
+            cluster;
+        conf = (pkgs.formats.json { }).generate "envoy.json" (
+          lib.recursiveUpdate settings {
+            static_resources.clusters = map relax settings.static_resources.clusters;
+          }
+        );
+      in
+      lib.mkForce "${config.services.envoy.package}/bin/envoy -c ${conf}";
   };
 }
