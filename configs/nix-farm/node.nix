@@ -28,8 +28,10 @@ in
   clan.core.vars.generators.nix-farm-node = {
     dependencies = [ "nix-farm-ca" ];
     files."node.key" = { };
-    files."node.crt" = { };
-    files."ca.crt" = { };
+    # certificates are public: in the store, readable by nginx and every
+    # LoadCredential user without any permission setup
+    files."node.crt".secret = false;
+    files."ca.crt".secret = false;
     runtimeInputs = [ pkgs.openssl ];
     script =
       common.issue {

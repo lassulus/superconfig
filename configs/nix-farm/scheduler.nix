@@ -46,7 +46,7 @@ in
   clan.core.vars.generators.nix-farm-lb = {
     dependencies = [ "nix-farm-ca" ];
     files."lb.key" = { };
-    files."lb.crt" = { };
+    files."lb.crt".secret = false;
     runtimeInputs = [ pkgs.openssl ];
     script = common.issue {
       name = "lb";
