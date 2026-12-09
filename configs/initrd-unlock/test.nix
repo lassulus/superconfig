@@ -1,44 +1,95 @@
 # NixOS test of configs/initrd-unlock (and tools/remote-unlock): a LUKS
-# root unlocked over ssh from the initrd. hub is the DHCP server of the LAN
-# and the machine lass unlocks from.
+# root unlocked over ssh from the initrd, which reaches the unlocking host
+# over wifi only.
+#
+# Wifi: mac80211_hwsim radios in ap and in machine's initrd, joined across
+# the VMs by vwifi (air runs its server, the radios' frames go over the
+# wired test LAN). ap runs hostapd (WPA2-PSK) and the DHCP server of the
+# wifi; the initrd joins it with the wpa_supplicant.conf that the
+# initrd-wifi generator makes from a test SSID and passphrase, at the same
+# path as on the real machines, and the test renames the link under
+# initrd-wifi's feet as udev did on aergia. ap is also the machine lass
+# unlocks from; it reaches the initrd's address only on the wifi.
 #
 # Offline, so Tor cannot bootstrap: the test checks that the initrd's tor
 # runs with the onion key from the vars (the onion name it derives is the
 # public var) and serves the initrd sshd, which listens on 127.0.0.1 for
-# it. To reach that sshd from hub the test adds a LAN ListenAddress, and a
-# SOCKS5 proxy on hub (TOR_SOCKS) stands in for the Tor client: it resolves
-# the onion name to the initrd's LAN address. remote-unlock's private tor
-# is started and cleaned up (on its bootstrap timeout and on SIGTERM), but
-# never bootstraps. Not tested: Tor bootstrapping and publishing the onion
-# service, connections through the Tor network, wifi (QEMU has none, the
-# initrd's wpa_supplicant never starts here). The keys in ./test are for
-# this test only.
+# it. To reach that sshd from ap the test adds a ListenAddress 0.0.0.0, and
+# a SOCKS5 proxy on ap (TOR_SOCKS) stands in for the Tor client: it
+# resolves the onion name to the initrd's wifi address. remote-unlock's
+# private tor is started and cleaned up (on its bootstrap timeout and on
+# SIGTERM), but never bootstraps. Not tested: Tor bootstrapping and
+# publishing the onion service, connections through the Tor network, real
+# wifi drivers and firmware. The keys in ./test are for this test only.
 { pkgs }:
 let
   inherit (pkgs) lib;
-  # what the DHCP server hands out, the initrd's address
-  lease = "192.168.1.100";
+  ssid = "initrd-unlock-test";
+  psk = "test-wifi-passphrase";
+  # the wifi's subnet, and what its DHCP server hands out to the initrd
+  apAddress = "10.77.0.1";
+  lease = "10.77.0.100";
   passphrase = "supersecret";
   onion = lib.fileContents ./test/onion-hostname;
+  vwifiPort = 8212;
 in
 pkgs.testers.runNixOSTest {
   name = "initrd-unlock";
   globalTimeout = 1800;
 
-  nodes.hub =
+  nodes.air = {
+    services.vwifi.server = {
+      enable = true;
+      ports.tcp = vwifiPort;
+      openFirewall = true;
+    };
+  };
+
+  nodes.ap =
     { pkgs, nodes, ... }:
     {
+      services.vwifi = {
+        module = {
+          enable = true;
+          macPrefix = "74:F8:F6:00:01";
+        };
+        client = {
+          enable = true;
+          serverAddress = nodes.air.networking.primaryIPAddress;
+          serverPort = vwifiPort;
+        };
+      };
+      services.hostapd = {
+        enable = true;
+        radios.wlan0 = {
+          band = "2g";
+          channel = 1;
+          networks.wlan0 = {
+            inherit ssid;
+            authentication = {
+              mode = "wpa2-sha1";
+              wpaPassword = psk;
+            };
+          };
+        };
+      };
+      networking.interfaces.wlan0.ipv4.addresses = [
+        {
+          address = apAddress;
+          prefixLength = 24;
+        }
+      ];
       services.dnsmasq = {
         enable = true;
         resolveLocalQueries = false;
         settings = {
           port = 0;
-          interface = "eth1";
-          bind-interfaces = true;
+          interface = "wlan0";
+          bind-dynamic = true;
           dhcp-range = [ "${lease},${lease},1h" ];
         };
       };
-      networking.firewall.allowedUDPPorts = [ 67 ];
+      networking.firewall.interfaces.wlan0.allowedUDPPorts = [ 67 ];
       # the "Tor client": a SOCKS5 proxy on Tor's port that finds the onion
       # in /etc/hosts
       networking.hosts = {
@@ -51,6 +102,7 @@ pkgs.testers.runNixOSTest {
         serviceConfig.ExecStart = "${lib.getExe pkgs.microsocks} -i 127.0.0.1 -p 9050";
       };
       environment.systemPackages = [
+        pkgs.iw
         pkgs.netcat
         (pkgs.callPackage ../../tools/remote-unlock/package.nix { pass = pkgs.emptyDirectory; })
       ];
@@ -65,7 +117,25 @@ pkgs.testers.runNixOSTest {
     };
 
   nodes.machine =
-    { lib, ... }:
+    {
+      config,
+      lib,
+      nodes,
+      ...
+    }:
+    let
+      # the initrd-wifi generator, run on the test's prompts
+      wifi = config.clan.core.vars.generators.initrd-wifi;
+      wifiConf = pkgs.runCommand "initrd-wifi-test" { nativeBuildInputs = wifi.runtimeInputs; } ''
+        mkdir -p $out prompts
+        printf %s ${lib.escapeShellArg ssid} >prompts/ssid
+        printf '%s\n' ${lib.escapeShellArg psk} >prompts/psk
+        : >prompts/extra-networks
+        prompts=$PWD/prompts
+        ${wifi.script}
+      '';
+      vwifi = pkgs.vwifi;
+    in
     {
       imports = [
         # clan vars without clan: the files are the test keys
@@ -106,7 +176,70 @@ pkgs.testers.runNixOSTest {
         virtualisation.rootDevice = "/dev/mapper/cryptroot";
       };
 
-      # see the top: hub's stand-in Tor client reaches the sshd on the LAN
+      # The initrd's wifi: a hwsim radio, its frames relayed by vwifi-client
+      # to air over eth1, which gets a static address and no DHCP (it must
+      # not be a way to the initrd). The radio comes from vwifi, not from
+      # the module's default radios: those would have the MACs of ap's.
+      boot.initrd.kernelModules = [ "mac80211_hwsim" ];
+      boot.kernelParams = [ "mac80211_hwsim.radios=0" ];
+      boot.initrd.systemd.network.networks."05-eth1" = {
+        matchConfig.Name = "eth1";
+        address = [ "${nodes.machine.networking.primaryIPAddress}/24" ];
+        linkConfig.RequiredForOnline = "no";
+      };
+      boot.initrd.systemd.storePaths = [
+        "${vwifi}/bin/vwifi-add-interfaces"
+        "${vwifi}/bin/vwifi-client"
+      ];
+      boot.initrd.systemd.services = {
+        test-vwifi-radio = {
+          wantedBy = [ "initrd.target" ];
+          after = [ "systemd-modules-load.service" ];
+          unitConfig.DefaultDependencies = false;
+          serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+            ExecStart = "${vwifi}/bin/vwifi-add-interfaces 1 74:F8:F6:00:02";
+          };
+        };
+        test-vwifi-client = {
+          wantedBy = [ "initrd.target" ];
+          after = [
+            "test-vwifi-radio.service"
+            "systemd-networkd.service"
+          ];
+          unitConfig = {
+            DefaultDependencies = false;
+            StartLimitIntervalSec = 0;
+          };
+          serviceConfig = {
+            ExecStart = "${vwifi}/bin/vwifi-client ${nodes.air.networking.primaryIPAddress} --port ${toString vwifiPort}";
+            Restart = "always";
+            RestartSec = 1;
+          };
+        };
+        # what udev did on aergia: rename the wifi link after
+        # initrd-wifi has started a wpa_supplicant on it
+        test-rename-wifi = {
+          wantedBy = [ "initrd.target" ];
+          after = [
+            "initrd-wifi.service"
+            "test-vwifi-radio.service"
+          ];
+          unitConfig.DefaultDependencies = false;
+          serviceConfig.Type = "oneshot";
+          script = ''
+            sleep 5
+            for _ in $(seq 20); do
+              ip link set dev wlan0 down && ip link set dev wlan0 name wlrenamed0 && exit 0
+              sleep 0.5
+            done
+            exit 1
+          '';
+        };
+      };
+
+      # see the top: ap's stand-in Tor client reaches the sshd directly
       boot.initrd.network.ssh.extraConfig = ''
         ListenAddress 0.0.0.0
       '';
@@ -139,7 +272,7 @@ pkgs.testers.runNixOSTest {
           mode = "0400";
         };
         "test-secrets/wpa_supplicant.conf" = {
-          text = "";
+          source = "${wifiConf}/wpa_supplicant.conf";
           mode = "0400";
         };
       };
@@ -166,10 +299,16 @@ pkgs.testers.runNixOSTest {
       ssh_booted = "ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@machine.r"
       pw = "${pw}"
 
-      start_all()
-      hub.wait_for_unit("socks.service")
-      hub.succeed("mkdir -p /tmp/ru")
-      hub.succeed(
+      air.start()
+      air.wait_for_unit("vwifi-server.service")
+      air.wait_for_open_port(${toString vwifiPort})
+      ap.start()
+      machine.start()
+      ap.wait_for_unit("vwifi-client.service")
+      ap.wait_for_unit("hostapd.service")
+      ap.wait_for_unit("socks.service")
+      ap.succeed("mkdir -p /tmp/ru")
+      ap.succeed(
           "install -D -m 600 ${./test/client_ed25519} /root/.ssh/id_ed25519",
           "echo '${lease} '$(cat ${./test/initrd_ssh_host_ed25519_key.pub}) >/root/known_hosts",
       )
@@ -192,73 +331,87 @@ pkgs.testers.runNixOSTest {
       with subtest("the console still asks"):
           machine.wait_for_console_text("Please enter passphrase for disk cryptroot")
 
-      with subtest("the initrd's sshd is up, the LAN reaches it only through the test's extra ListenAddress"):
-          hub.wait_until_succeeds("nc -z -w 3 ${lease} 22", timeout=300)
+      with subtest("the initrd joins the wifi and gets its address by DHCP there"):
+          ap.wait_until_succeeds("ping -c1 -W2 ${lease}", timeout=300)
+          assert "dev wlan0" in ap.succeed("ip route get ${lease}")
+          ap.succeed("iw dev wlan0 station dump | grep -i 'Station 74:f8:f6:00:02'")
+          ap.wait_until_succeeds("nc -z -w 3 ${lease} 22", timeout=60)
+
+      with subtest("initrd-wifi followed the rename"):
+          out = ap.succeed(f"{ssh} journalctl -u initrd-wifi")
+          assert "starting wpa_supplicant on wlan0" in out, out
+          assert "starting wpa_supplicant on wlrenamed0" in out, out
+          ap.succeed(f"{ssh} ip -4 addr show dev wlrenamed0 | grep -F ${lease}")
 
       with subtest("the initrd's clock comes from the RTC"):
-          t = int(hub.succeed(f"{ssh} date +%s").strip())
+          t = int(ap.succeed(f"{ssh} date +%s").strip())
           assert abs(t - time.time()) < 300, f"initrd clock {t}, host {time.time()}"
 
       with subtest("tor runs the onion service with the key from the vars"):
-          hub.wait_until_succeeds(f"{ssh} systemctl is-active initrd-tor.service", timeout=60)
-          hub.wait_until_succeeds(f"{ssh} cat /run/initrd-tor/onion/hostname", timeout=60)
-          name = hub.succeed(f"{ssh} cat /run/initrd-tor/onion/hostname").strip()
+          ap.wait_until_succeeds(f"{ssh} systemctl is-active initrd-tor.service", timeout=60)
+          ap.wait_until_succeeds(f"{ssh} cat /run/initrd-tor/onion/hostname", timeout=60)
+          name = ap.succeed(f"{ssh} cat /run/initrd-tor/onion/hostname").strip()
           assert name == "${onion}", name
-          hub.succeed(f"{ssh} journalctl -u initrd-tor | grep -F 'initrd clock:'")
-          out = hub.succeed(f"{ssh} journalctl -u initrd-tor")
-          assert "[err]" not in out, out
+          ap.succeed(f"{ssh} journalctl -u initrd-tor | grep -F 'initrd clock:'")
+          # grep on ap: once the test driver never returned from taking the
+          # whole tor journal as output (cause not found)
+          ap.fail(f"{ssh} journalctl -u initrd-tor | grep -F '[err]'")
           # the onion's target: the initrd sshd on 127.0.0.1:22
-          banner = hub.succeed(f"{ssh} \"bash -c 'exec 3<>/dev/tcp/127.0.0.1/22; head -c 8 <&3'\"")
+          banner = ap.succeed(f"{ssh} \"bash -c 'exec 3<>/dev/tcp/127.0.0.1/22; head -c 8 <&3'\"")
           assert banner.startswith("SSH-2.0-"), banner
 
       with subtest("a wrong passphrase is rejected and leaves the prompt"):
-          out = hub.fail(f"echo wrong | {ssh} initrd-unlock 2>&1")
+          out = ap.fail(f"echo wrong | {ssh} initrd-unlock 2>&1")
           assert "passphrase rejected" in out, out
 
       with subtest("the right one boots"):
-          status, out = hub.execute(f"echo ${passphrase} | {ssh} initrd-unlock 2>&1")
+          status, out = ap.execute(f"echo ${passphrase} | {ssh} initrd-unlock 2>&1")
           assert status in (0, 255), out
           machine.wait_for_unit("multi-user.target")
           assert "/dev/mapper/cryptroot on / type ext4" in machine.succeed("mount")
 
-      with subtest("stage 2 has neither the initrd's network nor tor nor the onion key"):
+      with subtest("stage 2 has neither the initrd's network nor wpa_supplicant nor tor nor the onion key"):
           machine.fail("ip addr | grep -F ${lease}")
+          # the initrd left the wifi link down (the test VM's stage 2
+          # dhcpcd brings it up again, so check the initrd's networkd)
+          machine.succeed("journalctl -b -o cat -t systemd-networkd | grep -F 'wlrenamed0: Link DOWN'")
+          machine.fail("pgrep -x wpa_supplicant")
           machine.fail("test -e /run/initrd-tor")
           machine.fail("pgrep -x tor")
 
       with subtest("remote-unlock's private tor: gone with its directory after the bootstrap timeout"):
-          out = hub.fail(
+          out = ap.fail(
               f"TMPDIR=/tmp/ru remote-unlock --flake /etc/flake --stdin --tor-timeout 5 machine <{pw} 2>&1"
           )
           assert "starting a private tor" in out and "tor did not bootstrap within 5s" in out, out
-          hub.succeed("test -z \"$(ls -A /tmp/ru)\"")
-          hub.fail("pgrep -x tor")
+          ap.succeed("test -z \"$(ls -A /tmp/ru)\"")
+          ap.fail("pgrep -x tor")
 
       with subtest("remote-unlock's private tor: gone with its directory after SIGTERM"):
-          hub.succeed(
+          ap.succeed(
               f"systemd-run --unit ru-term -E TMPDIR=/tmp/ru -p StandardInput=file:{pw}"
               + " remote-unlock --flake /etc/flake --stdin machine"
           )
-          hub.wait_until_succeeds("pgrep -x tor")
-          hub.succeed("ls /tmp/ru/*/tor.log")
+          ap.wait_until_succeeds("pgrep -x tor")
+          ap.succeed("ls /tmp/ru/*/tor.log")
           # only the script gets the signal, its trap has to take tor down
-          hub.succeed("systemctl kill -s TERM --kill-whom=main ru-term")
-          hub.wait_until_fails("pgrep -x tor", timeout=30)
-          hub.wait_until_succeeds("test -z \"$(ls -A /tmp/ru)\"", timeout=30)
+          ap.succeed("systemctl kill -s TERM --kill-whom=main ru-term")
+          ap.wait_until_fails("pgrep -x tor", timeout=30)
+          ap.wait_until_succeeds("test -z \"$(ls -A /tmp/ru)\"", timeout=30)
 
-      with subtest("remote-unlock with TOR_SOCKS: unlock after a reboot, wait for the booted system"):
-          hub.succeed(
+      with subtest("remote-unlock with TOR_SOCKS: unlock over the wifi after a reboot, wait for the booted system"):
+          ap.succeed(
               f"systemd-run --unit remote-unlock -E TOR_SOCKS=127.0.0.1:9050 -p StandardInput=file:{pw}"
               + " remote-unlock --flake /etc/flake --stdin machine"
           )
-          hub.wait_until_succeeds("journalctl -u remote-unlock | grep -F 'using the Tor SOCKS proxy 127.0.0.1:9050'")
-          hub.execute(f"{ssh_booted} systemctl reboot")
+          ap.wait_until_succeeds("journalctl -u remote-unlock | grep -F 'using the Tor SOCKS proxy 127.0.0.1:9050'")
+          ap.execute(f"{ssh_booted} systemctl reboot")
           machine.connected = False
           machine.wait_for_unit("multi-user.target")
-          hub.wait_until_succeeds("journalctl -u remote-unlock | grep -F 'machine is up'", timeout=300)
-          hub.succeed("journalctl -u remote-unlock | grep -F 'answering: Please enter passphrase'")
-          hub.fail("journalctl -u remote-unlock | grep -F '${passphrase}'")
-          hub.fail("journalctl -u remote-unlock | grep -F 'starting a private tor'")
+          ap.wait_until_succeeds("journalctl -u remote-unlock | grep -F 'machine is up'", timeout=300)
+          ap.succeed("journalctl -u remote-unlock | grep -F 'answering: Please enter passphrase'")
+          ap.fail("journalctl -u remote-unlock | grep -F '${passphrase}'")
+          ap.fail("journalctl -u remote-unlock | grep -F 'starting a private tor'")
           assert "/dev/mapper/cryptroot on / type ext4" in machine.succeed("mount")
     '';
 }
