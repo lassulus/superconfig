@@ -95,6 +95,34 @@ let
     exit 3
   '';
 
+  # One wpa_supplicant per wifi link, polled from sysfs instead of started
+  # by udev: a SYSTEMD_WANTS instance per interface never ran on aergia,
+  # where udev renamed wlan0 to wlp1s0 after coldplug. Keyed by ifindex, so
+  # a rename (or a supplicant that died) gets a fresh one on the current
+  # name. The unit's cgroup takes all of them down on stop.
+  wifi = pkgs.writeShellScript "initrd-wifi" ''
+    declare -A pid=() name=()
+    while :; do
+      for w in /sys/class/net/*/phy80211; do
+        [ -e "$w" ] || continue
+        dev=''${w%/phy80211}
+        n=''${dev##*/}
+        idx=$(<"$dev/ifindex") || continue
+        p=''${pid[$idx]:-}
+        if [ -n "$p" ]; then
+          [ "''${name[$idx]}" = "$n" ] && kill -0 "$p" 2>/dev/null && continue
+          kill "$p" 2>/dev/null
+          wait "$p" 2>/dev/null
+        fi
+        echo "starting wpa_supplicant on $n"
+        ${pkgs.wpa_supplicant}/bin/wpa_supplicant -D nl80211 -i "$n" -c ${wpaConf} &
+        pid[$idx]=$!
+        name[$idx]=$n
+      done
+      sleep 2
+    done
+  '';
+
   # Stops after networkd, wpa_supplicant and tor on the way to stage 2
   # (initrd-switch-root.target isolates them away) and leaves every link
   # down and without addresses: NetworkManager and networkd start from
@@ -154,16 +182,14 @@ in
     };
   };
 
-  # one wpa_supplicant per wifi link, whatever the kernel names it
-  boot.initrd.services.udev.rules = ''
-    ACTION=="add", SUBSYSTEM=="net", ENV{DEVTYPE}=="wlan", TAG+="systemd", ENV{SYSTEMD_WANTS}+="initrd-wpa-supplicant@$name.service"
-  '';
-
   boot.initrd.systemd.extraBin = {
     initrd-unlock = unlock;
     ip = "${pkgs.iproute2}/bin/ip";
   };
   boot.initrd.systemd.storePaths = [
+    wifi
+    # not pulled in as a reference of the script: make-initrd-ng copies
+    # store paths and their ELF dependencies only
     "${pkgs.wpa_supplicant}/bin/wpa_supplicant"
     "${pkgs.tor}/bin/tor"
     torrc
@@ -177,6 +203,7 @@ in
       wantedBy = [ "initrd.target" ];
       before = [
         "systemd-networkd.service"
+        "initrd-wifi.service"
         "initrd-tor.service"
       ];
       unitConfig.DefaultDependencies = false;
@@ -188,22 +215,25 @@ in
       };
     };
 
-    "initrd-wpa-supplicant@" = {
-      description = "WPA supplicant on %I (initrd)";
-      bindsTo = [ "sys-subsystem-net-devices-%i.device" ];
+    initrd-wifi = {
+      description = "WPA supplicant on every wifi link (initrd)";
+      wantedBy = [ "initrd.target" ];
       after = [
-        "sys-subsystem-net-devices-%i.device"
+        "systemd-modules-load.service"
         "initrd-nixos-copy-secrets.service"
         "initrd-network-teardown.service"
       ];
-      before = [ "shutdown.target" ];
+      before = [
+        "network-online.target"
+        "shutdown.target"
+      ];
       conflicts = [ "shutdown.target" ];
       unitConfig = {
         DefaultDependencies = false;
         StartLimitIntervalSec = 0;
       };
       serviceConfig = {
-        ExecStart = "${pkgs.wpa_supplicant}/bin/wpa_supplicant -D nl80211 -i %I -c ${wpaConf}";
+        ExecStart = wifi;
         Restart = "always";
         RestartSec = 3;
       };
