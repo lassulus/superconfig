@@ -9,6 +9,14 @@
     ./config.nix
     ./disk.nix
     self.inputs.nixos-hardware.nixosModules.lenovo-thinkpad-x220
+    ../../configs/initrd-unlock
+  ];
+
+  # configs/initrd-unlock: Centrino Advanced-N 6205, 82579LM
+  boot.initrd.availableKernelModules = [
+    "iwlwifi"
+    "iwldvm"
+    "e1000e"
   ];
 
   # nixos-hardware's tp_smapi lacks the module certificate the module
@@ -39,5 +47,5 @@
   '';
 
   # 1 GiB /boot, one generation's kernel+initrd is ~80 MiB
-  boot.loader.grub.configurationLimit = 10;
+  boot.loader.grub.configurationLimit = 5;
 }
