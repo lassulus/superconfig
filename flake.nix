@@ -113,12 +113,18 @@
         self = self;
         # clan-core makes every directory under machines/ an inventory machine
         # (modules/clan/module.nix), with no option to exclude one. The
-        # droid-nix phone massulus (droidNixConfigurations.massulus below) is
-        # not a clan machine, so clan reads the flake without its directory.
+        # droid-nix devices massulus and snowball (droidNixConfigurations
+        # below) are not clan machines, so clan reads the flake without their
+        # directories.
         directory = toString (
           nixpkgs.lib.fileset.toSource {
             root = ./.;
-            fileset = nixpkgs.lib.fileset.difference ./. ./machines/massulus;
+            fileset = nixpkgs.lib.fileset.difference ./. (
+              nixpkgs.lib.fileset.unions [
+                ./machines/massulus
+                ./machines/snowball
+              ]
+            );
           }
         );
         specialArgs.self = self;
@@ -292,6 +298,12 @@
       flake.droidNixConfigurations.massulus = inputs.droid-nix.lib.droidNixConfiguration {
         pkgs = self.pkgs.aarch64-linux.appendOverlays [ (import ./machines/massulus/overlay.nix) ];
         modules = [ ./machines/massulus/droid-nix.nix ];
+        extraSpecialArgs.self = self;
+      };
+      # The car's CarPlay AI box, also droid-nix on aarch64.
+      flake.droidNixConfigurations.snowball = inputs.droid-nix.lib.droidNixConfiguration {
+        pkgs = self.pkgs.aarch64-linux;
+        modules = [ ./machines/snowball/droid-nix.nix ];
         extraSpecialArgs.self = self;
       };
       flake.clanInternals = clan.config.clanInternals;
