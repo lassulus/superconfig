@@ -9,13 +9,8 @@
     self.packages.${pkgs.system}.passmenu
     self.packages.${pkgs.system}.pass
     gnupg
-    (pkgs.writers.writeDashBin "unlock" ''
-      set -efu
-      HOST=$1
-
-      pw=$(pass show "admin/$HOST/luks")
-      torify sshn root@$(pass "hosts/$HOST/initrd/hostname") "echo $pw > /crypt-ramfs/passphrase"
-    '')
+    # disk passphrases from admin/<host>/luks into the initrd (configs/initrd-unlock)
+    self.packages.${pkgs.system}.remote-unlock
   ];
 
   programs.gnupg.agent.enable = true;
