@@ -208,5 +208,12 @@
   # skips the dead cache for 60s and builds what it can't substitute.
   nix.settings.fallback = true;
 
+  # The store shares the root pool with Synapse, IPFS and the containers:
+  # nix collects garbage while building once less than 30 GiB are free, and
+  # the daily nix-gc (configs/gc.nix) keeps 7 days of generations.
+  nix.settings.min-free = 30 * 1024 * 1024 * 1024;
+  nix.settings.max-free = 60 * 1024 * 1024 * 1024;
+  nix.gc.options = lib.mkForce "--delete-older-than 7d";
+
   system.stateVersion = "24.05";
 }
