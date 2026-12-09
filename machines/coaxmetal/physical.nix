@@ -3,6 +3,7 @@
   imports = [
     ./config.nix
     (modulesPath + "/installer/scan/not-detected.nix")
+    ../../configs/initrd-unlock
   ];
 
   networking.hostId = "e0c335ea";
@@ -14,7 +15,7 @@
     device = "nodev";
     efiSupport = true;
     # /boot is 1G and coaxmetal is excluded from nix.gc
-    configurationLimit = 10;
+    configurationLimit = 5;
     # efiInstallAsRemovable = true;
   };
 
@@ -31,6 +32,10 @@
     "usb_storage"
     "sd_mod"
     "rtsx_pci_sdmmc"
+    # configs/initrd-unlock: Wi-Fi 6 AX200, RTL8111
+    "iwlwifi"
+    "iwlmvm"
+    "r8169"
   ];
   boot.kernelModules = [ "kvm-amd" ];
 
