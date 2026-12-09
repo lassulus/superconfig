@@ -28,6 +28,7 @@
 # with.
 {
   config,
+  lib,
   pkgs,
   ...
 }:
@@ -154,14 +155,34 @@ in
     };
   };
 
-  # USB tethering (Android: rndis/ncm, iPhone: ipheth) and USB NICs
   boot.initrd.availableKernelModules = [
+    # USB tethering (Android: rndis/ncm, iPhone: ipheth) and USB NICs
     "cdc_ether"
     "cdc_ncm"
     "rndis_host"
     "ipheth"
     "r8152"
-  ];
+    # The ciphers mac80211 installs the WPA keys with (CCMP, GCMP, BIP);
+    # it sets up the software cipher for every key, also when the card
+    # encrypts itself. The kernel loads them on demand (crypto-ccm etc.);
+    # without them in the initrd the 4-way handshake fails with "Failed to
+    # set PTK to the driver" (found by the VM test).
+    "ccm"
+    "gcm"
+    "cmac"
+  ]
+  # Where the rest lives moved: 6.18 has ghash and michael_mic (TKIP) as
+  # modules and AES built in, 7.3 has ghash built in, no michael_mic
+  # module and AES as a module. A wrong name fails the initrd build.
+  ++ (
+    if lib.versionOlder config.boot.kernelPackages.kernel.version "7.0" then
+      [
+        "ghash-generic"
+        "michael_mic"
+      ]
+    else
+      [ "aes" ]
+  );
 
   boot.initrd.secrets = {
     ${wpaConf} = generators.initrd-wifi.files."wpa_supplicant.conf".path;
