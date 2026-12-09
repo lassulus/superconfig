@@ -143,6 +143,10 @@ in
     # Above the provider default: more thinking before an agent reports a
     # state (lass: agents too often don't check things).
     settings.agent.reasoning_effort = "high";
+    # No command approval prompts (lass): the classifier flagged routine
+    # commands (sed -e, heredocs, worktree rm) and blocked them outright in
+    # turns started by background results. Secret redaction stays on.
+    settings.approvals.mode = "off";
     # Non-bundled plugins are opt-in. The module links the plugin as
     # plugins/nix-managed-homeassistant, but the left-core migration only
     # recognizes plugins/homeassistant: without the marker it would see
