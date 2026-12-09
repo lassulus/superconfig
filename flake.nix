@@ -66,6 +66,10 @@
     agentd.url = "github:lassulus/agentd/web-ui";
     agentd.inputs.nixpkgs.follows = "nixpkgs";
 
+    # Minecraft server for mc.lassul.us (configs/services/mc.nix)
+    mc-lassul-us.url = "github:lassulus/mc.lassul.us";
+    mc-lassul-us.inputs.nixpkgs.follows = "nixpkgs";
+
     nixpkgs-triage.url = "github:Lassulus/nixpkgs-triage";
     nixpkgs-triage.inputs.nixpkgs.follows = "nixpkgs";
 
