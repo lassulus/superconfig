@@ -177,7 +177,10 @@ writeShellApplication {
 
     ssh_opts=(-o UserKnownHostsFile="$tmp/known_hosts" -o GlobalKnownHostsFile=/dev/null
       -o StrictHostKeyChecking=yes -o BatchMode=yes)
-    initrd_opts=(-o HostKeyAlias="$machine-initrd" -o "ProxyCommand=nc -X 5 -x $socks %h %p" -o ConnectTimeout=120)
+    # ServerAlive: after the unlock the initrd switches root and drops its
+    # network without closing the session; ssh notices it within ~30 s
+    initrd_opts=(-o HostKeyAlias="$machine-initrd" -o "ProxyCommand=nc -X 5 -x $socks %h %p" -o ConnectTimeout=120
+      -o ServerAliveInterval=10 -o ServerAliveCountMax=3)
     booted_opts=(-o HostKeyAlias="booted-$machine" -o ConnectTimeout=10)
 
     # ssh's and nc's errors name the host: keep the onion out of them
