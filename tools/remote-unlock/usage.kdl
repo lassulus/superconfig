@@ -1,0 +1,14 @@
+bin "remote-unlock"
+about "Type a machine's disk passphrase into its initrd over Tor (configs/initrd-unlock) and wait until it has booted; reboot it first with ssh root@<machine>.r reboot"
+
+flag "--flake" help="Path to the flake whose vars hold the onion name and host keys (default: .)" {
+  arg "<path>"
+}
+flag "--stdin" help="Read the passphrase from stdin instead of pass"
+flag "--pass" help="pass entry of the passphrase (default: admin/<machine>/luks)" {
+  arg "<entry>"
+}
+flag "--tor-timeout" help="Seconds the private tor may take to bootstrap when TOR_SOCKS is not set (default: 600)" {
+  arg "<seconds>"
+}
+arg "<machine>" help="Machine to unlock; the booted system is awaited on <machine>.r"
