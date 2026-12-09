@@ -1,6 +1,7 @@
 # NixOS test of the build farm (common.nix) with its real modules:
 # neoprism runs scheduler.nix next to a niks3 on a local S3 (upstream's test
-# node), atlas and styx run builder.nix, coaxmetal runs client.nix. The nodes
+# node), atlas and styx run builder.nix (styx with no-vm-tests.nix, as the
+# machine does), coaxmetal runs client.nix. The nodes
 # talk over an interface named retiolum with their kartei addresses, so the
 # modules' firewall rules and addresses apply as they are. What the test
 # replaces: clan vars (their generators run at build time), the ACME
@@ -156,13 +157,15 @@ let
   };
 
   # A build's view of its own priority, from /proc/self/stat: nice (field
-  # 19) and scheduling policy (field 41, 5 = SCHED_IDLE).
+  # 19) and scheduling policy (field 41, 5 = SCHED_IDLE). `features`: its
+  # requiredSystemFeatures.
   probe = pkgs.writeText "probe.nix" ''
-    { tag }:
+    { tag, features ? [ ] }:
     derivation {
       name = "farm-probe-''${tag}";
       system = "x86_64-linux";
       builder = "/bin/sh";
+      requiredSystemFeatures = features;
       args = [ "-c" "read -r stat < /proc/self/stat; set -- $stat; echo ''${tag} nice=\''${19} policy=\''${41} > $out" ];
     }
   '';
@@ -247,7 +250,12 @@ pkgs.testers.runNixOSTest {
         ];
       };
     atlas = builder;
-    styx = builder;
+    styx = {
+      imports = [
+        builder
+        ./no-vm-tests.nix
+      ];
+    };
     coaxmetal = {
       imports = [
         node
@@ -276,10 +284,10 @@ pkgs.testers.runNixOSTest {
                 timeout=180,
             )
 
-    def build(tag):
+    def build(tag, features="[]"):
         """Builds the probe on coaxmetal through the build hook, returns its output path and content."""
         out = coaxmetal.succeed(
-            f"nix-build --max-jobs 0 --no-out-link ${probe} --argstr tag {tag}"
+            f"nix-build --max-jobs 0 --no-out-link ${probe} --argstr tag {tag} --arg features '{features}'"
         ).strip()
         return out, coaxmetal.succeed(f"cat {out}").strip()
 
@@ -333,8 +341,24 @@ pkgs.testers.runNixOSTest {
         )
         out, content = build("styx-only")
         assert builder_of(out) == "${ip "styx"}"
+
+    # A VM test needs kvm and nixos-test; the probes need nixos-test only,
+    # kvm would bind /dev/kvm into the sandbox, which the test VMs lack.
+    with subtest("a VM test does not go to a builder without nixos-test"):
+        # styx (no-vm-tests.nix) is connected, atlas is stopped
+        coaxmetal.succeed("${token} lassulus/superconfig")
+        err = coaxmetal.fail(
+            "timeout 300 nix build --store '${store}' --eval-store auto -f ${probe}"
+            " --argstr tag vm-test-unplaceable --arg features '[\"nixos-test\"]' 2>&1"
+        )
+        assert "offers features" in err, err
         atlas.systemctl("start nix-grpc-daemon")
         wait_healthy(builders)
+
+    with subtest("VM tests go to the builders with nixos-test"):
+        for i in range(3):
+            out, content = build(f"vm-test-{i}", '["nixos-test"]')
+            assert builder_of(out) == "${ip "atlas"}", content
 
     with subtest("builds go on after a scheduler restart"):
         neoprism.systemctl("restart nix-grpc-daemon")

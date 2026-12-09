@@ -7,13 +7,15 @@
 #   of the farm, public at farm.lassul.us.
 # - builder.nix: nix-grpc-daemon with only the builder role, reached by envoy
 #   over retiolum, at the lowest CPU and IO priority. Publishes every output
-#   to cache.lassul.us through niks3.
+#   to cache.lassul.us through niks3. Offers the scheduler its
+#   nix.settings.system-features: NixOS VM tests (kvm, nixos-test) go only to
+#   builders that list them, i.e. all but those with no-vm-tests.nix.
 # - client.nix: the farm in nix.buildMachines, with a client certificate.
 # - ca.nix: the farm's private CA, node.nix: what scheduler and builders
 #   share.
 # - test.nix: NixOS test of these modules (checks.x86_64-linux.nix-farm).
 #
-# CI (.github/workflows/ci.yml) builds the machines with
+# CI (.github/workflows/ci.yml) builds the machines and the checks with
 # `nix build --store grpc://farm.lassul.us:50051` and the job's GitHub OIDC
 # token (node.nix).
 {
