@@ -23,9 +23,11 @@ import (
 // The backend runs the session units of one host for the gateway: it
 // starts a slot's unit with the session's secrets, stops it (keeping its
 // state) or deletes its state, hands the state of a stopped slot out and
-// takes one in as tars for moves between hosts, and passes the gateway's
-// requests on to the slot's neko and browser-mcp, which listen on
-// localhost only. Every request needs the token shared with the gateway.
+// takes one in as tars for moves between hosts, lists, sends and deletes
+// the files its Firefox downloaded (downloads.go), running or stopped, and
+// passes the gateway's requests on to the slot's neko and browser-mcp,
+// which listen on localhost only. Every request needs the token shared
+// with the gateway.
 
 // tokenHeader carries the token the gateway and the backends share.
 const tokenHeader = "Browser-Sessions-Token"
@@ -36,12 +38,14 @@ type backendConfig struct {
 	TokenFile string `json:"token_file"`
 	// units of slot i: fmt.Sprintf(Unit, i) runs the session; ExportUnit
 	// writes its state as a tar to <state_dir>/transfer/<i>.tar, ImportUnit
-	// extracts that file into it
-	Unit       string `json:"unit"`
-	ExportUnit string `json:"export_unit"`
-	ImportUnit string `json:"import_unit"`
-	Systemctl  string `json:"systemctl"`
-	Slots      []slot `json:"slots"`
+	// extracts that file into it; DownloadsUnit answers a request about its
+	// downloads on the socket <state_dir>/transfer/<i>.sock
+	Unit          string `json:"unit"`
+	ExportUnit    string `json:"export_unit"`
+	ImportUnit    string `json:"import_unit"`
+	DownloadsUnit string `json:"downloads_unit"`
+	Systemctl     string `json:"systemctl"`
+	Slots         []slot `json:"slots"`
 }
 
 // slot is where one session runs: the localhost ports of its neko and its
@@ -127,11 +131,15 @@ type units interface {
 	// the state of a stopped slot with the tar from r.
 	Export(slot int, w io.Writer) error
 	Import(slot int, r io.Reader) error
+	// Downloads connects to a new downloads helper of the slot, running or
+	// stopped (serveDownloads); closing it waits for the helper's end.
+	Downloads(slot int) (io.ReadWriteCloser, error)
 }
 
 type systemctl struct {
-	bin, unit, exportUnit, importUnit string
-	// where the export and import units find the tar of slot i: i.tar
+	bin, unit, exportUnit, importUnit, downloadsUnit string
+	// where the export and import units find the tar of slot i (i.tar)
+	// and the downloads unit its socket (i.sock)
 	transferDir string
 }
 
@@ -214,11 +222,14 @@ type backendServer struct {
 	token []byte
 	// answers tells whether a slot's neko and browser-mcp take connections
 	answers func(slot int) bool
+	// held by a slot's request to its downloads unit, which has one
+	// instance per slot
+	downloads []chan struct{}
 }
 
 func newBackend(cfg backendConfig, u units) (*backendServer, error) {
-	if cfg.Unit == "" || cfg.ExportUnit == "" || cfg.ImportUnit == "" || len(cfg.Slots) == 0 {
-		return nil, errors.New("backend config needs unit, export_unit, import_unit and slots")
+	if cfg.Unit == "" || cfg.ExportUnit == "" || cfg.ImportUnit == "" || cfg.DownloadsUnit == "" || len(cfg.Slots) == 0 {
+		return nil, errors.New("backend config needs unit, export_unit, import_unit, downloads_unit and slots")
 	}
 	token, err := readSecret(cfg.TokenFile)
 	if err != nil {
@@ -229,7 +240,10 @@ func newBackend(cfg backendConfig, u units) (*backendServer, error) {
 			return nil, err
 		}
 	}
-	b := &backendServer{cfg: cfg, units: u, token: token}
+	b := &backendServer{cfg: cfg, units: u, token: token, downloads: make([]chan struct{}, len(cfg.Slots))}
+	for i := range b.downloads {
+		b.downloads[i] = make(chan struct{}, 1)
+	}
 	b.answers = b.listening
 	return b, nil
 }
@@ -282,6 +296,9 @@ func (b *backendServer) routes() http.Handler {
 	mux.HandleFunc("DELETE /slots/{slot}", b.handleRemove)
 	mux.HandleFunc("GET /slots/{slot}/state", b.handleExport)
 	mux.HandleFunc("PUT /slots/{slot}/state", b.handleImport)
+	mux.HandleFunc("GET /slots/{slot}/downloads", b.handleDownloads)
+	mux.HandleFunc("GET /slots/{slot}/downloads/{name}", b.handleDownload)
+	mux.HandleFunc("DELETE /slots/{slot}/downloads/{name}", b.handleDownload)
 	mux.HandleFunc("/slots/{slot}/mcp", b.handleMCP)
 	mux.HandleFunc("/slots/{slot}/neko/{rest...}", b.handleNeko)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

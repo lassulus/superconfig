@@ -2,8 +2,9 @@
 // creates sessions on the management page and picks the host each runs on;
 // each session runs in a systemd unit (neko + Firefox + browser-mcp) on a
 // fixed slot of ports there, and two random tokens give access to it:
-// /s/<control>/ (watch and control, MCP at /s/<control>/mcp) and /s/<view>/
-// (watch only). The page shows the owner both links of every session. A
+// /s/<control>/ (watch and control, MCP at /s/<control>/mcp, the files its
+// Firefox downloaded at /s/<control>/downloads) and /s/<view>/ (watch
+// only). The page shows the owner both links of every session. A
 // session lasts until its owner kills it; one without requests for a while
 // is stopped, keeping its profile, and started again by the next request.
 // The owner can move a session to another host; its links stay. A session
@@ -853,7 +854,18 @@ func (s *server) copyState(ctx context.Context, from, to place) error {
 func main() {
 	gatewayConfig := flag.String("gateway", "", "run the gateway with this JSON config file")
 	backendConfigPath := flag.String("backend", "", "run a host's backend with this JSON config file")
+	downloadsDir := flag.String("downloads", "", "answer one request of the backend on stdin and stdout about the downloads in this folder (downloads.go)")
 	flag.Parse()
+
+	if *downloadsDir != "" {
+		if err := serveDownloads(*downloadsDir, struct {
+			io.Reader
+			io.Writer
+		}{os.Stdin, os.Stdout}); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 
 	var listen string
 	var handler http.Handler
@@ -880,11 +892,12 @@ func main() {
 		var cfg backendConfig
 		readConfig(*backendConfigPath, &cfg)
 		b, err := newBackend(cfg, systemctl{
-			bin:         cfg.Systemctl,
-			unit:        cfg.Unit,
-			exportUnit:  cfg.ExportUnit,
-			importUnit:  cfg.ImportUnit,
-			transferDir: filepath.Join(cfg.StateDir, "transfer"),
+			bin:           cfg.Systemctl,
+			unit:          cfg.Unit,
+			exportUnit:    cfg.ExportUnit,
+			importUnit:    cfg.ImportUnit,
+			downloadsUnit: cfg.DownloadsUnit,
+			transferDir:   filepath.Join(cfg.StateDir, "transfer"),
 		})
 		if err != nil {
 			log.Fatal(err)

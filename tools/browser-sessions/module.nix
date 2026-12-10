@@ -11,7 +11,9 @@
 # until the backend cleans it when the session is killed; sockets, the X
 # display and caches stay in the unit's private /tmp. Firefox goes out
 # directly or through the proxy URL the owner gave for the session, which
-# the backend hands it in the slot's env file.
+# the backend hands it in the slot's env file. It saves every download
+# into <home>/downloads, where the gateway's control link reaches them
+# through the backend's downloads unit, running or stopped.
 {
   config,
   lib,
@@ -38,6 +40,8 @@ let
   );
   packages = self.packages.${pkgs.stdenv.hostPlatform.system};
   neko = packages.neko;
+  # Firefox's download folder in the session's home (its state)
+  downloads = "downloads";
 
   firefox = pkgs.wrapFirefox pkgs.firefox-devedition-unwrapped {
     nativeMessagingHosts = [ packages.browser-mcp ];
@@ -69,6 +73,12 @@ let
       lockPref("privacy.clearOnShutdown.cookies", false);
       lockPref("privacy.clearOnShutdown.sessions", false);
       lockPref("privacy.clearOnShutdown_v2.cookiesAndStorage", false);
+      // every download goes into the session's downloads folder without
+      // asking, where the control link lists, sends and deletes them
+      lockPref("browser.download.useDownloadDir", true);
+      lockPref("browser.download.folderList", 2);
+      lockPref("browser.download.dir", getenv("HOME") + "/${downloads}");
+      lockPref("browser.download.always_ask_before_handling_new_types", false);
       // The session's proxy from the slot's env file, which the backend
       // writes at every start: BROWSER_SESSION_PROXY_TYPE (http, socks4 or
       // socks5), _HOST and _PORT. Without one Firefox goes out directly.
@@ -137,7 +147,7 @@ let
     ];
     text = ''
       # Xorg only creates the socket directory as root
-      mkdir -p "$HOME/profile" "$XDG_RUNTIME_DIR" /tmp/.X11-unix
+      mkdir -p "$HOME/profile" "$HOME/${downloads}" "$XDG_RUNTIME_DIR" /tmp/.X11-unix
       # -nolisten local: no abstract X socket, which every session's
       # network namespace would share
       Xorg "$DISPLAY" -config ${neko.src}/runtime/xorg.conf -modulepath ${xorgModules} \
@@ -168,6 +178,9 @@ let
   # session into <backend state>/transfer/<i>.tar, or extract that file into
   # it, as the session's own user, so moves between hosts need no root and
   # the files belong to the user of the new host. systemd opens the file.
+  # browser-session-downloads@ answers one request of the backend about the
+  # session's downloads (downloads.go), running or stopped, as its user on
+  # <backend state>/transfer/<i>.sock, which systemd connects to.
   transferUnit = description: command: stdio: {
     inherit description;
     serviceConfig = {
@@ -194,6 +207,7 @@ let
     // stdio;
   };
   transferFile = "/var/lib/browser-sessions/transfer/%i.tar";
+  downloadsSocket = "/var/lib/browser-sessions/transfer/%i.sock";
 
   # neko permissions of both roles; neko's defaults fill in missing fields,
   # so all are set
@@ -533,8 +547,8 @@ in
         }
       ];
       # the backend may start, stop and clean (delete the state of) the
-      # session units and start their export and import, nothing else;
-      # systemctl clean refs the unit to wait for the cleaning
+      # session units and start their export, import and downloads units,
+      # nothing else; systemctl clean refs the unit to wait for the cleaning
       security.polkit.enable = true;
       security.polkit.extraConfig = ''
         polkit.addRule(function(action, subject) {
@@ -543,7 +557,7 @@ in
               subject.user == "browser-sessions" &&
               ((/^browser-session@[0-9]+\.service$/.test(unit) &&
                 ["start", "stop", "clean", "ref"].indexOf(verb) >= 0) ||
-               (/^browser-session-(export|import)@[0-9]+\.service$/.test(unit) && verb == "start"))) {
+               (/^browser-session-(export|import|downloads)@[0-9]+\.service$/.test(unit) && verb == "start"))) {
             return polkit.Result.YES;
           }
         });
@@ -577,6 +591,7 @@ in
                 unit = "browser-session@%d.service";
                 export_unit = "browser-session-export@%d.service";
                 import_unit = "browser-session-import@%d.service";
+                downloads_unit = "browser-session-downloads@%d.service";
                 systemctl = "${config.systemd.package}/bin/systemctl";
                 slots = map (s: { inherit (s) neko mcp; }) cfg.slots;
               }
@@ -685,6 +700,14 @@ in
         transferUnit "Fill the state of the stopped browser session %i from a tar"
           "${lib.getExe pkgs.gnutar} -x --no-same-owner -C %S/browser-session/%i"
           { StandardInput = "file:${transferFile}"; };
+      systemd.services."browser-session-downloads@" =
+        transferUnit "List, send or delete a download of the browser session %i"
+          "${lib.getExe packages.browser-sessions} -downloads %S/browser-session/%i/${downloads}"
+          {
+            # the same path for both: one connection
+            StandardInput = "file:${downloadsSocket}";
+            StandardOutput = "file:${downloadsSocket}";
+          };
     })
   ];
 }

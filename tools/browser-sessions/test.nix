@@ -2,16 +2,19 @@
 # Firefox, browser-mcp) in two slots: a stopped session comes back with its
 # tabs and session cookies, and its state moves to the other slot the way
 # the gateway moves it between hosts (export, import, start), owned by the
-# new slot's user. Driven over the backend API like the gateway does, and
-# Firefox over MCP. A proxy forwards the WebRTC ports to it like neoprism
-# (services.browser-sessions-forward, the backend behind it on its own
-# link standing in for retiolum), and a client with only IPv6 gets video
-# through it. Then the gateway on the same VM: a session created with
-# a proxy URL goes out only through it, names resolved there; changing the
-# proxy restarts the running session, which then goes out directly, and
-# through the proxy again once it gets it back. At the end the gateway's API
-# (with a token, without a login) creates a session, lists it, drives it
-# over MCP through its control link and kills it.
+# new slot's user. A file Firefox downloaded can be listed and fetched
+# while the session is stopped and moves along. Driven over the backend API
+# like the gateway does, and Firefox over MCP. A proxy forwards the WebRTC
+# ports to it like neoprism (services.browser-sessions-forward, the backend
+# behind it on its own link standing in for retiolum), and a client with
+# only IPv6 gets video through it. Then the gateway on the same VM: a
+# session created with a proxy URL goes out only through it, names
+# resolved there; changing the proxy restarts the running session, which
+# then goes out directly, and through the proxy again once it gets it
+# back. At the end the gateway's API (with a token, without a login)
+# creates a session, lists it, drives it over MCP through its control link,
+# lists, fetches and deletes what it downloaded there, running and
+# stopped, and kills it.
 { self, pkgs }:
 let
   token = "0123456789abcdef0123456789abcdef";
@@ -25,14 +28,26 @@ let
     }
   );
   tokenFile = pkgs.writeText "token" token;
-  # /set gives a session cookie, /show shows the cookies sent
+  # /set gives a session cookie, /show shows the cookies sent, /download
+  # is a file to save
   site = pkgs.writers.writePython3 "site" { } ''
     from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    DOWNLOAD = bytes(i % 251 for i in range(300000))
 
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             self.send_response(200)
+            if self.path == "/download":
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header(
+                    "Content-Disposition", 'attachment; filename="report.bin"'
+                )
+                self.send_header("Content-Length", str(len(DOWNLOAD)))
+                self.end_headers()
+                self.wfile.write(DOWNLOAD)
+                return
             self.send_header("Content-Type", "text/html")
             if self.path == "/set":
                 self.send_header("Set-Cookie", "sess=hello; Path=/")
@@ -388,6 +403,42 @@ pkgs.testers.runNixOSTest {
           return mcp(slot, "get_text", tab_id=tab)
 
 
+      # what the site's /download sends
+      report = {"name": "report.bin", "size": 300000}
+      report_sha = hashlib.sha256(bytes(i % 251 for i in range(300000))).hexdigest()
+      # clicks a link to it in a page of the site, without asking
+      download_js = """
+          const a = document.createElement("a");
+          a.href = "/download";
+          a.download = "";
+          document.body.append(a);
+          a.click();
+          return true;
+      """
+
+
+      def download(slot, tab, downloads_url):
+          """Has Firefox download the site's file from tab and waits until
+          downloads_url (a curl command) lists it finished."""
+          mcp(slot, "evaluate", tab_id=tab, code=download_js)
+          machine.wait_until_succeeds(f"{downloads_url} | grep -F '\"name\":\"report.bin\",\"size\":300000'", timeout=60)
+
+
+      def downloads(list_cmd):
+          """The downloads list_cmd (a curl command) lists, without their times."""
+          return [{k: d[k] for k in ("name", "size")} for d in json.loads(machine.succeed(list_cmd))]
+
+
+      def fetched(get_cmd):
+          """The SHA-256 of what get_cmd (a curl command) fetches."""
+          machine.succeed(f"{get_cmd} -o /tmp/download")
+          return machine.succeed("sha256sum /tmp/download").split()[0]
+
+
+      def http_code(curl_args):
+          return machine.succeed(f"curl -s -o /dev/null -w '%{{http_code}}' {curl_args}")
+
+
       start_all()
       machine.wait_for_unit("browser-sessions.service")
       machine.wait_for_unit("site.service")
@@ -400,6 +451,10 @@ pkgs.testers.runNixOSTest {
           set_tab = next(t["id"] for t in tab if t["url"].endswith("/set"))
           mcp(0, "navigate", tab_id=set_tab, url="http://127.0.0.1:8000/show")
           assert "cookie=sess=hello" in mcp(0, "get_text", tab_id=set_tab)
+          # a download goes into the session's downloads folder without asking
+          download(0, set_tab, f"{backend}/0/downloads")
+          assert downloads(f"{backend}/0/downloads") == [report]
+          machine.succeed("test -f /var/lib/private/browser-session/0/downloads/report.bin")
           # Firefox writes its session store every 15 s
           machine.sleep(20)
           machine.succeed(f"{backend}/0/stop -X POST")
@@ -407,6 +462,10 @@ pkgs.testers.runNixOSTest {
           machine.fail("test -e /var/lib/browser-sessions/slots/0.env")
           machine.succeed("test -d /var/lib/private/browser-session/0/profile")
           machine.fail(f"{backend}/0")
+          # the downloads of the stopped session, which stays stopped
+          assert downloads(f"{backend}/0/downloads") == [report]
+          assert fetched(f"{backend}/0/downloads/report.bin") == report_sha
+          machine.fail("systemctl is-active browser-session@0.service")
           start(0)
           text = cookie_after_reload(0)
           assert "cookie=sess=hello" in text, text
@@ -449,6 +508,9 @@ pkgs.testers.runNixOSTest {
           assert len(owners[1]) == 1 and owners[0] == owners[1], owners
           text = cookie_after_reload(1)
           assert "cookie=sess=hello" in text, text
+          # the downloads moved along
+          assert downloads(f"{backend}/1/downloads") == [report]
+          assert fetched(f"{backend}/1/downloads/report.bin") == report_sha
           machine.succeed(f"{backend}/0 -X DELETE")
           machine.fail("test -e /var/lib/private/browser-session/0")
 
@@ -456,6 +518,7 @@ pkgs.testers.runNixOSTest {
           machine.succeed(f"{backend}/1/stop -X POST")
           start(1, fresh=True)
           assert show_tab(1) is None, mcp(1, "list_tabs")
+          assert downloads(f"{backend}/1/downloads") == []
 
       gateway = "http://127.0.0.1:8949"
       socks_url = "socks5h://127.0.0.1:1080"
@@ -612,6 +675,26 @@ pkgs.testers.runNixOSTest {
           wait_for_tabs(created["mcp"])
           tabs = json.loads(mcp(created["mcp"], "list_tabs"))
           assert isinstance(tabs, list) and tabs, tabs
+          # what it downloads is there at the control link only, also while
+          # it is stopped, which does not start it
+          link = created["mcp"].removesuffix("mcp") + "downloads"
+          tab = json.loads(mcp(created["mcp"], "open_tab", url="http://127.0.0.1:8000/show", active=True))["tab"]["id"]
+          download(created["mcp"], tab, f"curl -sf {link}")
+          assert downloads(f"curl -sf {link}") == [report]
+          assert fetched(f"curl -sf {link}/report.bin") == report_sha
+          headers = machine.succeed(f"curl -sf -o /dev/null -D - {link}/report.bin").lower()
+          assert "content-disposition: attachment; filename=report.bin" in headers and "content-type: application/octet-stream" in headers, headers
+          assert http_code(created["view"] + "downloads") == "403"
+          assert http_code(f"{created['view']}downloads/report.bin") == "403"
+          assert http_code("http://127.0.0.1:8949/s/NOSUCHTOKEN/downloads") == "404"
+          assert http_code(f"{link}/..%2F..%2Fprofile%2Fprefs.js") != "200"
+          machine.succeed(f"{backend}/1/stop -X POST")
+          assert downloads(f"curl -sf {link}") == [report]
+          assert fetched(f"curl -sf {link}/report.bin") == report_sha
+          assert http_code(f"-X DELETE {link}/report.bin") == "204"
+          assert downloads(f"curl -sf {link}") == []
+          assert http_code(f"{link}/report.bin") == "404"
+          machine.fail("systemctl is-active browser-session@1.service")
           code = machine.succeed(f"curl -s -o /dev/null -w '%{{http_code}}' -X DELETE -H 'Authorization: Bearer ${apiToken}' http://127.0.0.1:8949/api/sessions/{session['id']}")
           assert code == "404", code
           machine.succeed(f"{api}/{created['id']} -X DELETE")

@@ -7,11 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -36,6 +38,8 @@ type fakeUnits struct {
 	checks    int
 	// how often a running slot was stopped
 	stops int
+	// slot i's state is <states>/<i>, its downloads in <states>/<i>/downloads
+	states string
 }
 
 func newFakeUnits() *fakeUnits {
@@ -98,6 +102,22 @@ func (f *fakeUnits) Import(slot int, r io.Reader) error {
 	defer f.mu.Unlock()
 	f.state[slot] = string(b)
 	return nil
+}
+
+func (f *fakeUnits) downloadsDir(slot int) string {
+	return filepath.Join(f.states, strconv.Itoa(slot), "downloads")
+}
+
+// Downloads runs serveDownloads like the downloads unit, on a pipe.
+func (f *fakeUnits) Downloads(slot int) (io.ReadWriteCloser, error) {
+	conn, helper := net.Pipe()
+	done := make(chan error, 1)
+	go func() {
+		err := serveDownloads(f.downloadsDir(slot), helper)
+		helper.Close()
+		done <- err
+	}()
+	return helperConn{conn, done}, nil
 }
 
 // answers is the backend's readiness: a running slot, after slowStart
@@ -209,13 +229,15 @@ func setupHosts(t *testing.T, names ...string) *fixture {
 	}
 	for _, name := range names {
 		h := &host{units: newFakeUnits(), neko: newRecorder(t), mcp: newRecorder(t)}
+		h.units.states = t.TempDir()
 		h.start(t, backendConfig{
-			StateDir:   t.TempDir(),
-			TokenFile:  tokenFile,
-			Unit:       "browser-session@%d.service",
-			ExportUnit: "browser-session-export@%d.service",
-			ImportUnit: "browser-session-import@%d.service",
-			Slots:      []slot{{Neko: h.neko.port(t), MCP: h.mcp.port(t)}},
+			StateDir:      t.TempDir(),
+			TokenFile:     tokenFile,
+			Unit:          "browser-session@%d.service",
+			ExportUnit:    "browser-session-export@%d.service",
+			ImportUnit:    "browser-session-import@%d.service",
+			DownloadsUnit: "browser-session-downloads@%d.service",
+			Slots:         []slot{{Neko: h.neko.port(t), MCP: h.mcp.port(t)}},
 		})
 		f.hosts[name] = h
 		cfg.Backends[name] = backendRef{URL: h.web.URL, Slots: 1}
@@ -1079,6 +1101,187 @@ func TestMove(t *testing.T) {
 	f.create(t, "carol", "styx")
 	if p, ok := styx.units.getState(0); ok {
 		t.Fatalf("new session got %q", p)
+	}
+}
+
+// The control link lists, sends and deletes the finished files in the
+// session's downloads folder, also while the session is stopped, which
+// stays stopped; nothing outside the folder's listing is reachable.
+func TestDownloads(t *testing.T) {
+	f := setup(t)
+	atlas := f.hosts["atlas"]
+	_, control, view := f.create(t, "alice", "")
+	dir := f.units.downloadsDir(0)
+	write := func(path, content string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	noRedirects := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	send := func(req *http.Request) *http.Response {
+		t.Helper()
+		resp, err := noRedirects.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { resp.Body.Close() })
+		return resp
+	}
+	// GET /s/<token>/downloads[/<name>], name as it goes into the URL
+	get := func(token, name string) *http.Response {
+		t.Helper()
+		path := "/s/" + token + "/downloads"
+		if name != "" {
+			path += "/" + name
+		}
+		req, _ := http.NewRequest("GET", f.web.URL+path, nil)
+		return send(req)
+	}
+	body := func(resp *http.Response) string {
+		t.Helper()
+		b, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	list := func() []download {
+		t.Helper()
+		resp := get(control, "")
+		b := body(resp)
+		if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "application/json" {
+			t.Fatalf("list: %d %s", resp.StatusCode, b)
+		}
+		var l []download
+		if err := json.Unmarshal([]byte(b), &l); err != nil {
+			t.Fatalf("list %q: %v", b, err)
+		}
+		return l
+	}
+	names := func() string {
+		t.Helper()
+		var n []string
+		for _, d := range list() {
+			n = append(n, d.Name)
+		}
+		return strings.Join(n, ",")
+	}
+	// no folder yet: none
+	if resp := get(control, ""); body(resp) != "[]\n" {
+		t.Fatalf("no downloads folder: %d", resp.StatusCode)
+	}
+
+	if err := os.MkdirAll(filepath.Join(dir, "folder"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	odd := "a b#?%;\"ü.txt"
+	write(filepath.Join(dir, "report.pdf"), "%PDF-1.7")
+	write(filepath.Join(dir, odd), "odd name")
+	// a running download: Firefox's empty placeholder and the .part file
+	write(filepath.Join(dir, "big.iso"), "")
+	write(filepath.Join(dir, "big.iso.part"), "half")
+	write(filepath.Join(dir, "lone.part"), "x")
+	// the rest of the session's state, and a file outside it
+	write(filepath.Join(filepath.Dir(dir), "cookies"), "secret cookies")
+	outside := filepath.Join(t.TempDir(), "outside")
+	write(outside, "secret outside")
+	if err := os.Symlink(outside, filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	modified := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	os.Chtimes(filepath.Join(dir, "report.pdf"), modified, modified)
+
+	l := list()
+	if len(l) != 2 || l[0].Name != odd || l[0].Size != 8 || l[1] != (download{Name: "report.pdf", Size: 8, Modified: modified}) {
+		t.Fatalf("list %+v", l)
+	}
+	resp := get(control, "report.pdf")
+	if b := body(resp); resp.StatusCode != 200 || b != "%PDF-1.7" || resp.Header.Get("Content-Type") != "application/pdf" ||
+		resp.Header.Get("Content-Disposition") != `attachment; filename=report.pdf` || resp.Header.Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("fetch: %d %q %v", resp.StatusCode, b, resp.Header)
+	}
+	resp = get(control, url.PathEscape(odd))
+	_, params, _ := mime.ParseMediaType(resp.Header.Get("Content-Disposition"))
+	if b := body(resp); resp.StatusCode != 200 || b != "odd name" || params["filename"] != odd || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/plain") {
+		t.Fatalf("fetch of an odd name: %d %q %v", resp.StatusCode, b, resp.Header)
+	}
+	write(filepath.Join(dir, "data"), "bytes")
+	if resp := get(control, "data"); resp.Header.Get("Content-Type") != "application/octet-stream" || body(resp) != "bytes" {
+		t.Fatalf("fetch without an extension: %v", resp.Header)
+	}
+
+	// only the control token, only known tokens
+	for _, path := range []string{"", "/report.pdf"} {
+		if status, _ := f.do(t, "GET", "/s/"+view+"/downloads"+path, "", ""); status != http.StatusForbidden {
+			t.Fatalf("view token %q: %d", path, status)
+		}
+		if status, _ := f.do(t, "GET", "/s/UNKNOWNTOKEN/downloads"+path, "", ""); status != http.StatusNotFound {
+			t.Fatalf("unknown token %q: %d", path, status)
+		}
+	}
+	if status, _ := f.do(t, "DELETE", "/s/"+view+"/downloads/report.pdf", "", ""); status != http.StatusForbidden {
+		t.Fatalf("delete with the view token: %d", status)
+	}
+
+	// nothing but the finished files of the listing, at the gateway and
+	// at the backend
+	for _, name := range []string{"big.iso", "big.iso.part", "lone.part", "folder", "link", "..%2Fcookies", "%2E%2E%2Fcookies",
+		"%2E%2E", "..", "%2Fetc%2Fpasswd", url.PathEscape(outside), "folder%2F..%2F..%2Fcookies", "report.pdf%00"} {
+		req, _ := http.NewRequest("GET", atlas.web.URL+"/slots/0/downloads/"+name, nil)
+		req.Header.Set(tokenHeader, testToken)
+		for _, resp := range []*http.Response{get(control, name), send(req)} {
+			if b := body(resp); resp.StatusCode == 200 || strings.Contains(b, "secret") || strings.Contains(b, "half") {
+				t.Fatalf("%s: %d %q", resp.Request.URL, resp.StatusCode, b)
+			}
+		}
+	}
+	for _, name := range []string{"link", "big.iso", "..%2Fcookies"} {
+		if status, _ := f.do(t, "DELETE", "/s/"+control+"/downloads/"+name, "", ""); status == http.StatusNoContent {
+			t.Fatalf("deleted %s", name)
+		}
+	}
+	for _, path := range []string{outside, filepath.Join(dir, "link"), filepath.Join(dir, "big.iso"), filepath.Join(filepath.Dir(dir), "cookies")} {
+		if _, err := os.Lstat(path); err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+	}
+
+	if status, _ := f.do(t, "DELETE", "/s/"+control+"/downloads/report.pdf", "", ""); status != http.StatusNoContent {
+		t.Fatalf("delete: %d", status)
+	}
+	if status, _ := f.do(t, "DELETE", "/s/"+control+"/downloads/report.pdf", "", ""); status != http.StatusNotFound {
+		t.Fatalf("second delete: %d", status)
+	}
+	if n := names(); n != odd+",data" {
+		t.Fatalf("after the delete: %s", n)
+	}
+
+	// a stopped session's downloads are there without starting it
+	f.s.stopIdle()
+	f.clock.Lock()
+	f.now = f.now.Add(time.Hour)
+	f.clock.Unlock()
+	f.s.stopIdle()
+	if f.units.isRunning(0) {
+		t.Fatal("not stopped")
+	}
+	// the download finished meanwhile
+	os.Rename(filepath.Join(dir, "big.iso.part"), filepath.Join(dir, "big.iso"))
+	if n := names(); n != odd+",big.iso,data" {
+		t.Fatalf("list of the stopped session: %s", n)
+	}
+	if resp := get(control, "big.iso"); resp.StatusCode != 200 || body(resp) != "half" {
+		t.Fatalf("fetch from the stopped session: %d", resp.StatusCode)
+	}
+	if status, _ := f.do(t, "DELETE", "/s/"+control+"/downloads/big.iso", "", ""); status != http.StatusNoContent {
+		t.Fatalf("delete in the stopped session: %d", status)
+	}
+	if f.units.isRunning(0) {
+		t.Fatal("the downloads started the session")
+	}
+	if list := f.sessions(t, "alice"); list[0].State != "stopped" {
+		t.Fatalf("state %q", list[0].State)
 	}
 }
 

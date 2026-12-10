@@ -30,7 +30,11 @@ func (m maskWriter) Write(p []byte) (int, error) {
 }
 
 // handleSession serves /s/<token>/...: the session's neko for both roles,
-// and its MCP endpoint at /s/<token>/mcp for the control token only.
+// and for the control token only its MCP endpoint at /s/<token>/mcp and
+// the files its Firefox downloaded: GET /s/<token>/downloads lists them
+// (JSON), GET and DELETE /s/<token>/downloads/<name> send and delete one.
+// The downloads are files of the session's state on its host, so they
+// never wake a stopped session.
 func (s *server) handleSession(w http.ResponseWriter, r *http.Request) {
 	token := r.PathValue("token")
 	rest := "/" + r.PathValue("rest")
@@ -51,14 +55,20 @@ func (s *server) handleSession(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/s/"+token+"/?"+url.Values{"usr": {role.String()}, "pwd": {"-"}}.Encode(), http.StatusFound)
 		return
 	}
-	if rest == "/mcp" && role != controller {
-		http.Error(w, "the view token has no MCP access", http.StatusForbidden)
+	downloads := rest == "/downloads" || strings.HasPrefix(rest, "/downloads/")
+	if (rest == "/mcp" || downloads) && role != controller {
+		http.Error(w, "the view token has no MCP or downloads access", http.StatusForbidden)
 		return
 	}
 	s.mu.Lock()
-	ready := se.ready
+	ready, moving := se.ready, se.moving != nil
 	s.mu.Unlock()
-	if !ready {
+	if downloads && moving {
+		w.Header().Set("Retry-After", "10")
+		http.Error(w, "the session is being moved; try again", http.StatusServiceUnavailable)
+		return
+	}
+	if !ready && !downloads {
 		// a browser opening the session gets a page that reloads itself
 		// until it answers; everything else waits for it
 		if r.Method == http.MethodGet && strings.Contains(r.Header.Get("Accept"), "text/html") {
@@ -89,6 +99,16 @@ func (s *server) handleSession(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	defer context.AfterFunc(roleCtx, cancel)()
 	r = r.WithContext(ctx)
+
+	if downloads {
+		// a name is one path segment; the backend finds it among the files
+		if name, ok := strings.CutPrefix(rest, "/downloads/"); ok && (name == "" || name == "." || name == ".." || strings.Contains(name, "/")) {
+			http.NotFound(w, r)
+			return
+		}
+		s.proxy(at, rest, nil).ServeHTTP(w, r)
+		return
+	}
 
 	if rest == "/mcp" {
 		// browser-mcp only accepts its own address as Origin; the token in
