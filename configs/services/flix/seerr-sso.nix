@@ -6,9 +6,9 @@
 # set in the web ui.
 #
 # Users are matched by the Zitadel user id (sub) in the table
-# linked_accounts. Existing users link once: log in as before, then
-# Profile > Settings > Linked Accounts > id.lassul.us. newUserLogin is off:
-# an unlinked login is refused instead of creating a second account.
+# linked_accounts. The first login of an unlinked identity takes over the
+# user whose Jellyfin username equals the preferred_username claim (like
+# Jellyfin's SSO plugin, sso.nix), else creates a new one.
 {
   config,
   lib,
@@ -25,7 +25,7 @@ let
     name = "id.lassul.us";
     issuerUrl = "https://id.lassul.us";
     scopes = "openid profile email";
-    newUserLogin = false;
+    newUserLogin = true;
   };
   merge = pkgs.writeText "seerr-oidc.jq" ''
     .main.oidcLogin = true
@@ -53,6 +53,7 @@ in
         rev = "0aa680565233bcfd67bfa4bce5b12f9f89f134da";
         hash = "sha256-VZN6C02nVuF6tunTLQhDYF+nYS99jZlP/uywXRdkwZ4=";
       };
+      patches = (prev.patches or [ ]) ++ [ ./seerr-oidc-link-jellyfin-user.patch ];
       pnpmDeps = pkgs.fetchPnpmDeps {
         inherit (finalAttrs) pname version src;
         pnpm = pkgs.pnpm_10.override { nodejs-slim = pkgs.nodejs-slim_22; };

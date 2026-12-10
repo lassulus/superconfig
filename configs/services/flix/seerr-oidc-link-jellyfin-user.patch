@@ -1,0 +1,33 @@
+diff --git a/server/routes/auth.ts b/server/routes/auth.ts
+index c1461678..bb0b9b50 100644
+--- a/server/routes/auth.ts
++++ b/server/routes/auth.ts
+@@ -1213,6 +1213,28 @@ authRoutes.post(
+       return res.sendStatus(204);
+     }
+ 
++    // Link the user whose Jellyfin username equals preferred_username, as
++    // Jellyfin's SSO plugin does with the same identity
++    if (!user && fullUserInfo.preferred_username) {
++      user =
++        (await userRepository
++          .createQueryBuilder('user')
++          .where('LOWER(user.jellyfinUsername) = :name', {
++            name: fullUserInfo.preferred_username.toLowerCase(),
++          })
++          .getOne()) ?? undefined;
++      if (user) {
++        await linkedAccountsRepository.save(
++          new LinkedAccount({
++            user,
++            provider: provider.slug,
++            sub: fullUserInfo.sub,
++            username: fullUserInfo.preferred_username,
++          })
++        );
++      }
++    }
++
+     // Create user if one doesn't already exist
+     if (!user && fullUserInfo.email != null && provider.newUserLogin) {
+       const normalizedEmail = fullUserInfo.email.trim().toLowerCase();
