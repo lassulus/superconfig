@@ -11,16 +11,16 @@
 # tangled.org source; the GitHub mirror's flake lags behind.
 buildGoModule {
   pname = "tg";
-  version = "0-unstable-2026-12-08";
+  version = "0-unstable-2026-12-09";
 
   src = fetchgit {
     url = "https://tangled.org/aly.codes/tg";
-    rev = "91519be8374c641f32c48310acac7d57c8a22935";
-    hash = "sha256-zLUf1Qi8lZEWaYdSoLqIaUIHoVa1OxTM0SqypD/TIIw=";
+    rev = "8be648e1ebd6abe6ce8c4647e88ae1400919d1f9";
+    hash = "sha256-rZhSi1kaZ2BXLs0oYgwI3YBhAuk30Fkoahu3DNyrLeY=";
   };
 
   proxyVendor = true;
-  vendorHash = "sha256-3kFxFMgsyLYpMZjM6NZvmmEh2CEqkOtFQz2eSDOj94g=";
+  vendorHash = "sha256-cZ+tNsyK/lkk35iQ5RWl7S+RqmNoBpcvx92naFe13Es=";
   subPackages = [ "cmd/tg" ];
   ldflags = [
     "-s"
