@@ -59,7 +59,10 @@ in
         fetcherVersion = 3;
         hash = "sha256-gqjz0DM0VYdFKTkoKPG9fjAwZlKeQZS1GB4wwUcwZ9M=";
       };
-      # develop's package.json says 0.1.0; Seerr then shows develop-<commitTag>
+      # develop's package.json says 0.1.0; Seerr then shows develop-<commitTag>.
+      # The frontend gets the same tag at build time (next.config.js); else it
+      # keeps "local" and shows the "Seerr has been updated" modal on every page.
+      env.COMMIT_TAG = finalAttrs.src.rev;
       postInstall = prev.postInstall + ''
         echo '{"commitTag":"${finalAttrs.src.rev}"}' > $out/share/committag.json
       '';
