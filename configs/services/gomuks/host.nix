@@ -83,6 +83,9 @@ in
             # "Copy text" in the message menu (Share only copies a link);
             # not upstream yet
             ./web-copy-text.patch
+            # hovering a reaction shows who reacted (upstream only has the
+            # Reactions dialog in the message menu); not upstream
+            ./web-reaction-senders.patch
           ];
         })
       );
