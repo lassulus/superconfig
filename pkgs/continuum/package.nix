@@ -11,12 +11,12 @@
 }:
 rustPlatform.buildRustPackage {
   pname = "continuum";
-  version = "1.0.0-unstable-2026-12-04";
+  version = "1.0.0-unstable-2026-12-09";
 
   src = fetchgit {
     url = "https://cgit.krebsco.de/continuum";
-    rev = "5c6c878ae8c7ce8b04f4b540a04cbed7a4b37f38";
-    hash = "sha256-8blY4H5x719PCJLEUQmE6ykJDY8YH1fY1bCsY2zswWc=";
+    rev = "3c3e9b0c0d004735bb999c5569124f765538a96f";
+    hash = "sha256-z/hDUUMEz2O65brMvr312oplS2HgKI3oTZvA4Cv2xK0=";
   };
 
   # upstream has no Cargo.lock; update.sh writes it and the hashes of the git
