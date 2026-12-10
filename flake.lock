@@ -390,11 +390,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796836530,
-        "narHash": "sha256-EKKTLzQO8+/8DuS4xg3tCIVKRXsr/M9BI/MN9dLO5HQ=",
+        "lastModified": 1796897592,
+        "narHash": "sha256-3v8PUqbghAYiFMXkGtkOpBzjqbp6kZAGHiqB/gfaRug=",
         "owner": "lassulus",
         "repo": "mc.lassul.us",
-        "rev": "9238a74b0be3aa47217cb00a7ed12db24f49282d",
+        "rev": "005216382cda6c9969aeaeaf54fb313843c7b591",
         "type": "github"
       },
       "original": {
