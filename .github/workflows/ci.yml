@@ -184,7 +184,8 @@ jobs:
           nix-store --realise "$NIX_GRPC" >/dev/null
           .github/farm-build.sh "$NIX_GRPC/bin/nix" "$FLAKE#ciToplevels.$MACHINE"
 
-  # The droid-nix devices (the phone massulus, the car box snowball), built
+  # The droid-nix devices (the phone massulus, the car box snowball, the
+  # handheld thorulus), built
   # natively on an arm runner and pushed to cache.lassul.us for them to
   # substitute. Its own niks3, the list job's is x86_64.
   massulus:
@@ -210,6 +211,7 @@ jobs:
           PATH=$niks3/bin:$PATH .github/niks3-push.sh "$niks3"
       - run: .github/ci-build.sh "$FLAKE#droidNixConfigurations.massulus.activationPackage"
       - run: .github/ci-build.sh "$FLAKE#droidNixConfigurations.snowball.activationPackage"
+      - run: .github/ci-build.sh "$FLAKE#droidNixConfigurations.thorulus.activationPackage"
 
   # The Mac barnacle (nix-darwin), built on a macOS runner and pushed to
   # cache.lassul.us for `s deploy` to substitute. Its system includes the

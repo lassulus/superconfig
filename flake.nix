@@ -121,7 +121,7 @@
         self = self;
         # clan-core makes every directory under machines/ an inventory machine
         # (modules/clan/module.nix), with no option to exclude one. The
-        # droid-nix devices massulus and snowball (droidNixConfigurations
+        # droid-nix devices massulus, snowball and thorulus (droidNixConfigurations
         # below) are not clan machines, so clan reads the flake without their
         # directories.
         directory = toString (
@@ -131,6 +131,7 @@
               nixpkgs.lib.fileset.unions [
                 ./machines/massulus
                 ./machines/snowball
+                ./machines/thorulus
               ]
             );
           }
@@ -249,6 +250,12 @@
       flake.droidNixConfigurations.snowball = inputs.droid-nix.lib.droidNixConfiguration {
         pkgs = self.pkgs.aarch64-linux;
         modules = [ ./machines/snowball/droid-nix.nix ];
+        extraSpecialArgs.self = self;
+      };
+      # The AYN Thor handheld, also droid-nix on aarch64.
+      flake.droidNixConfigurations.thorulus = inputs.droid-nix.lib.droidNixConfiguration {
+        pkgs = self.pkgs.aarch64-linux;
+        modules = [ ./machines/thorulus/droid-nix.nix ];
         extraSpecialArgs.self = self;
       };
       flake.clanInternals = clan.config.clanInternals;
