@@ -111,7 +111,7 @@ in
       LoadCredential = [
         "appservice:${appservice.tokens}"
         "doublepuppet:${appservices.doublepuppet.tokens}"
-        "rocketchat:${config.clan.core.vars.generators.${name}.files.env.path}"
+        "rocketchat:${config.secrets.store.${name}.files.env.path}"
       ];
       # --no-update: the config is regenerated on every start anyway
       ExecStart = "${lib.getExe package} --no-update --config ${dataDir}/config.json";
@@ -160,11 +160,19 @@ in
 
   # pickle_key encrypts the bridge's olm account in its database: it has to
   # stay the same for the life of that crypto store
-  clan.core.vars.generators.${name} = {
+  secrets.store.${name} = {
     files.env = { };
-    runtimeInputs = [ pkgs.pwgen ];
-    script = ''
-      printf 'ENCRYPTION_PICKLE_KEY=%s\n' "$(pwgen -s 64 1)" > "$out"/env
-    '';
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          inherit name;
+          runtimeInputs = [ pkgs.pwgen ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            printf 'ENCRYPTION_PICKLE_KEY=%s\n' "$(pwgen -s 64 1)" > "$out"/env
+          '';
+        }
+      );
   };
 }
