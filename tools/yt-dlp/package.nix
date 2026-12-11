@@ -56,6 +56,8 @@ writeShellApplication {
       # the next try comes in an hour, also after a failure
       touch -h "$cache/result"
     fi
-    exec "$cache/result/bin/yt-dlp" "$@"
+    # master needs the YouTube challenge solver script of its own release,
+    # which nixpkgs' yt-dlp-ejs lags behind; yt-dlp fetches and caches it
+    exec "$cache/result/bin/yt-dlp" --remote-components ejs:github "$@"
   '';
 }

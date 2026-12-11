@@ -18,6 +18,9 @@ let
       state_dir = "/var/lib/tv";
       cache_dir = "/var/cache/tv/media";
       cache_max_bytes = 50 * 1024 * 1024 * 1024;
+      # a movie copied at full speed queues GBs of writes on zroot, which stalls
+      # every other writer (Synapse, Postgres, kresd) until the disks catch up
+      prepare_write_rate = 20 * 1024 * 1024;
       secret_file = "/run/credentials/tv.service/secret";
       jellyfin_url = "http://${self.inputs.kartei.hosts.yellow.nets.retiolum.ip4.addr}:8096";
       jellyfin_key_file = "/run/credentials/tv.service/jellyfin";

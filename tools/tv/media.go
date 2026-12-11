@@ -48,7 +48,10 @@ type probe struct {
 		CodecName string `json:"codec_name"`
 		PixFmt    string `json:"pix_fmt"`
 		Height    int    `json:"height"`
-		Tags      struct {
+		// "24000/1001"
+		AvgFrameRate string `json:"avg_frame_rate"`
+		SampleRate   string `json:"sample_rate"`
+		Tags         struct {
 			Language string `json:"language"`
 		} `json:"tags"`
 	} `json:"streams"`
@@ -75,13 +78,49 @@ func (s *server) probe(ctx context.Context, headers []string, input string) (pro
 	// ffprobe ships next to ffmpeg
 	ffprobe := strings.TrimSuffix(s.cfg.FFmpeg, "ffmpeg") + "ffprobe"
 	args := append(append([]string{"-v", "error"}, headers...),
-		"-show_entries", "stream=index,codec_type,codec_name,pix_fmt,height:stream_tags=language:format=duration", "-of", "json", input)
+		"-show_entries", "stream=index,codec_type,codec_name,pix_fmt,height,avg_frame_rate,sample_rate:stream_tags=language:format=duration", "-of", "json", input)
 	var p probe
 	out, err := run(ctx, ffprobe, args...)
 	if err != nil {
 		return p, err
 	}
 	return p, json.Unmarshal(out, &p)
+}
+
+// moovSize returns the bytes to reserve for the MP4 index of the first video
+// stream and the audio stream spec audio over secs, 0 if a rate is unknown.
+// The index takes ~14 bytes per frame (size, timestamps, offsets); 24 leave
+// room, as ffmpeg fails when the index outgrows its space.
+func (p probe) moovSize(audio string, secs float64) int64 {
+	var frames float64
+	video := false
+	for _, st := range p.Streams {
+		var rate float64
+		switch {
+		case st.CodecType == "video" && !video:
+			video = true
+			n, d, _ := strings.Cut(st.AvgFrameRate, "/")
+			num, _ := strconv.ParseFloat(n, 64)
+			den, _ := strconv.ParseFloat(d, 64)
+			if den > 0 {
+				rate = num / den
+			}
+		case st.CodecType == "audio" && fmt.Sprintf("0:%d", st.Index) == audio:
+			// AAC frames hold 1024 samples
+			sr, _ := strconv.ParseFloat(st.SampleRate, 64)
+			rate = sr / 1024
+		default:
+			continue
+		}
+		if rate <= 0 {
+			return 0
+		}
+		frames += rate * secs
+	}
+	if frames == 0 {
+		return 0
+	}
+	return int64(frames*24) + 1<<20
 }
 
 // fileName returns a cache file name for c that no other prepare uses.
@@ -153,6 +192,17 @@ func (s *server) prepare(ctx context.Context, c candidate, name string) (entry, 
 		return e, fmt.Errorf("%s has no video stream", input)
 	}
 	part := filepath.Join(s.cfg.CacheDir, name+".part")
+	// a copy runs at disk speed and fills the filesystem's write cache
+	// faster than the disks drain it, which stalls every other writer.
+	// ffmpeg's -readrate oversleeps above ~15x, so tv limits the bytes itself.
+	if s.cfg.PrepareWriteRate > 0 {
+		local, stop, err := throttle(input, headers, s.cfg.PrepareWriteRate)
+		if err != nil {
+			return e, err
+		}
+		defer stop()
+		input, headers = local, nil
+	}
 	args := append([]string{"-hide_banner", "-loglevel", "error", "-y"}, headers...)
 	args = append(args, "-i", input)
 	inSecs, _ := strconv.ParseFloat(p.Format.Duration, 64)
@@ -177,7 +227,14 @@ func (s *server) prepare(ctx context.Context, c candidate, name string) (entry, 
 		}
 	}
 	args = append(append(append(args, "-sn", "-dn"), videoArgs...), audioArgs...)
-	args = append(args, "-movflags", "+faststart", "-f", "mp4", part)
+	// the index goes first so players start before the whole file is loaded;
+	// space reserved up front saves +faststart's second pass over the file
+	if size := p.moovSize(audio, inSecs); size > 0 {
+		args = append(args, "-moov_size", strconv.FormatInt(size, 10))
+	} else {
+		args = append(args, "-movflags", "+faststart")
+	}
+	args = append(args, "-f", "mp4", part)
 	if _, err := run(ctx, s.cfg.FFmpeg, args...); err != nil {
 		os.Remove(part)
 		return e, err

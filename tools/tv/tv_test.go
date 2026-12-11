@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -918,6 +919,33 @@ func TestPrepareKeyframes(t *testing.T) {
 	}
 }
 
+// mp4Atoms returns the types of the top-level boxes of the MP4 file path.
+func mp4Atoms(t *testing.T, path string) []string {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var types []string
+	var off int64
+	for {
+		h := make([]byte, 16)
+		if _, err := f.ReadAt(h, off); err != nil {
+			return types
+		}
+		size := int64(binary.BigEndian.Uint32(h))
+		if size == 1 {
+			size = int64(binary.BigEndian.Uint64(h[8:]))
+		}
+		types = append(types, string(h[4:8]))
+		if size < 8 {
+			return types
+		}
+		off += size
+	}
+}
+
 // The audio-only copy of an item, copied or re-encoded (SponsorBlock cut), is
 // the MP4's audio stream as is.
 func TestPrepareAudioCopy(t *testing.T) {
@@ -952,7 +980,13 @@ echo "$d/video.mp4"
 `), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	s := &server{cfg: config{CacheDir: dir, JellyfinURL: jellyfin.URL, FFmpeg: ffmpeg, YtDlp: ytDlp, SponsorblockCategories: []string{"sponsor"}}}
+	fi, err := os.Stat(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// reads the 10 s source at 4x its speed
+	s := &server{cfg: config{CacheDir: dir, JellyfinURL: jellyfin.URL, FFmpeg: ffmpeg, YtDlp: ytDlp, SponsorblockCategories: []string{"sponsor"},
+		PrepareWriteRate: fi.Size() * 4 / 10}}
 
 	type stream struct {
 		CodecType  string `json:"codec_type"`
@@ -989,9 +1023,16 @@ echo "$d/video.mp4"
 		{ID: "yt:src", Kind: "youtube", ref: "src"},
 	} {
 		file := fileName(c)
+		begin := time.Now()
 		e, err := s.prepare(t.Context(), c, file)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if took := time.Since(begin); took < 2*time.Second {
+			t.Errorf("%s: prepared in %v, faster than prepare_write_rate allows", c.ID, took)
+		}
+		if atoms := mp4Atoms(t, filepath.Join(dir, file)); slices.Index(atoms, "moov") > slices.Index(atoms, "mdat") {
+			t.Errorf("%s: top-level boxes %v, want the index before the media", c.ID, atoms)
 		}
 		if e.Audio != file+".m4a" {
 			t.Fatalf("%s: audio %q", c.ID, e.Audio)

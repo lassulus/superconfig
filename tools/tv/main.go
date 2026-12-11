@@ -57,6 +57,9 @@ type config struct {
 	MaxPerChannel int `json:"max_per_channel"`
 	// channels the LLM suggests once a week, 0 = off
 	ChannelSuggestionsPerWeek int `json:"channel_suggestions_per_week"`
+	// bytes/s a prepare reads its source at, about what it writes to the
+	// cache; 0 = as fast as the disks go
+	PrepareWriteRate int64 `json:"prepare_write_rate"`
 	// login for editors besides the admin key: OIDC issuer, the file with
 	// the client id of a public (PKCE) client and its redirect URI, served at
 	// the URI's path outside the secret prefix
