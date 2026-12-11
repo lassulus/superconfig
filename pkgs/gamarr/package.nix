@@ -3,6 +3,7 @@
   stdenvNoCC,
   fetchurl,
   makeWrapper,
+  jq,
   dotnetCorePackages,
   curl,
   icu,
@@ -22,12 +23,19 @@ stdenvNoCC.mkDerivation rec {
     hash = "sha256-cLaU7Eb2P6UJmFUruv3abEvlGrXdZlPOxodDkeZlzjY=";
   };
 
-  nativeBuildInputs = [ makeWrapper ];
+  nativeBuildInputs = [
+    makeWrapper
+    jq
+  ];
 
   installPhase = ''
     runHook preInstall
     mkdir -p $out/lib/gamarr
     cp -r * $out/lib/gamarr
+    # releases require the exact .NET patch they were built with; accept any
+    # patch of the major.minor so a newer release runs on nixpkgs' runtime
+    jq '.runtimeOptions.frameworks[].version = "${lib.versions.majorMinor dotnetCorePackages.aspnetcore_10_0.version}.0"' \
+      Gamarr.runtimeconfig.json > $out/lib/gamarr/Gamarr.runtimeconfig.json
     makeWrapper ${dotnetCorePackages.aspnetcore_10_0}/bin/dotnet $out/bin/Gamarr \
       --add-flags $out/lib/gamarr/Gamarr.dll \
       --prefix LD_LIBRARY_PATH : ${
