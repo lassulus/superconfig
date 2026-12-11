@@ -285,15 +285,20 @@ in
       );
   };
 
-  # nginx runs as nginx, so the root-only map is a credential of nginx.service
+  # nginx runs as nginx, so the root-only map is a credential of nginx.service.
+  # The reload's `nginx -t` gets no credentials (systemd 262), so the start
+  # copies it to nginx's runtime directory for the config to include.
   systemd.services.nginx.serviceConfig.LoadCredential = [
     "tv-nginx.conf:${vars.tv-secret.files."nginx.conf".path}"
   ];
+  systemd.services.nginx.preStart = lib.mkBefore ''
+    install -m 0400 "$CREDENTIALS_DIRECTORY/tv-nginx.conf" /run/nginx/tv-nginx.conf
+  '';
   # Every miss of the 6-character secret is limited to 1/s per IP; requests
   # inside the secret path (page, api/time polling, media ranges) are not
   # counted, since their key is empty.
   services.nginx.appendHttpConfig = ''
-    include /run/credentials/nginx.service/tv-nginx.conf;
+    include /run/nginx/tv-nginx.conf;
     limit_req_zone $tv_guess zone=tv:1m rate=1r/s;
   '';
   services.nginx.virtualHosts.${domain} = {
