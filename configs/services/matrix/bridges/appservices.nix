@@ -78,6 +78,17 @@ let
       ];
       receive_ephemeral = true;
     };
+    steam = {
+      # pkgs/matrix-steam-bridge, not a mautrix project
+      service = "matrix-steam-bridge";
+      port = 29336;
+      sender_localpart = "I0hUcnnrdzVGNRlrtJ8BKtq9S6aq50hg";
+      namespaces.users = [
+        (user "^@steambot:lassul\\.us$")
+        (user "^@steam_.*:lassul\\.us$")
+      ];
+      receive_ephemeral = true;
+    };
   };
 
   # systemd unit, user and database of a bridge; the mautrix ones are named
