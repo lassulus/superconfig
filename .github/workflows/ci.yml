@@ -307,10 +307,12 @@ jobs:
         run: .github/ci-build.sh "$FLAKE#darwinConfigurations.barnacle.system"
 
   # Summary of the jobs above; for a tangled.org PR it also comments the
-  # result there (as slopulus). Skipped jobs: a job they need failed.
+  # result there (as slopulus). Skipped jobs: a job they need failed. Not
+  # for a cancelled run (a newer round of the same PR replaced it): no red
+  # check and no "CI ✗" comment for a build that only stopped.
   ci:
     needs: [list, check, outputs, machines, massulus, barnacle-linux, barnacle]
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
