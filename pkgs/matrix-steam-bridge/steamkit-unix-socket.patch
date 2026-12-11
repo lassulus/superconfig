@@ -1,0 +1,46 @@
+diff --git a/SteamBridge/Program.cs b/SteamBridge/Program.cs
+index 1248170..f66548f 100644
+--- a/SteamBridge/Program.cs
++++ b/SteamBridge/Program.cs
+@@ -7,13 +7,23 @@ using Microsoft.AspNetCore.Server.Kestrel.Core;
+ 
+ var builder = WebApplication.CreateBuilder(args);
+ 
+-// Configure Kestrel to use HTTP/2 for gRPC
++// Configure Kestrel to use HTTP/2 for gRPC. The Go bridge passes its
++// steam_bridge_address when it spawns this service; with a unix:<path>
++// address listen on that socket instead of on 0.0.0.0:50051.
++var bridgeAddress = Environment.GetEnvironmentVariable("STEAM_BRIDGE_ADDRESS");
++var socketPath = bridgeAddress?.StartsWith("unix:") == true ? bridgeAddress["unix:".Length..] : null;
++var listenAddress = socketPath ?? "0.0.0.0:50051";
+ builder.Services.Configure<KestrelServerOptions>(options =>
+ {
+-    options.ListenAnyIP(50051, listenOptions =>
++    Action<ListenOptions> http2 = listenOptions => listenOptions.Protocols = HttpProtocols.Http2;
++    if (socketPath != null)
+     {
+-        listenOptions.Protocols = HttpProtocols.Http2;
+-    });
++        options.ListenUnixSocket(socketPath, http2);
++    }
++    else
++    {
++        options.ListenAnyIP(50051, http2);
++    }
+ });
+ 
+ // Add services to the container
+@@ -86,11 +96,11 @@ app.MapGet("/", () => "Steam Bridge gRPC Service is running. Use a gRPC client t
+ var parentPid = Environment.GetEnvironmentVariable("PARENT_PID");
+ if (!string.IsNullOrEmpty(parentPid))
+ {
+-    Console.WriteLine($"Steam Bridge starting on 0.0.0.0:50051 (HTTP/2) with parent process monitoring (PID: {parentPid})");
++    Console.WriteLine($"Steam Bridge starting on {listenAddress} (HTTP/2) with parent process monitoring (PID: {parentPid})");
+ }
+ else
+ {
+-    Console.WriteLine("Steam Bridge starting on 0.0.0.0:50051 (HTTP/2)");
++    Console.WriteLine($"Steam Bridge starting on {listenAddress} (HTTP/2)");
+ }
+ 
+ app.Run();
