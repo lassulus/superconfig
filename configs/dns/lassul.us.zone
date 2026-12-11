@@ -7,7 +7,6 @@
 @ 3600 IN NS robotns2.second-ns.de.
 @ 3600 IN NS robotns3.second-ns.com.
 
-
 $TTL 600
 
 ;; NS Records
@@ -73,7 +72,6 @@ n2n IN CNAME neoprism
 id IN CNAME neoprism
 byoidc IN CNAME neoprism
 where.is IN CNAME neoprism
-parley IN CNAME neoprism
 review IN CNAME neoprism
 *.review IN CNAME neoprism
 ;; DNS-01 for the *.review wildcard cert, dynamic zone in knot.nix
@@ -113,9 +111,6 @@ _sieve._tcp IN SRV 5 0 4190 mail.lassul.us.
 _jmap._tcp IN SRV 5 0 443 mail.lassul.us.
 _caldavs._tcp IN SRV 5 0 443 cal.lassul.us.
 _caldavs._tcp IN TXT "path=/dav/cal/"
-
-;; parley instance discovery for nick@lassul.us
-_parley._tcp IN SRV 0 0 443 parley.lassul.us.
 
 @ IN CAA 0 issue "letsencrypt.org"
 @ IN CAA 0 iodef "mailto:caa@lassul.us"

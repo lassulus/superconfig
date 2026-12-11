@@ -140,9 +140,6 @@
     # self-hosted iroh relay (relay.lassul.us)
     ../../configs/iroh-relay
 
-    # parley federated IRC-speaking chat (parley.lassul.us)
-    ../../configs/parley.nix
-
     # nixpkgs PR triage dashboard (review.lassul.us)
     ../../configs/nixpkgs-triage.nix
 
