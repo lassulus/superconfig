@@ -5,7 +5,7 @@
 #   droid-nix switch --flake github:lassulus/superconfig#snowball
 # sshd (port 8022) starts at boot. adbd runs from boot on TCP 5555 (USB
 # debugging on + persist.adb.tcp.port=5555, set once over adb), so
-# `adb-up` connects to localhost:5555 after every reboot and network switch.
+# `adb connect localhost:5555` works after every reboot and network switch.
 {
   lib,
   pkgs,
@@ -19,16 +19,6 @@
     jq
     htop
     android-tools
-    (writeShellApplication {
-      name = "adb-up";
-      runtimeInputs = [
-        android-tools
-        nmap
-        gnugrep
-        coreutils
-      ];
-      text = builtins.readFile ../massulus/adb-up.sh;
-    })
     (writeShellScriptBin "update" ''
       exec droid-nix switch --flake github:lassulus/superconfig#snowball --refresh "$@"
     '')
