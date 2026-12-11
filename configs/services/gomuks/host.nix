@@ -94,6 +94,9 @@ in
             # hovering a reaction shows who reacted (upstream only has the
             # Reactions dialog in the message menu); not upstream
             ./web-reaction-senders.patch
+            # the room search (Ctrl+K) covers all rooms instead of only the
+            # selected space; not upstream
+            ./web-search-all-rooms.patch
           ];
         })
       );
