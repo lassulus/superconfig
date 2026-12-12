@@ -162,6 +162,10 @@
                 "focus"
               ];
             };
+            hephaestus = {
+              machineClass = "darwin";
+              tags = [ "server" ];
+            };
             icarus.tags = [ "laptop" ];
             neoprism.tags = [ "server" ];
             starkstrom = {
