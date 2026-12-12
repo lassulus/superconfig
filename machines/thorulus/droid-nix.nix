@@ -33,6 +33,8 @@
     yubi2.public
     solo2.public
     phonetpm_massulus.public
+    # Hermes of the c3gsm Matrix room (hermes-c3gsm on styx)
+    hermes_c3gsm.public
   ];
 
   # CI's builds, see configs/default.nix
