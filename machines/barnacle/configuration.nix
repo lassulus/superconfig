@@ -9,7 +9,7 @@
   imports = [
     self.inputs.nix-index-database.darwinModules.nix-index
     self.inputs.nix-rosetta-builder.darwinModules.default
-    ./retiolum.nix
+    ../../configs/retiolum-darwin.nix
     # the flake's nixpkgs instance, shared with the NixOS machines
     ../../configs/nixpkgs.nix
     # build farm (configs/nix-farm) as remote builder for x86_64-linux

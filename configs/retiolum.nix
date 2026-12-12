@@ -17,8 +17,8 @@ let
 
   # Peer keys and addresses come straight from kartei. This is only the host
   # database -- the daemon stays on nixpkgs' services.tinc with pkgs/tincr
-  # swapped in (barnacle does the same with tincr's darwin module, see
-  # machines/barnacle/retiolum.nix).
+  # swapped in (the nix-darwin machines do the same with tincr's darwin
+  # module, see configs/retiolum-darwin.nix).
   #
   # tincHosts is already filtered to SPTPS-capable nodes, so the RSA-only
   # leftovers tincr refuses per connection attempt are gone.

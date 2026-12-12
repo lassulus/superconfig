@@ -29,8 +29,9 @@
     clan-core.inputs.data-mesher.follows = "";
 
     # Host database only (modules/retiolum/hosts.nix), on every platform.
-    # The daemon is pkgs/tincr everywhere; barnacle imports tincr's own
-    # darwin module below, not kartei's retiolum shim.
+    # The daemon is pkgs/tincr everywhere; the nix-darwin machines import
+    # tincr's own darwin module (configs/retiolum-darwin.nix), not kartei's
+    # retiolum shim.
     kartei.url = "github:krebs/kartei";
     kartei.inputs.nixpkgs.follows = "nixpkgs";
     kartei.inputs.tincr.follows = "tincr";

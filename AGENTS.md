@@ -17,7 +17,8 @@ This is lassulus's personal NixOS/nix-darwin configuration repository, built on 
 - **Secrets**: `secrets.store.<name>` (nixos-secrets) with our password-store
   and in_repo backends (modules/secrets), generated and deployed by `s deploy`. NixOS
   machines must not use clan.core.vars (asserted); barnacle (nix-darwin)
-  still does
+  still does. On nix-darwin machines with physical.nix (modules/secrets)
+  every secret file is an activation file (no /run/secrets there)
 
 ### Network Overlays
 The repository manages multiple overlay networks:
@@ -64,7 +65,7 @@ The repository manages multiple overlay networks:
 # Enter development shell
 nix develop
 
-# Deploy a NixOS machine (tools/deploy): one Secure Enclave unlock for all
+# Deploy a NixOS or nix-darwin machine (tools/deploy): one Secure Enclave unlock for all
 # secrets, builds on the target, shows source/closure diff, asks before
 # switching. `s` runs apps from ~/src/superconfig, so pass --flake to deploy
 # a different checkout/worktree. NEVER use `clan machines update`: it

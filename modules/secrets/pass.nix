@@ -4,10 +4,13 @@
 # installed to /run/secrets/<prefix>/<secret> like clan's password-store did;
 # activation files stay plain files below <location>/activation like its
 # neededFor = "activation". The location is not clan's: what clan vars
-# uploaded stays untouched, for rolling back to a clan generation.
+# uploaded stays untouched, for rolling back to a clan generation. nix-darwin
+# has no /run/secrets (no tmpfs installer), every file is an activation file
+# there.
 {
   self,
   config,
+  options,
   lib,
   pkgs,
   ...
@@ -181,7 +184,8 @@ in
               {
                 options.activation = mkOption {
                   type = types.bool;
-                  default = false;
+                  # nix-darwin: no /run/secrets
+                  default = !(options ? systemd.tmpfiles);
                   description = ''
                     Deploy as a plain file below the backend's location/activation
                     instead of /run/secrets (clan's neededFor = "activation"):
@@ -215,12 +219,10 @@ in
       '';
       users.deps = [ "setupSecrets" ];
     };
-    assertions = [
-      {
-        # clan's systemd variant of the installer is not copied
-        assertion = !config.systemd.sysusers.enable && !config.services.userborn.enable;
-        message = "modules/secrets installs secrets with activation scripts, which sysusers/userborn do not run before users";
-      }
-    ];
+    assertions = lib.optional (options ? systemd.sysusers) {
+      # clan's systemd variant of the installer is not copied
+      assertion = !config.systemd.sysusers.enable && !config.services.userborn.enable;
+      message = "modules/secrets installs secrets with activation scripts, which sysusers/userborn do not run before users";
+    };
   };
 }

@@ -19,7 +19,8 @@
       # secrets and switches in the unit deploy-switch, which records the
       # deployed git revision in /var/lib/superconfig-revision. Both units
       # survive the ssh connection dying; rerunning deploy attaches to a
-      # running one.
+      # running one. nix-darwin has no systemd: there it builds and activates
+      # in the foreground, and an ssh drop stops them.
       packages.deploy =
         (pkgs.writeShellApplication {
           name = "deploy";
@@ -166,10 +167,16 @@
 
             step "connecting to $target"
             remote true || { echo "deploy: cannot reach $target" >&2; exit 1; }
+            darwin=0
             # shellcheck disable=SC2016 # expanded on the target
-            remote 'test -e /etc/NIXOS && command -v systemd-run >/dev/null' ||
-              { echo "deploy: $target is not a NixOS system with systemd" >&2; exit 1; }
-            if in_progress deploy-switch; then
+            if ! remote 'test -e /etc/NIXOS && command -v systemd-run >/dev/null'; then
+              [ "$(remote uname)" = Darwin ] ||
+                { echo "deploy: $target is neither a NixOS system with systemd nor macOS" >&2; exit 1; }
+              darwin=1
+              # nix-darwin's nix, or before its first activation the Nix installer's
+              darwin_path=/run/current-system/sw/bin:/nix/var/nix/profiles/default/bin
+            fi
+            if [ "$darwin" = 0 ] && in_progress deploy-switch; then
               step "a switch is still running on $target, attaching"
               follow deploy-switch
               exit
@@ -195,7 +202,7 @@
                 nixos-secrets "$@" ${lib.optionalString pkgs.stdenv.isDarwin "--no-sandbox"} --json "$tmp/secrets.json"
             }
 
-            if in_progress deploy-build; then
+            if [ "$darwin" = 0 ] && in_progress deploy-build; then
               step "a build is still running on $target, attaching"
             else
               step "generating secrets for $machine"
@@ -230,20 +237,32 @@
               # nvd comes from the machine's own nixpkgs, so it is built for
               # the target and usually substituted; out-links are result
               # (system) and result-1 (nvd), in installable order.
-              start deploy-build \
-                /run/current-system/sw/bin/nix --extra-experimental-features "nix-command flakes" \
-                --log-format internal-json -v build --out-link "$state/result" \
-                "$state/incoming#nixosConfigurations.$machine.config.system.build.toplevel" \
-                "$state/incoming#nixosConfigurations.$machine.pkgs.nvd"
+              cfg=nixosConfigurations.$machine top=config.system.build.toplevel
+              nix=/run/current-system/sw/bin/nix
+              if [ "$darwin" = 1 ]; then
+                cfg=darwinConfigurations.$machine top=system nix=nix
+              fi
+              build=("$nix" --extra-experimental-features "nix-command flakes"
+                --log-format internal-json -v build --out-link "$state/result"
+                "$state/incoming#$cfg.$top" "$state/incoming#$cfg.pkgs.nvd")
+              if [ "$darwin" = 1 ]; then
+                remote "PATH=$darwin_path:\$PATH NIX_REMOTE=daemon$(printf ' %q' "''${build[@]}") 2>&1" |
+                  nom --json
+              else
+                start deploy-build "''${build[@]}"
+              fi
             fi
-            follow deploy-build | nom --json
+            [ "$darwin" = 1 ] || follow deploy-build | nom --json
             system=$(remote readlink -f "$state/result")
 
             step "closure changes"
             if [ "$(remote readlink -f /run/current-system)" = "$system" ]; then
               echo "$system is already running"
+            elif ! remote test -e /run/current-system; then
+              echo "no system running yet, first activation"
             else
-              remote "$state/result-1/bin/nvd diff /run/current-system $system"
+              # nvd runs nix-build, which on nix-darwin is not on ssh's PATH
+              remote "''${darwin_path:+PATH=$darwin_path:\$PATH }$state/result-1/bin/nvd diff /run/current-system $system"
             fi
 
             if [ "$yes" = 0 ]; then
@@ -259,12 +278,20 @@
             secrets deploy
 
             step "switching $target"
-            start deploy-switch \
-              -p "ExecStartPre=/run/current-system/sw/bin/nix-env -p /nix/var/nix/profiles/system --set $system" \
-              -p "ExecStartPre=/bin/sh -c 'rm -rf $state/src && cp -a $state/incoming $state/src'" \
-              -p "ExecStartPost=/bin/sh -c '(cat $state/incoming.revision || echo unknown) >/var/lib/superconfig-revision.tmp && mv /var/lib/superconfig-revision.tmp /var/lib/superconfig-revision'" \
-              "$system/bin/switch-to-configuration" switch
-            follow deploy-switch
+            if [ "$darwin" = 1 ]; then
+              remote "PATH=$darwin_path:\$PATH; set -e;" \
+                "nix-env -p /nix/var/nix/profiles/system --set $system;" \
+                "rm -rf $state/src && cp -a $state/incoming $state/src;" \
+                "$system/activate;" \
+                "(cat $state/incoming.revision || echo unknown) >/var/lib/superconfig-revision.tmp && mv /var/lib/superconfig-revision.tmp /var/lib/superconfig-revision"
+            else
+              start deploy-switch \
+                -p "ExecStartPre=/run/current-system/sw/bin/nix-env -p /nix/var/nix/profiles/system --set $system" \
+                -p "ExecStartPre=/bin/sh -c 'rm -rf $state/src && cp -a $state/incoming $state/src'" \
+                -p "ExecStartPost=/bin/sh -c '(cat $state/incoming.revision || echo unknown) >/var/lib/superconfig-revision.tmp && mv /var/lib/superconfig-revision.tmp /var/lib/superconfig-revision'" \
+                "$system/bin/switch-to-configuration" switch
+              follow deploy-switch
+            fi
           '';
         }).overrideAttrs
           { passthru.usage = builtins.readFile ./usage.kdl; };

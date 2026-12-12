@@ -1,5 +1,5 @@
 bin "deploy"
-about "Build a machine on its target host in a systemd unit, review source and closure diffs, then switch"
+about "Build a machine on its target host (NixOS: in a systemd unit, nix-darwin: in the foreground), review source and closure diffs, then switch"
 
 flag "--flake" help="Path to the flake (default: .)" {
   arg "<path>"
