@@ -212,6 +212,37 @@ in
         isAutoUpdate = true;
       };
     };
+    # dbalan's Zitadel (auth.0xc0fee.dev, the c3gsm docs login). Its admin
+    # can claim any email address, so like byoidc: new accounts only.
+    dbalan = {
+      type = "oidc";
+      name = "auth.0xc0fee.dev";
+      issuer = "https://auth.0xc0fee.dev";
+      clientId = "403670017322824865";
+      clientSecretFile = config.secrets.store.zitadel-dbalan.files.client_secret.path;
+      providerOptions = {
+        isLinkingAllowed = false;
+        isCreationAllowed = true;
+        isAutoCreation = true;
+        isAutoUpdate = true;
+      };
+    };
+  };
+  secrets.store.zitadel-dbalan = {
+    files.client_secret = { };
+    prompts.client_secret.description = "dbalan login on ${domain}: client secret of the id.lassul.us app on auth.0xc0fee.dev";
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "zitadel-dbalan";
+          runtimeInputs = [ pkgs.coreutils ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            cat "$prompts/client_secret" > "$out/client_secret"
+          '';
+        }
+      );
   };
   secrets.store.zitadel-github = idpCredentials "GitHub" "https://github.com/settings/applications/new";
   secrets.store.zitadel-google = idpCredentials "Google" "https://console.cloud.google.com/apis/credentials";
