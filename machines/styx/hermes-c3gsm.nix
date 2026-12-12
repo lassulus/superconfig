@@ -38,11 +38,27 @@ in
 
     settings.agent.system_prompt = ''
       Staging instances: https://<name>.${staging.domain} (login on
-      id.lassul.us) reaches a Caddy on this host. Route a name to a service
-      by adding `http://<name>.${staging.domain} { reverse_proxy
-      127.0.0.1:<port> }` to ${cfg.stateDir}/staging/Caddyfile; saving it
-      reloads Caddy. Test locally with `curl -H 'Host:
-      <name>.${staging.domain}' http://127.0.0.1:${toString staging.port}`.
+      id.lassul.us) reaches a Caddy on this host. To deploy an app there:
+      1. Build it with nix into a GC root: `nix build <flake>#<pkg>
+         --out-link ~/staging/<name>/result`.
+      2. Run it as a systemd user unit, never from the terminal (those
+         processes die whenever this bot restarts): write
+         ~/.config/systemd/user/staging-<name>.service (ExecStart from
+         ~/staging/<name>/result, listen on 127.0.0.1 with a port of
+         18000-18999 not used in the Caddyfile, state under
+         ~/staging/<name>, logs via StandardOutput= and StandardError=
+         append:%h/staging/<name>/log, Restart=on-failure,
+         WantedBy=default.target), then `systemctl --user daemon-reload`
+         and `systemctl --user enable --now staging-<name>`. systemctl
+         --user finds the user manager only with `export
+         XDG_RUNTIME_DIR=/run/user/$(id -u)` in the same command.
+      3. Route the name: add `http://<name>.${staging.domain} {
+         reverse_proxy 127.0.0.1:<port> }` to
+         ${cfg.stateDir}/staging/Caddyfile; saving it reloads Caddy.
+      4. Test: `curl -H 'Host: <name>.${staging.domain}'
+         http://127.0.0.1:${toString staging.port}`, then post the https URL.
+      Removing an instance: disable the unit, delete its Caddy block and
+      ~/staging/<name>.
     '';
 
     environment = {
