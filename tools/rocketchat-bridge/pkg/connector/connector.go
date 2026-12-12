@@ -10,6 +10,7 @@ import (
 	up "go.mau.fi/util/configupgrade"
 	"gopkg.in/yaml.v3"
 	"maunium.net/go/mautrix/bridgev2"
+	"maunium.net/go/mautrix/bridgev2/commands"
 	"maunium.net/go/mautrix/bridgev2/database"
 )
 
@@ -33,6 +34,7 @@ func (rc *RocketConnector) GetName() bridgev2.BridgeName {
 
 func (rc *RocketConnector) Init(bridge *bridgev2.Bridge) {
 	rc.Bridge = bridge
+	bridge.Commands.(*commands.Processor).AddHandlers(cmdChannels, cmdJoin)
 }
 
 func (rc *RocketConnector) Start(ctx context.Context) error {

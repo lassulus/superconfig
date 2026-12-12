@@ -268,6 +268,30 @@ func (c *Client) RoomInfo(ctx context.Context, roomID string) (*Room, error) {
 	return &resp.Room, c.call(ctx, http.MethodGet, "rooms.info", url.Values{"roomId": {roomID}}, nil, &resp)
 }
 
+// Channels lists all public channels of the server.
+func (c *Client) Channels(ctx context.Context) ([]Room, error) {
+	var channels []Room
+	for {
+		var resp struct {
+			Channels []Room `json:"channels"`
+			Total    int    `json:"total"`
+		}
+		query := url.Values{"offset": {strconv.Itoa(len(channels))}, "count": {"100"}}
+		if err := c.call(ctx, http.MethodGet, "channels.list", query, nil, &resp); err != nil {
+			return nil, err
+		}
+		channels = append(channels, resp.Channels...)
+		if len(resp.Channels) == 0 || len(channels) >= resp.Total {
+			return channels, nil
+		}
+	}
+}
+
+// JoinChannel joins the public channel with the given name.
+func (c *Client) JoinChannel(ctx context.Context, name string) error {
+	return c.call(ctx, http.MethodPost, "channels.join", nil, map[string]string{"roomName": name}, nil)
+}
+
 func typePrefix(roomType string) string {
 	switch roomType {
 	case RoomTypeChannel:
