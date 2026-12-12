@@ -108,6 +108,8 @@
 
     # gomuks web on styx (gomuks.lassul.us)
     ../../configs/services/gomuks/proxy.nix
+    # staging instances of hermes-c3gsm (*.c3gsm.lassul.us)
+    ../../configs/services/c3gsm-staging/proxy.nix
 
     # Helios voting on coaxmetal (vote.lassul.us)
     ../../configs/services/helios

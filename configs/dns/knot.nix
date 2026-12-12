@@ -8,8 +8,9 @@ let
   ip4 = "95.217.192.59";
   ip6 = "2a01:4f9:4a:4f1a::2";
   # Delegated from lassul.us (NS ns1 only, the Hetzner secondaries never see
-  # them) so lego can do DNS-01 for *.review.lassul.us (configs/crit-proxy.nix)
-  # and *.pds.lassul.us (configs/services/git/pds.nix) with RFC2136 updates,
+  # them) so lego can do DNS-01 for *.review.lassul.us (configs/crit-proxy.nix),
+  # *.pds.lassul.us (configs/services/git/pds.nix) and *.c3gsm.lassul.us
+  # (configs/services/c3gsm-staging) with RFC2136 updates,
   # without touching the signed main zone.
   acmeZone = domain: {
     inherit domain;
@@ -225,6 +226,7 @@ in
         }
         (acmeZone "_acme-challenge.review.lassul.us")
         (acmeZone "_acme-challenge.pds.lassul.us")
+        (acmeZone "_acme-challenge.c3gsm.lassul.us")
       ];
     };
   };

@@ -80,6 +80,10 @@ pds IN CNAME neoprism
 *.pds IN CNAME neoprism
 ;; DNS-01 for the *.pds wildcard cert (PDS handles), dynamic zone in knot.nix
 _acme-challenge.pds IN NS ns1
+c3gsm IN CNAME neoprism
+*.c3gsm IN CNAME neoprism
+;; DNS-01 for the *.c3gsm wildcard cert (Hermes staging), dynamic zone in knot.nix
+_acme-challenge.c3gsm IN NS ns1
 git IN CNAME neoprism
 knot IN CNAME neoprism
 mirror IN CNAME neoprism

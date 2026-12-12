@@ -7,6 +7,7 @@
 let
   cfg = config.lass.hermes.instances.c3gsm;
   vars = config.secrets.store;
+  staging = import ../../configs/services/c3gsm-staging/common.nix;
 
   # The c3gsm room in lass's Clank space. Everyone in it may talk to the bot.
   room = "!AesLMLTyQE7w2Y6mE4AEwaGd-xmFs2KtV7tdux6p1pg";
@@ -34,6 +35,15 @@ in
 
     # Every sender in the room is authorized.
     settings.platforms.matrix.group_allowed_chats = [ room ];
+
+    settings.agent.system_prompt = ''
+      Staging instances: https://<name>.${staging.domain} (login on
+      id.lassul.us) reaches a Caddy on this host. Route a name to a service
+      by adding `http://<name>.${staging.domain} { reverse_proxy
+      127.0.0.1:<port> }` to ${cfg.stateDir}/staging/Caddyfile; saving it
+      reloads Caddy. Test locally with `curl -H 'Host:
+      <name>.${staging.domain}' http://127.0.0.1:${toString staging.port}`.
+    '';
 
     environment = {
       MATRIX_HOMESERVER = "https://matrix.lassul.us";

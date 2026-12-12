@@ -35,6 +35,8 @@
     ./hermes-dma.nix
     # Hermes agent for the c3gsm Matrix room
     ./hermes-c3gsm.nix
+    # its staging instances (*.c3gsm.lassul.us through neoprism)
+    ../../configs/services/c3gsm-staging/host.nix
     ./backup.nix
   ];
 
