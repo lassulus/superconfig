@@ -243,19 +243,28 @@
       # stays machine-local, on top of the flake's nixpkgs instance.
       flake.droidNixConfigurations.massulus = inputs.droid-nix.lib.droidNixConfiguration {
         pkgs = self.pkgs.aarch64-linux.appendOverlays [ (import ./machines/massulus/overlay.nix) ];
-        modules = [ ./machines/massulus/droid-nix.nix ];
+        modules = [
+          ./configs/droid-nix
+          ./machines/massulus/droid-nix.nix
+        ];
         extraSpecialArgs.self = self;
       };
       # The car's CarPlay AI box, also droid-nix on aarch64.
       flake.droidNixConfigurations.snowball = inputs.droid-nix.lib.droidNixConfiguration {
         pkgs = self.pkgs.aarch64-linux;
-        modules = [ ./machines/snowball/droid-nix.nix ];
+        modules = [
+          ./configs/droid-nix
+          ./machines/snowball/droid-nix.nix
+        ];
         extraSpecialArgs.self = self;
       };
       # The AYN Thor handheld, also droid-nix on aarch64.
       flake.droidNixConfigurations.thorulus = inputs.droid-nix.lib.droidNixConfiguration {
         pkgs = self.pkgs.aarch64-linux;
-        modules = [ ./machines/thorulus/droid-nix.nix ];
+        modules = [
+          ./configs/droid-nix
+          ./machines/thorulus/droid-nix.nix
+        ];
         extraSpecialArgs.self = self;
       };
       flake.clanInternals = clan.config.clanInternals;

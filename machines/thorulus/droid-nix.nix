@@ -7,46 +7,20 @@
 # debugging on + persist.adb.tcp.port=5555, set once over adb), so
 # `adb connect localhost:5555` works after every reboot and network switch.
 {
-  lib,
   pkgs,
   self,
   ...
 }:
 {
   environment.packages = with pkgs; [
-    procps
-    curl
-    jq
-    htop
-    android-tools
     (writeShellScriptBin "update" ''
       exec droid-nix switch --flake github:lassulus/superconfig#thorulus --refresh "$@"
     '')
   ];
 
-  services.sshd.enable = true;
+  # on top of the shared keys in configs/droid-nix/ssh.nix
   services.sshd.authorizedKeys = with self.keys.ssh; [
-    barnacle.public
-    ignavia.public
-    yubi_pgp.public
-    yubi1.public
-    yubi2.public
-    solo2.public
-    phonetpm_massulus.public
     # Hermes of the c3gsm Matrix room (hermes-c3gsm on styx)
     hermes_c3gsm.public
   ];
-
-  # CI's builds, see configs/default.nix
-  nix.substituters = [ "https://cache.lassul.us" ];
-  nix.trustedPublicKeys = [
-    (lib.removeSuffix "\n" (
-      builtins.readFile (self + "/vars/per-machine/neoprism/nix-cache-signing/key.pub/value")
-    ))
-  ];
-  nix.extraOptions = ''
-    experimental-features = nix-command flakes
-  '';
-
-  time.timeZone = "Europe/Berlin";
 }

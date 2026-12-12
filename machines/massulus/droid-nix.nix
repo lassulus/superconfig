@@ -5,7 +5,6 @@
 # (.github/workflows/ci.yml). On the phone:
 #   droid-nix switch --flake github:lassulus/superconfig#massulus
 {
-  lib,
   pkgs,
   self,
   ...
@@ -18,7 +17,6 @@
     gnugrep
     gnused
     findutils
-    procps
     mpv-phone
     # unprivileged ICMP sockets work in the app, no setuid needed
     iputils
@@ -30,13 +28,10 @@
     dnsutils
     lsof
     netcat-openbsd
-    curl
     openssl
     socat
     whois
     iperf3
-    jq
-    htop
     # web pentesting
     # testssl needs awk
     gawk
@@ -44,7 +39,6 @@
     nikto
     # terminal of sway's default config, for the desktop
     foot
-    android-tools
     (writeShellApplication {
       name = "adb-up";
       runtimeInputs = [
@@ -72,17 +66,6 @@
   # "droid-nix desktop" icon
   desktop.enable = true;
 
-  services.sshd.enable = true;
-  services.sshd.authorizedKeys = with self.keys.ssh; [
-    barnacle.public
-    ignavia.public
-    yubi_pgp.public
-    yubi1.public
-    yubi2.public
-    solo2.public
-    phonetpm_massulus.public
-  ];
-
   android-integration = {
     api.enable = true;
     open.enable = true;
@@ -92,17 +75,4 @@
     wake-lock.enable = true;
     wake-unlock.enable = true;
   };
-
-  # CI's builds, see configs/default.nix
-  nix.substituters = [ "https://cache.lassul.us" ];
-  nix.trustedPublicKeys = [
-    (lib.removeSuffix "\n" (
-      builtins.readFile (self + "/vars/per-machine/neoprism/nix-cache-signing/key.pub/value")
-    ))
-  ];
-  nix.extraOptions = ''
-    experimental-features = nix-command flakes
-  '';
-
-  time.timeZone = "Europe/Berlin";
 }
