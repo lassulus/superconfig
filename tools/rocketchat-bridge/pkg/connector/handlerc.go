@@ -23,6 +23,14 @@ func (c *RocketClient) handleStreamEvent(ctx context.Context, evt rocketchat.Str
 	var err error
 	switch evt.Collection {
 	case "stream-room-messages":
+		// __my_messages__ also carries messages of public rooms the user can
+		// read but is not in; the server marks those in the second argument
+		var room struct {
+			RoomParticipant bool `json:"roomParticipant"`
+		}
+		if unmarshalArg(evt.Args, 1, &room) == nil && !room.RoomParticipant {
+			break
+		}
 		var msg rocketchat.Message
 		if err = unmarshalArg(evt.Args, 0, &msg); err == nil {
 			c.handleMessage(ctx, &msg)
