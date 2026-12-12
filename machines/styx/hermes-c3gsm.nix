@@ -35,16 +35,6 @@ in
     # Every sender in the room is authorized.
     settings.platforms.matrix.group_allowed_chats = [ room ];
 
-    # The bot reads every room message (no mention needed). Matrix has no
-    # per-room channel_prompts, and this bot only lives in one room.
-    settings.agent.system_prompt = ''
-      Every message in the c3gsm room reaches you, also those not meant for
-      you. If a message is addressed to another person or bot (starts with
-      their name or @handle, or is a reply to someone else's message), take
-      it in as context and answer with exactly [SILENT]. Answer everything
-      else.
-    '';
-
     environment = {
       MATRIX_HOMESERVER = "https://matrix.lassul.us";
       MATRIX_USER_ID = "@hermes-c3gsm:lassul.us";
@@ -52,7 +42,8 @@ in
       MATRIX_ALLOWED_USERS = "@lassulus:lassul.us";
       MATRIX_E2EE_MODE = "optional";
       MATRIX_RECOVERY_KEY_OUTPUT_FILE = "${cfg.stateDir}/.hermes/matrix-recovery-key";
-      MATRIX_REQUIRE_MENTION = "false";
+      # Only messages that mention the bot (pill or "hermes-c3gsm") reach it.
+      MATRIX_REQUIRE_MENTION = "true";
       # Answer in the room, not in a new thread per message.
       MATRIX_AUTO_THREAD = "false";
       # slopulus is in the room too and only answers lassulus; the two bots
