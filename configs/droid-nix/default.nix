@@ -7,6 +7,5 @@
     ./shell.nix
     ./ssh.nix
     ./themes.nix
-    ./time.nix
   ];
 }
