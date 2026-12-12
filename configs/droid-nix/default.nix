@@ -4,6 +4,7 @@
   imports = [
     ./nix.nix
     ./packages.nix
+    ./shell.nix
     ./ssh.nix
     ./themes.nix
     ./time.nix

@@ -6,7 +6,6 @@
 #   droid-nix switch --flake github:lassulus/superconfig#massulus
 {
   pkgs,
-  self,
   ...
 }:
 {
@@ -53,8 +52,6 @@
       exec droid-nix switch --flake github:lassulus/superconfig#massulus --refresh "$@"
     '')
   ];
-
-  user.shell = "${self.packages.${pkgs.stdenv.hostPlatform.system}.zsh}/bin/zsh";
 
   services.pipewire = {
     enable = true;
