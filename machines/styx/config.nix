@@ -33,6 +33,8 @@
     ./hermes-brockman.nix
     # Hermes agent for administrating dma.lassul.us with Domi
     ./hermes-dma.nix
+    # Hermes agent for the c3gsm Matrix room
+    ./hermes-c3gsm.nix
     ./backup.nix
   ];
 
