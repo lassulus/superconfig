@@ -304,9 +304,12 @@ pkgs.testers.runNixOSTest {
     ''
       import time
 
+      # ServerAlive: the initrd can drop its wifi before sshd-session dies,
+      # then no FIN arrives and ssh would wait for the 900 s driver timeout
       ssh = (
           "ssh -o UserKnownHostsFile=/root/known_hosts -o StrictHostKeyChecking=yes "
-          + "-o BatchMode=yes -o ConnectTimeout=10 root@${lease}"
+          + "-o BatchMode=yes -o ConnectTimeout=10 "
+          + "-o ServerAliveInterval=2 -o ServerAliveCountMax=3 root@${lease}"
       )
       ssh_booted = "ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@machine.r"
       pw = "${pw}"
