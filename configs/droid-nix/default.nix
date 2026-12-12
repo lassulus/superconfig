@@ -5,6 +5,7 @@
     ./nix.nix
     ./packages.nix
     ./ssh.nix
+    ./themes.nix
     ./time.nix
   ];
 }
