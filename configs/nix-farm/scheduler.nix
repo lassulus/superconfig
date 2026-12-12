@@ -70,7 +70,7 @@ in
   services.nix-grpc-farm-lb = {
     enable = true;
     listen = "[::]:${toString common.port}";
-    systems = [ "x86_64-linux" ];
+    inherit (common) systems;
     scheduler = config.services.nix-grpc-daemon.advertise;
     # Clients verify farm.lassul.us with the system CAs. Client certificates
     # (client.nix) are verified here and their subject is passed on to the

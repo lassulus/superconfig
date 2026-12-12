@@ -6,10 +6,11 @@
 #   its lock in niks3's database (configs/nix-cache.nix), and envoy in front
 #   of the farm, public at farm.lassul.us.
 # - builder.nix: nix-grpc-daemon with only the builder role, reached by envoy
-#   over retiolum, at the lowest CPU and IO priority. Publishes every output
-#   to cache.lassul.us through niks3. Offers the scheduler its
+#   over retiolum, on NixOS at the lowest CPU and IO priority. Publishes
+#   every output to cache.lassul.us through niks3. Offers the scheduler its
 #   nix.settings.system-features: NixOS VM tests (kvm, nixos-test) go only to
 #   builders that list them, i.e. all but those with no-vm-tests.nix.
+#   builder-darwin.nix: the same on nix-darwin.
 # - client.nix: the farm in nix.buildMachines, with a client certificate.
 # - ca.nix: the farm's private CA, node.nix: what scheduler and builders
 #   share.
@@ -25,6 +26,14 @@
   # nix-grpc-daemon of the scheduler and the builders, retiolum only
   nodePort = 50052;
   scheduler = "neoprism";
+  # what the builders build for, a worker cluster each in envoy: the first is
+  # envoy's default for requests without a system; aarch64-darwin and
+  # aarch64-linux (its nix.linux-builder) come from hephaestus
+  systems = [
+    "x86_64-linux"
+    "aarch64-linux"
+    "aarch64-darwin"
+  ];
   # where the builders publish their outputs (configs/nix-cache.nix)
   niks3Url = "https://niks3.lassul.us";
   cacheUrl = "https://cache.lassul.us";
