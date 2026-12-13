@@ -173,6 +173,7 @@
               deploy.forwardAgent = true;
             };
             acheron.tags = [ "server" ];
+            stapi.tags = [ "server" ];
           };
           instances = {
             retiolum = {
