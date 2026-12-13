@@ -15,5 +15,10 @@
   ];
   disabledModules = [ self.inputs.nix-grpc-store.nixosModules.server ];
 
-  services.nix-grpc-daemon.extraSystems = lib.mkIf config.nix.linux-builder.enable config.nix.linux-builder.systems;
+  services.nix-grpc-daemon = lib.mkIf config.nix.linux-builder.enable {
+    extraSystems = config.nix.linux-builder.systems;
+    # the VM is reached through nix-daemon's build hook, which the daemon
+    # disables by default
+    buildHook = true;
+  };
 }

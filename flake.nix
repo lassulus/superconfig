@@ -92,7 +92,8 @@
     # packages from the source tree they come with (nix/packages), so the
     # source has to be there at evaluation time, without import from
     # derivation (CI evaluates without IFD).
-    nix-grpc-store.url = "github:Mic92/nix-grpc-store";
+    # https://github.com/Mic92/nix-grpc-store/pull/544; back to Mic92 once merged
+    nix-grpc-store.url = "github:lassulus/nix-grpc-store/darwin-build-hook";
     nix-grpc-store.inputs.nixpkgs.follows = "nixpkgs";
     nix-grpc-store.inputs.niks3.follows = "niks3";
 

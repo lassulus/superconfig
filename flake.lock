@@ -454,15 +454,16 @@
         ]
       },
       "locked": {
-        "lastModified": 1796678253,
-        "narHash": "sha256-+Z3P5OnAMqWGXw64pOArpEm3PiU5ywcOgprcVWNfzVE=",
-        "owner": "Mic92",
+        "lastModified": 1797176476,
+        "narHash": "sha256-L0tw3C4IoT0sQ05MhnydkJy2LLhOCM6CSlRe54N0snk=",
+        "owner": "lassulus",
         "repo": "nix-grpc-store",
-        "rev": "266a14c824a677f9e6abd9abcf7ffdb043152792",
+        "rev": "108046510b2bcdec32fb2add7a8b3a874a7c03c4",
         "type": "github"
       },
       "original": {
-        "owner": "Mic92",
+        "owner": "lassulus",
+        "ref": "darwin-build-hook",
         "repo": "nix-grpc-store",
         "type": "github"
       }
