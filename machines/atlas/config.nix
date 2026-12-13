@@ -30,6 +30,9 @@
 
   lass.workspace-manager.enable = true;
 
+  # run in an Xbox Series game dump folder (the RX 6800 XT is RDNA 2)
+  environment.systemPackages = [ self.packages.${pkgs.stdenv.hostPlatform.system}.victory-xmem ];
+
   nix.settings.trusted-users = [
     "root"
     "lass"
