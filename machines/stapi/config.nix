@@ -9,6 +9,7 @@
     ../../configs
     ../../configs/retiolum.nix
     ../../configs/rtl-sdr.nix
+    ./sdr-sweep.nix
   ];
 
   system.stateVersion = "26.05";
