@@ -112,9 +112,13 @@
         ratio=$(echo "$info" | grep "Ratio:" | awk '{print $2}')
         percent=$(echo "$info" | grep "Percent Done:" | awk '{print $3}' | tr -d '%')
         state=$(echo "$info" | grep "State:" | cut -d: -f2- | xargs)
+        name=$(echo "$info" | grep "Name:" | cut -d: -f2- | xargs)
 
         # skip if not 100% complete
         [ "$percent" != "100" ] && continue
+
+        # torrents labelled "keep" (web UI: right-click > Edit Labels) stay
+        echo "$info" | grep "Labels:" | grep -qw keep && continue
 
         # check if ratio reached
         ratio_reached=false
@@ -136,10 +140,10 @@
 
         # remove if ratio reached OR older than max age
         if [ "$ratio_reached" = "true" ]; then
-          echo "Removing torrent $id (ratio: $ratio >= $MIN_RATIO)"
+          echo "Removing torrent $id $name (ratio: $ratio >= $MIN_RATIO)"
           transmission-remote "$TRANSMISSION_HOST" -t "$id" --remove-and-delete
         elif [ "$age_days" -ge "$MAX_AGE_DAYS" ]; then
-          echo "Removing torrent $id (age: $age_days days >= $MAX_AGE_DAYS)"
+          echo "Removing torrent $id $name (age: $age_days days >= $MAX_AGE_DAYS)"
           transmission-remote "$TRANSMISSION_HOST" -t "$id" --remove-and-delete
         fi
       done
