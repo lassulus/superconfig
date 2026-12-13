@@ -65,6 +65,9 @@
       # limit concurrent seeding to reduce resource usage
       seed-queue-enabled = true;
       seed-queue-size = 20;
+      # the default of 5 let dead torrents (no seeders, not yet stalled)
+      # hold every slot while ones with seeders sat queued
+      download-queue-size = 50;
     };
   };
 
