@@ -18,7 +18,7 @@ let
   # Chat ID of the Telegram group with lass and Domi. The bot ignores every
   # other group.
   allowedChats = [
-    "-5584216578" # group "dma.lassul.us"
+    "-1005818367310" # supergroup "dma.lassul.us" (with topics)
   ];
 in
 {
