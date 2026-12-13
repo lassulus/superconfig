@@ -64,6 +64,14 @@ in
       [SILENT]. Answer everything else.
     '');
 
+    # WordPress of beesmooth.ch (MCP Adapter plugin). Hermes fills in
+    # ${BEESMOOTH_WP_AUTH} from its .env when it loads the server.
+    settings.mcp_servers.beesmooth = {
+      url = "https://beesmooth.ch/wp-json/mcp/mcp-adapter-default-server";
+      headers.Authorization = "\${BEESMOOTH_WP_AUTH}";
+      timeout = 120;
+    };
+
     environment = {
       TELEGRAM_REQUIRE_MENTION = "false";
       # Platform-wide sender allowlist (DMs and groups). Deliberately no
@@ -80,6 +88,7 @@ in
     environmentFiles = [
       vars.hermes-dma-telegram.files."telegram.env".path
       vars.hermes-brockman-model.files.env.path
+      vars.hermes-dma-beesmooth.files.env.path
     ];
   };
 
@@ -107,6 +116,23 @@ in
     '';
     # sqlite needs the WAL/shm files next to each database
     readWritePaths = [ cfg.stateDir ];
+  };
+
+  secrets.store.hermes-dma-beesmooth = {
+    prompts.authorization.description = "Authorization header for the beesmooth.ch WordPress MCP server, e.g. \"Basic <base64 of user:application password>\"";
+    files.env = { };
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "hermes-dma-beesmooth";
+          runtimeInputs = [ pkgs.coreutils ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            echo "BEESMOOTH_WP_AUTH=\"$(cat "$prompts"/authorization)\"" > "$out/env"
+          '';
+        }
+      );
   };
 
   # The bot token is stored once as a file, as the prompt was persisted.
