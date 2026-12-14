@@ -1,5 +1,5 @@
-# Every 3 hours, while nobody listens in OpenWebRX+, stop it, sweep
-# 24-1766 MHz with rtl_power and render a heatmap, then start it again.
+# Every 3 hours, while no client is connected to rtl-spyserver, stop it,
+# sweep 24-1766 MHz with rtl_power and render a heatmap, then start it again.
 # Heatmaps and CSVs of the last 14 days are served on retiolum, with
 # latest.png and latest.json pointing at the newest sweep.
 {
@@ -20,16 +20,13 @@ let
     flakeIgnore = [ "E501" ];
   } ./sdr-sweep.py;
 
-  # exits 1 (skips the sweep) while OpenWebRX+ has users or does not answer
+  # exits 1 (skips the sweep) while rtl-spyserver has clients or is not running
   idle = pkgs.writeShellApplication {
     name = "sdr-sweep-idle";
-    runtimeInputs = [
-      pkgs.curl
-      pkgs.jq
-    ];
+    runtimeInputs = [ pkgs.iproute2 ];
     text = ''
-      users=$(curl -sf --max-time 10 http://127.0.0.1:${toString config.lass.servicePorts.openwebrx}/metrics.json | jq -e .openwebrx.users)
-      [ "$users" -eq 0 ]
+      ${systemctl} is-active --quiet rtl-spyserver.service
+      [ -z "$(ss -Htn state established '( sport = :${toString config.lass.servicePorts.rtl-spyserver} )')" ]
     '';
   };
 
@@ -60,10 +57,10 @@ let
     '';
   };
 
-  # starts OpenWebRX+ again after every sweep, also a failed or timed out one,
-  # but not after a skip, so a stopped OpenWebRX+ stays stopped
+  # starts rtl-spyserver again after every sweep, also a failed or timed out
+  # one, but not after a skip, so a stopped rtl-spyserver stays stopped
   restart = pkgs.writeShellScript "sdr-sweep-restart" ''
-    [ "$SERVICE_RESULT" = exec-condition ] || ${systemctl} start openwebrx.service
+    [ "$SERVICE_RESULT" = exec-condition ] || ${systemctl} start rtl-spyserver.service
   '';
 in
 {
@@ -87,7 +84,7 @@ in
     WorkingDirectory = stateDir;
     SupplementaryGroups = [ "plugdev" ];
     ExecCondition = lib.getExe idle;
-    ExecStartPre = "+${systemctl} stop openwebrx.service";
+    ExecStartPre = "+${systemctl} stop rtl-spyserver.service";
     ExecStart = lib.getExe sweep;
     ExecStopPost = "+${restart}";
     TimeoutStartSec = "10min";

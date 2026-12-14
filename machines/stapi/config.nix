@@ -1,5 +1,6 @@
 {
   config,
+  lib,
   pkgs,
   self,
   ...
@@ -21,14 +22,24 @@
   # 2.4 GHz -72 dBm without loss
   networking.wireless.iwd.settings.Rank.BandModifier5GHz = 0.0;
 
-  # OpenWebRX+ web SDR for the RTL-SDR stick, settings and users in its state directory
-  services.openwebrx.enable = true;
-  services.openwebrx.package = self.packages.${pkgs.stdenv.hostPlatform.system}.openwebrx-plus;
-  # the rtl-sdr udev rules give the stick to plugdev
-  systemd.services.openwebrx.serviceConfig.SupplementaryGroups = [ "plugdev" ];
-  # openwebrx's built-in port
-  lass.ports."8073" = "openwebrx";
-  networking.firewall.interfaces.retiolum.allowedTCPPorts = [ config.lass.servicePorts.openwebrx ];
-  # DynamicUser keeps StateDirectory under /var/lib/private
-  lass.backup.state.openwebrx.folders = [ "/var/lib/private/openwebrx" ];
+  # SpyServer for SDR++ and other SpyServer clients (tools/rtl-spyserver):
+  # several clients at once, each tuned on its own; the stick is open only
+  # while a client is connected, sdr-sweep.nix stops it for the sweep
+  lass.ports."5555" = "rtl-spyserver";
+  networking.firewall.interfaces.retiolum.allowedTCPPorts = [
+    config.lass.servicePorts.rtl-spyserver
+  ];
+  systemd.services.rtl-spyserver = {
+    wantedBy = [ "multi-user.target" ];
+    after = [ "network.target" ];
+    serviceConfig = {
+      ExecStart = "${
+        lib.getExe self.packages.${pkgs.stdenv.hostPlatform.system}.rtl-spyserver
+      } --listen [::]:${toString config.lass.servicePorts.rtl-spyserver}";
+      DynamicUser = true;
+      # the rtl-sdr udev rules give the stick to plugdev
+      SupplementaryGroups = [ "plugdev" ];
+      Restart = "on-failure";
+    };
+  };
 }
