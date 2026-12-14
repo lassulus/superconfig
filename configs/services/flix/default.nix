@@ -112,7 +112,7 @@
         ratio=$(echo "$info" | grep "Ratio:" | awk '{print $2}')
         percent=$(echo "$info" | grep "Percent Done:" | awk '{print $3}' | tr -d '%')
         state=$(echo "$info" | grep "State:" | cut -d: -f2- | xargs)
-        name=$(echo "$info" | grep "Name:" | cut -d: -f2- | xargs)
+        name=$(echo "$info" | grep "Name:" | cut -d: -f2- | sed 's/^ *//')
 
         # skip if not 100% complete
         [ "$percent" != "100" ] && continue
