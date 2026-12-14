@@ -33,9 +33,10 @@ let
     '';
   };
 
-  # 692 hops of 2.8 MHz with 87.4 kHz bins; -c 10% drops the hop edges, where
-  # the filter rolls off (20% overflows rtl_power's int bandwidth for this
-  # range); 2 minutes of 20 s intervals give 6 rows
+  # 2.8 MHz hops with 87.4 kHz bins; -c 40% drops the hop edges, where the
+  # filter rolls off (with 10% every hop still showed as a 6 dB arch). Two
+  # halves, because rtl_power overflows an int when the range / (1 - crop)
+  # exceeds 2^31 Hz; 1 minute of 10 s intervals each gives 6 rows
   sweep = pkgs.writeShellApplication {
     name = "sdr-sweep";
     runtimeInputs = [
@@ -47,7 +48,9 @@ let
     text = ''
       now=$(date -u +%s)
       ts=$(date -u -d "@$now" +%Y%m%dT%H%M%SZ)
-      rtl_power -f 24M:1766M:100k -c 10% -i 20 -e 2m "$ts.csv"
+      for range in 24M:895M 895M:1766M; do
+        rtl_power -f "$range:100k" -c 40% -i 10 -e 1m - >> "$ts.csv"
+      done
       sdr-sweep-render "$ts.csv" "$ts.png" "sweep $(date -u -d "@$now" '+%Y-%m-%d %H:%M UTC')"
       ln -sfn "$ts.png" latest.png.tmp
       mv -T latest.png.tmp latest.png
