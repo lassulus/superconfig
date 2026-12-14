@@ -10,8 +10,8 @@ let
   src = fetchFromGitHub {
     owner = "Mic92";
     repo = "tincr";
-    rev = "820df31b3058b2803a292a2ddc3651794d1e0158";
-    hash = "sha256-Dl9LEnONSB7zJcCvbL+fxLvnJxKsimMBINEsTofAUCc=";
+    rev = "c08f197b4f0790857101214309c98bc7b2744f2d";
+    hash = "sha256-2nRtvemVLuwHYPLEko6ESuCdzqBLFgHk4ElJQpZtCEk=";
   };
 
   # Reads the pinned source at eval time (a locked fetch, no IFD). Skipped
@@ -68,7 +68,7 @@ lib.throwIf (srcHas "crates/tincd/src/udp_path.rs" "fn release_unanswered_seen("
   rustPlatform.buildRustPackage
   {
     pname = "tincr";
-    version = "0-unstable-2026-12-07";
+    version = "0-unstable-2026-12-13";
 
     inherit src;
 
@@ -82,7 +82,7 @@ lib.throwIf (srcHas "crates/tincd/src/udp_path.rs" "fn release_unanswered_seen("
       ./rekey-keep-old-tx.patch
     ];
 
-    cargoHash = "sha256-328xquESqf/HKOgXqa6Yhd02+BWEzaMFJZbwVYEs/pc=";
+    cargoHash = "sha256-W7NDwBlWl+IiQhew/9W5sS938OSRW4Wli+LkASNZaqk=";
 
     # Just the deployable bin crates; --workspace would pull tinc-ffi's cc.
     cargoBuildFlags = [
