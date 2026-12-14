@@ -60,13 +60,13 @@
 # Wine needs one.
 stdenv.mkDerivation (finalAttrs: {
   pname = "victory-xmem";
-  version = "0-unstable-2026-12-13";
+  version = "xmemlauncher-latest-unstable-2026-12-13";
 
   src = fetchFromGitHub {
     owner = "lobomfz";
     repo = "VIctory-xmem";
-    rev = "508e6954dbc1f46649936d6616ea09ac901de05e";
-    hash = "sha256-+H2FvFFVjwWPHipg1oQdtYlhwjrlE649ifdPho8Vu68=";
+    rev = "267a2c308d8af50cf726f8e0c07aa737beaf7df1";
+    hash = "sha256-aDDLJTQy3IsLNMmiK8yb3QIFw5LCFfrP99mJPZhxCII=";
   };
 
   cargoDeps = rustPlatform.fetchCargoVendor {
