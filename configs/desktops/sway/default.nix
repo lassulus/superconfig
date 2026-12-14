@@ -573,6 +573,15 @@ in
     exec_always pkill kanshi; exec ${pkgs.kanshi}/bin/kanshi
 
 
+    # sway-session.target lives only as long as this sway: the subscription
+    # ends when sway exits, crashes or is killed (not on reload). Otherwise
+    # the target stays active, the next sway's start of it is a no-op, and
+    # workspace-manager & co. keep the dead sway's SWAYSOCK.
+    exec ${pkgs.writers.writeDash "sway-session-end" ''
+      ${lib.getExe' pkgs.sway "swaymsg"} -t subscribe '["shutdown"]' >/dev/null 2>&1
+      systemctl --user stop sway-session.target
+    ''}
+
     # theme and env specific stuff
     exec_always ${pkgs.writers.writeDash "dbus-sway-environment" ''
       set -efux
