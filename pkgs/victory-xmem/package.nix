@@ -142,13 +142,21 @@ stdenv.mkDerivation (finalAttrs: {
       set -- $wrapper
       # with a 32-bit FreeType for Proton's 32-bit Wine, and SDL2, which
       # steam-run lack: Proton's winebus finds gamepads through SDL (run.sh
-      # sets SDL_JOYSTICK_DISABLE_UDEV=1 for it); without it no pad is seen
+      # sets SDL_JOYSTICK_DISABLE_UDEV=1 for it); without it no pad is seen.
+      # nixpkgs' SDL2 is sdl2-compat, which loads the SDL3 in its RUNPATH;
+      # that one without Wayland, whose libxkbcommon Proton's older one
+      # (LD_LIBRARY_PATH) shadows: SDL3 failed to load and winebus exited.
       makeWrapper ${
         lib.getExe
           (steam.override {
             extraLibraries = pkgs: [
               pkgs.freetype
-              pkgs.SDL2
+              (pkgs.SDL2.override {
+                sdl3 = pkgs.sdl3.override {
+                  waylandSupport = false;
+                  libdecorSupport = false;
+                };
+              })
             ];
           }).run-free
       } $1 --add-flags $2 \
