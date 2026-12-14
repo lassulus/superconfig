@@ -1,0 +1,10 @@
+[package]
+name = "rtl-spyserver"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "SpyServer protocol server for RTL-SDR sticks with independent client slices"
+
+[profile.release]
+lto = true
+codegen-units = 1
