@@ -84,7 +84,7 @@ else:
     ips = list(fileinput.input())
 if len(ips) > 5:
     output.append('weather report.')
-    for ip in fileinput.input():
+    for ip in ips:
         if "80.147.140.51" in ip:
             output.append(
                 'Weather report for c-base.'
