@@ -140,9 +140,17 @@ stdenv.mkDerivation (finalAttrs: {
     mv $share/run.sh $share/.run.sh-wrapped
     for wrapper in "$share/run.sh $share/.run.sh-wrapped" "$out/bin/victory-xmem $share/victory-xmem.sh"; do
       set -- $wrapper
-      # with a 32-bit FreeType for Proton's 32-bit Wine, which steam-run lacks
+      # with a 32-bit FreeType for Proton's 32-bit Wine, and SDL2, which
+      # steam-run lack: Proton's winebus finds gamepads through SDL (run.sh
+      # sets SDL_JOYSTICK_DISABLE_UDEV=1 for it); without it no pad is seen
       makeWrapper ${
-        lib.getExe (steam.override { extraLibraries = pkgs: [ pkgs.freetype ]; }).run-free
+        lib.getExe
+          (steam.override {
+            extraLibraries = pkgs: [
+              pkgs.freetype
+              pkgs.SDL2
+            ];
+          }).run-free
       } $1 --add-flags $2 \
         --set PROTON ${proton-ge-bin.steamcompattool} \
         --prefix PATH : ${
