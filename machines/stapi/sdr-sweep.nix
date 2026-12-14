@@ -1,7 +1,7 @@
 # Every 3 hours, while no client is connected to rtl-spyserver, stop it,
-# sweep 24-1766 MHz with rtl_power and render a heatmap, then start it again.
-# Heatmaps and CSVs of the last 14 days are served on retiolum, with
-# latest.png and latest.json pointing at the newest sweep.
+# sweep 24-1766 MHz with rtl_power and compare it with the sweeps before
+# (sdr-sweep-check.py), then start it again. CSVs and check results of the
+# last 14 days are served on retiolum, latest.json is the newest result.
 {
   config,
   lib,
@@ -12,13 +12,10 @@ let
   systemctl = "${config.systemd.package}/bin/systemctl";
   stateDir = "/var/lib/sdr-sweep";
 
-  render = pkgs.writers.writePython3Bin "sdr-sweep-render" {
-    libraries = [
-      pkgs.python3Packages.numpy
-      pkgs.python3Packages.pillow
-    ];
+  check = pkgs.writers.writePython3Bin "sdr-sweep-check" {
+    libraries = [ pkgs.python3Packages.numpy ];
     flakeIgnore = [ "E501" ];
-  } ./sdr-sweep.py;
+  } ./sdr-sweep-check.py;
 
   # exits 1 (skips the sweep) while rtl-spyserver has clients or is not running
   idle = pkgs.writeShellApplication {
@@ -40,20 +37,17 @@ let
       pkgs.rtl-sdr-blog
       pkgs.coreutils
       pkgs.findutils
-      render
+      check
     ];
     text = ''
-      now=$(date -u +%s)
-      ts=$(date -u -d "@$now" +%Y%m%dT%H%M%SZ)
+      ts=$(date -u +%Y%m%dT%H%M%SZ)
       for range in 24M:895M 895M:1766M; do
         rtl_power -f "$range:100k" -c 40% -i 10 -e 1m - >> "$ts.csv"
       done
-      sdr-sweep-render "$ts.csv" "$ts.png" "sweep $(date -u -d "@$now" '+%Y-%m-%d %H:%M UTC')"
-      ln -sfn "$ts.png" latest.png.tmp
-      mv -T latest.png.tmp latest.png
-      printf '{"time":"%s","png":"%s.png","csv":"%s.csv"}\n' "$ts" "$ts" "$ts" > latest.json.tmp
-      mv latest.json.tmp latest.json
-      find . -maxdepth 1 \( -name '*Z.png' -o -name '*Z.csv' \) -mtime +13 -delete
+      sdr-sweep-check "$ts.csv"
+      ln -sfn "$ts.json" latest.json.tmp
+      mv -T latest.json.tmp latest.json
+      find . -maxdepth 1 \( -name '*Z.csv' -o -name '*Z.npy' -o -name '*Z.json' \) -mtime +13 -delete
     '';
   };
 
