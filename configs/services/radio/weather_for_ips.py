@@ -87,8 +87,8 @@ if len(ips) > 5:
     for ip in ips:
         if "80.147.140.51" in ip:
             output.append(
-                'Weather report for c-base.'
-                'temperature of -270 degrees, '
+                'Weather report for c-base. '
+                'Temperature of -270 degrees.'
             )
         else:
             try:
