@@ -59,10 +59,14 @@ rustPlatform.buildRustPackage {
     }
   }";
 
-  # the simulations run whole swarms in real time
+  # the simulations run whole swarms in real time; the sim link test gives
+  # delivery a 30 ms real-time window, which a loaded builder misses (failed
+  # once on the aarch64 builder with "left: [] right: [\"b\"]")
   checkFlags = [
     "--skip"
     "simtest"
+    "--skip"
+    "transport::sim::tests::a_link_overrides_the_default_in_one_direction"
   ];
 
   # All tests are unit tests in the lib; the bins have none and the only doc
