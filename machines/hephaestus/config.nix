@@ -41,8 +41,8 @@
   # aarch64-linux: a NixOS VM (QEMU with HVF) that the nix-daemon hands those
   # builds to. Not barnacle's nix-rosetta-builder: it always offers
   # x86_64-linux too, which the farm's x86 builders cover. Of the 16 GB and 8
-  # cores, 6 GiB and 4 cores go to the VM, 10 GiB stay with macOS and the
-  # darwin builds. Disk: 80 GiB at most (qcow2, grows on use) of 191 GiB free.
+  # cores, 8 GiB and 4 cores go to the VM, 8 GiB stay with macOS and the
+  # darwin builds (6 GiB ran out compiling continuum's lib and its tests). Disk: 80 GiB at most (qcow2, grows on use) of 191 GiB free.
   # The guest's NixOS is nixpkgs' darwin.linux-builder unchanged (these are
   # QEMU settings), so it is substituted from cache.nixos.org.
   nix.linux-builder = {
@@ -54,7 +54,7 @@
     ];
     config.virtualisation = {
       cores = 4;
-      darwin-builder.memorySize = 6 * 1024;
+      darwin-builder.memorySize = 8 * 1024;
       darwin-builder.diskSize = 80 * 1024;
     };
   };
