@@ -44,32 +44,37 @@ let
       threshold = 30;
     };
     calendars = [ "https://c-base.org/calendar/exported/c-base-events.ics" ];
-    # label: on the face's ring, name: in GarminHomeAssistant's menu
+    # The gg23 lights of the face, the lights app (tools/garmin-face/lights)
+    # and GarminHomeAssistant's menu. `entities` switches several as one
+    # light: on if any is on, a toggle turns all off or all on.
     lights = [
       {
         entity = "light.l_essen";
-        label = "Kü";
         name = "Küche";
       }
       {
         entity = "light.l_wohn";
-        label = "Wo";
         name = "Wohnzimmer";
       }
       {
         entity = "light.l_bett";
-        label = "Be";
         name = "Schlafzimmer";
       }
       {
         entity = "light.l_flur";
-        label = "Fl";
         name = "Flur";
       }
       {
         entity = "light.l_nass";
-        label = "Ba";
         name = "Bad";
+      }
+      # Aqara T1M, white and RGB channel, no area in HA
+      {
+        entities = [
+          "light.l_wohn_big_white"
+          "light.l_wohn_big_rgb"
+        ];
+        name = "Deckenlicht";
       }
     ];
   };

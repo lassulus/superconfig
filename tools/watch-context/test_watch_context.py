@@ -27,13 +27,25 @@ CONFIG = {
     "boiler": {"grafana": GRAFANA, "datasource": "JMFvYRcnk", "query": "from(bucket: ...)", "threshold": 30},
     "calendars": [ICS_URL],
     "lights": [
-        {"entity": "light.l_essen", "label": "Kü", "name": "Küche"},
-        {"entity": "light.l_wohn", "label": "Wo", "name": "Wohnzimmer"},
-        {"entity": "light.l_bett", "label": "Be", "name": "Schlafzimmer"},
-        {"entity": "light.l_flur", "label": "Fl", "name": "Flur"},
-        {"entity": "light.l_nass", "label": "Ba", "name": "Bad"},
+        {"entity": "light.l_essen", "name": "Küche"},
+        {"entity": "light.l_wohn", "name": "Wohnzimmer"},
+        {"entity": "light.l_bett", "name": "Schlafzimmer"},
+        {"entity": "light.l_flur", "name": "Flur"},
+        {"entity": "light.l_nass", "name": "Bad"},
+        {"entities": ["light.l_wohn_big_white", "light.l_wohn_big_rgb"], "name": "Deckenlicht"},
     ],
 }
+
+
+# the lights of fixtures/hass-states.json
+LIGHTS = [
+    ["Küche", 1],
+    ["Wohnzimmer", 0],
+    ["Schlafzimmer", None],
+    ["Flur", 1],
+    ["Bad", 0],
+    ["Deckenlicht", 0],
+]
 
 
 def at(*args):
@@ -49,6 +61,8 @@ class Upstreams:
         self.grafana = vorlauf_response or (FIXTURES / "grafana-vorlauf.json").read_bytes()
         self.ics = (FIXTURES / "c-base-events.ics").read_bytes()
         self.down = set()
+        self.services = []
+        self.late = set()
         self.calls = []
 
     def fetch(self, url, headers=None, body=None):
@@ -63,6 +77,22 @@ class Upstreams:
             query = json.loads(body)["queries"][0]
             assert query["datasource"]["uid"] == "JMFvYRcnk"
             return self.grafana
+        if url.startswith(f"{HASS}/api/services/light/"):
+            # HA switches and answers the states that changed; a bulb in
+            # `late` reports after the answer
+            assert headers["Authorization"] == "Bearer hass-token"
+            assert headers["Content-Type"] == "application/json"
+            service = url.rsplit("/", 1)[1]
+            entities = json.loads(body)["entity_id"]
+            self.services.append((service, entities))
+            changed = []
+            for e in entities:
+                old = self.states[e]["state"]
+                new = {"turn_on": "on", "turn_off": "off", "toggle": {"on": "off", "off": "on"}.get(old, old)}[service]
+                self.states[e]["state"] = new
+                if new != old and e not in self.late:
+                    changed.append(self.states[e])
+            return json.dumps(changed).encode()
         if url == ICS_URL:
             return self.ics
         raise AssertionError(url)
@@ -94,7 +124,7 @@ class ModeTest(unittest.TestCase):
             {
                 "mode": "gg23",
                 # l_bett is unavailable: unknown, not off
-                "lights": [["Kü", 1], ["Wo", 0], ["Be", None], ["Fl", 1], ["Ba", 0]],
+                "lights": LIGHTS,
                 "ts": int(now),
             },
         )
@@ -210,6 +240,58 @@ class UpstreamTest(unittest.TestCase):
         self.assertEqual(upstreams.calls.count(ICS_URL), 2)
 
 
+class ToggleTest(unittest.TestCase):
+    def test_single(self):
+        upstreams = Upstreams("home")
+        ctx = context(upstreams, at(2026, 12, 15, 20, 0))
+        reply = ctx.toggle(0)
+        self.assertEqual(upstreams.services, [("toggle", ["light.l_essen"])])
+        self.assertEqual(reply["lights"][0], ["Küche", 0])
+        # /context sees the new state at once, not the cached one
+        self.assertEqual(ctx.get()["lights"][0], ["Küche", 0])
+
+    def test_single_reads_current_state(self):
+        # the cached state is old: the toggle decides on the fresh one
+        upstreams = Upstreams("home")
+        ctx = context(upstreams, at(2026, 12, 15, 20, 0))
+        ctx.get()
+        upstreams.states["light.l_essen"]["state"] = "off"
+        self.assertEqual(ctx.toggle(0)["lights"][0], ["Küche", 1])
+
+    def test_group_all_off_turns_on(self):
+        upstreams = Upstreams("home")
+        reply = context(upstreams, at(2026, 12, 15, 20, 0)).toggle(5)
+        self.assertEqual(upstreams.services, [("turn_on", ["light.l_wohn_big_white", "light.l_wohn_big_rgb"])])
+        self.assertEqual(reply["lights"][5], ["Deckenlicht", 1])
+
+    def test_group_any_on_turns_off(self):
+        upstreams = Upstreams("home")
+        upstreams.states["light.l_wohn_big_rgb"]["state"] = "on"
+        ctx = context(upstreams, at(2026, 12, 15, 20, 0))
+        self.assertEqual(ctx.get()["lights"][5], ["Deckenlicht", 1])
+        reply = ctx.toggle(5)
+        self.assertEqual(upstreams.services, [("turn_off", ["light.l_wohn_big_white", "light.l_wohn_big_rgb"])])
+        self.assertEqual(reply["lights"][5], ["Deckenlicht", 0])
+        self.assertEqual(upstreams.states["light.l_wohn_big_white"]["state"], "off")
+
+    def test_late_state_is_the_expected_one(self):
+        upstreams = Upstreams("home")
+        upstreams.late = {"light.l_wohn_big_rgb", "light.l_wohn_big_white"}
+        reply = context(upstreams, at(2026, 12, 15, 20, 0)).toggle(5)
+        self.assertEqual(reply["lights"][5], ["Deckenlicht", 1])
+
+    def test_unknown_index(self):
+        with self.assertRaises(IndexError):
+            context(Upstreams("home"), at(2026, 12, 15, 20, 0)).toggle(6)
+
+    def test_hass_down(self):
+        upstreams = Upstreams("home")
+        upstreams.down.add("hass.test:8123")
+        with self.assertRaises(watch_context.HassError):
+            context(upstreams, at(2026, 12, 15, 20, 0)).toggle(0)
+        self.assertEqual(upstreams.services, [])
+
+
 class HttpTest(unittest.TestCase):
     def setUp(self):
         self.upstreams = Upstreams("home")
@@ -222,8 +304,8 @@ class HttpTest(unittest.TestCase):
         self.server.shutdown()
         self.server.server_close()
 
-    def get(self, path, headers):
-        request = urllib.request.Request(self.base + path, headers=headers)
+    def get(self, path, headers, body=None):
+        request = urllib.request.Request(self.base + path, data=body, headers=headers)
         try:
             with urllib.request.urlopen(request) as response:
                 return response.status, json.loads(response.read())
@@ -242,6 +324,8 @@ class HttpTest(unittest.TestCase):
             with self.subTest(headers=headers):
                 self.assertEqual(self.get("/context", headers), (401, {"error": "unauthorized"}))
                 self.assertEqual(self.get("/menu", headers)[0], 401)
+                self.assertEqual(self.get("/lights", headers)[0], 401)
+                self.assertEqual(self.get("/toggle", headers, b'{"light": 0}')[0], 401)
         self.assertEqual(self.upstreams.calls, [])
 
     def test_context(self):
@@ -253,7 +337,37 @@ class HttpTest(unittest.TestCase):
         status, body = self.get("/menu", {"X-Watch-Token": "watch-token"})
         self.assertEqual(status, 200)
         self.assertEqual(body["items"][0], {"entity": "light.l_essen", "name": "Küche", "type": "toggle"})
-        self.assertEqual(len(body["items"]), 5)
+        self.assertEqual(
+            body["items"][5:],
+            [
+                {"entity": "light.l_wohn_big_white", "name": "Deckenlicht 1", "type": "toggle"},
+                {"entity": "light.l_wohn_big_rgb", "name": "Deckenlicht 2", "type": "toggle"},
+            ],
+        )
+
+    def test_lights_in_any_mode(self):
+        self.upstreams.states["person.lass"]["state"] = "not_home"
+        status, body = self.get("/lights", {"Authorization": "Bearer watch-token"})
+        self.assertEqual((status, body["lights"]), (200, LIGHTS))
+
+    def test_toggle(self):
+        auth = {"Authorization": "Bearer watch-token"}
+        json_body = {**auth, "Content-Type": "application/json"}
+        status, body = self.get("/toggle", json_body, b'{"light": 5}')
+        self.assertEqual((status, body["lights"][5]), (200, ["Deckenlicht", 1]))
+        # the query parameter does the same
+        status, body = self.get("/toggle?light=5", auth, b"")
+        self.assertEqual((status, body["lights"][5]), (200, ["Deckenlicht", 0]))
+        for request in [b'{"light": 6}', b'{"light": -1}', b'{"light": true}', b'{"lamp": 0}', b"light=0", b"[0]"]:
+            with self.subTest(request=request):
+                self.assertEqual(self.get("/toggle", json_body, request), (400, {"error": "no such light"}))
+        self.assertEqual(self.get("/toggle?light=x", auth, b"")[0], 400)
+        self.assertEqual(len(self.upstreams.services), 2)
+
+    def test_toggle_hass_down(self):
+        self.upstreams.down.add("hass.test:8123")
+        status, body = self.get("/toggle", {"Authorization": "Bearer watch-token"}, b'{"light": 0}')
+        self.assertEqual((status, body), (502, {"error": "hass"}))
 
     def test_unknown_path(self):
         self.assertEqual(self.get("/", {"Authorization": "Bearer watch-token"})[0], 404)

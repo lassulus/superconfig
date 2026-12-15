@@ -70,5 +70,23 @@
     "last_reported": "2026-12-15T07:00:00.000000+00:00",
     "last_updated": "2026-12-15T07:00:00.000000+00:00",
     "context": { "id": "01KCJ7Z0Q4E4G8V1W3X5Y7Z9A6", "parent_id": null, "user_id": null }
+  },
+  {
+    "entity_id": "light.l_wohn_big_white",
+    "state": "off",
+    "attributes": { "supported_color_modes": ["color_temp"], "friendly_name": "l_wohn_big_white", "supported_features": 44 },
+    "last_changed": "2026-12-15T22:00:00.000000+00:00",
+    "last_reported": "2026-12-15T22:00:00.000000+00:00",
+    "last_updated": "2026-12-15T22:00:00.000000+00:00",
+    "context": { "id": "01KCJ7Z0Q4E4G8V1W3X5Y7Z9A7", "parent_id": null, "user_id": null }
+  },
+  {
+    "entity_id": "light.l_wohn_big_rgb",
+    "state": "off",
+    "attributes": { "supported_color_modes": ["xy"], "friendly_name": "l_wohn_big_rgb", "supported_features": 44 },
+    "last_changed": "2026-12-15T22:00:00.000000+00:00",
+    "last_reported": "2026-12-15T22:00:00.000000+00:00",
+    "last_updated": "2026-12-15T22:00:00.000000+00:00",
+    "context": { "id": "01KCJ7Z0Q4E4G8V1W3X5Y7Z9A8", "parent_id": null, "user_id": null }
   }
 ]

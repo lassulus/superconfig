@@ -1,9 +1,11 @@
 """Serve the context of lass's Garmin watch face (tools/garmin-face) as one small JSON.
 
 GET /context: where lass is (Home Assistant's person state, mapped to a mode by
-the config) and what the face's ring shows there. GET /menu: the
-GarminHomeAssistant menu of the configured lights. Both need the watch token,
-as `Authorization: Bearer <token>` (the face) or `X-Watch-Token: <token>`
+the config) and what the face's ring shows there. GET /lights: the gg23 lights,
+POST /toggle (`{"light": <index>}` or `?light=<index>`): switch one of them, for
+the lights app (tools/garmin-face/lights). GET /menu: the GarminHomeAssistant
+menu of the configured lights. All need the watch token, as
+`Authorization: Bearer <token>` (face, lights app) or `X-Watch-Token: <token>`
 (GarminHomeAssistant sends that as its custom header with every request).
 """
 
@@ -15,6 +17,7 @@ import socket
 import sys
 import threading
 import time
+import urllib.parse
 import urllib.request
 import zoneinfo
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -59,6 +62,15 @@ class Upstream:
         return self.value
 
 
+def light_entities(light):
+    """A light is one entity or several switched together (`entities`)."""
+    return light.get("entities") or [light["entity"]]
+
+
+class HassError(Exception):
+    pass
+
+
 class Context:
     def __init__(self, config, hass_token, fetch=http_fetch, clock=time.time):
         self.config, self.fetch, self.clock = config, fetch, clock
@@ -66,12 +78,13 @@ class Context:
         ttl = config["cache_seconds"]
         hass = config["hass"]
         headers = {"Authorization": f"Bearer {hass_token}"}
+        self.hass_url, self.hass_headers = hass["url"], headers
 
         def state(entity):
             url = f"{hass['url']}/api/states/{entity}"
             return lambda: json.loads(fetch(url, headers))["state"]
 
-        entities = [hass["person"]] + [light["entity"] for light in config["lights"]]
+        entities = [hass["person"]] + [e for light in config["lights"] for e in light_entities(light)]
         self.states = {e: Upstream("hass", ttl["hass"], state(e)) for e in entities}
         self.vorlauf = Upstream("grafana", ttl["grafana"], self.load_vorlauf)
         self.calendars = [
@@ -145,40 +158,124 @@ class Context:
             elif mode == "cbase":
                 context = {"mode": "cbase", "events": self.events(now, errors)}
             elif mode == "gg23":
-                lights = []
-                for light in config["lights"]:
-                    state = self.states[light["entity"]].get(now, errors)
-                    # unavailable/unknown or not fetched: None
-                    lights.append([light["label"], {"on": 1, "off": 0}.get(state)])
-                context = {"mode": "gg23", "lights": lights}
+                context = {"mode": "gg23", "lights": self.lights(now, errors)}
             context["ts"] = int(now)
             if errors:
                 context["err"] = ",".join(sorted(errors))
             return context
 
 
+    def lights(self, now, errors):
+        """[name, 1 on / 0 off / None unknown]: on if any of its entities is
+        on (unavailable or not fetched counts as unknown)."""
+        lights = []
+        for light in self.config["lights"]:
+            states = [self.states[e].get(now, errors) for e in light_entities(light)]
+            state = 1 if "on" in states else (0 if "off" in states else None)
+            lights.append([light["name"], state])
+        return lights
+
+    def get_lights(self):
+        with self.lock:
+            now = self.clock()
+            errors = set()
+            reply = {"lights": self.lights(now, errors), "ts": int(now)}
+            if errors:
+                reply["err"] = ",".join(sorted(errors))
+            return reply
+
+    def toggle(self, index):
+        """Switch light `index` (IndexError if there is none): one entity
+        with light.toggle, several off if any is on, else all on. Answers the
+        lights with the states HA reports back, or the expected ones."""
+        light = self.config["lights"][index]
+        entities = light_entities(light)
+        with self.lock:
+            now = self.clock()
+            errors = set()
+            # the current states, not the cached ones
+            for e in entities:
+                self.states[e].loaded = None
+            states = [self.states[e].get(now, errors) for e in entities]
+            if errors:
+                raise HassError("states")
+            if len(entities) == 1:
+                service, expected = "toggle", {"on": "off", "off": "on"}.get(states[0])
+            elif "on" in states:
+                service, expected = "turn_off", "off"
+            else:
+                service, expected = "turn_on", "on"
+            try:
+                response = self.fetch(
+                    f"{self.hass_url}/api/services/light/{service}",
+                    {**self.hass_headers, "Content-Type": "application/json"},
+                    json.dumps({"entity_id": entities}).encode(),
+                )
+            except Exception as e:
+                print(f"hass: {e!r}", file=sys.stderr)
+                raise HassError(service) from e
+            # HA answers the states that changed during the call; a bulb
+            # that reports late gets the expected state
+            changed = {s["entity_id"]: s["state"] for s in json.loads(response or b"[]")}
+            for e in entities:
+                state = changed.get(e, expected)
+                if state is not None:
+                    self.states[e].value, self.states[e].loaded = state, now
+            reply = {"lights": self.lights(now, errors), "ts": int(now)}
+            if errors:
+                reply["err"] = ",".join(sorted(errors))
+            return reply
+
+
 def menu(config):
-    """GarminHomeAssistant's menu (its config_url): the lights as toggles."""
-    return {
-        "items": [
-            {"entity": light["entity"], "name": light["name"], "type": "toggle"}
-            for light in config["lights"]
-        ]
-    }
+    """GarminHomeAssistant's menu (its config_url): the lights as toggles, a
+    light of several entities as one toggle per entity."""
+    items = []
+    for light in config["lights"]:
+        entities = light_entities(light)
+        for i, entity in enumerate(entities):
+            name = light["name"] if len(entities) == 1 else f"{light['name']} {i + 1}"
+            items.append({"entity": entity, "name": name, "type": "toggle"})
+    return {"items": items}
 
 
 def handler(context, menu, token):
     class Handler(BaseHTTPRequestHandler):
-        def do_GET(self):
+        def authorized(self):
             scheme, _, bearer = self.headers.get("Authorization", "").partition(" ")
             sent = self.headers.get("X-Watch-Token") or (bearer if scheme == "Bearer" else "")
-            if not hmac.compare_digest(sent.encode(), token.encode()):
+            return hmac.compare_digest(sent.encode(), token.encode())
+
+        def do_GET(self):
+            if not self.authorized():
                 return self.reply(401, {"error": "unauthorized"})
-            if self.path == "/context":
+            path = urllib.parse.urlsplit(self.path).path
+            if path == "/context":
                 return self.reply(200, context.get())
-            if self.path == "/menu":
+            if path == "/lights":
+                return self.reply(200, context.get_lights())
+            if path == "/menu":
                 return self.reply(200, menu)
             return self.reply(404, {"error": "not found"})
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            body = self.rfile.read(length) if length else b""
+            if not self.authorized():
+                return self.reply(401, {"error": "unauthorized"})
+            url = urllib.parse.urlsplit(self.path)
+            if url.path != "/toggle":
+                return self.reply(404, {"error": "not found"})
+            try:
+                light = json.loads(body)["light"] if body else urllib.parse.parse_qs(url.query)["light"][0]
+                index = int(light)
+                if isinstance(light, bool) or index < 0:
+                    raise ValueError(light)
+                return self.reply(200, context.toggle(index))
+            except (KeyError, IndexError, ValueError, TypeError):
+                return self.reply(400, {"error": "no such light"})
+            except HassError:
+                return self.reply(502, {"error": "hass"})
 
         def reply(self, status, value):
             body = json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode()

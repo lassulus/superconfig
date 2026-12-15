@@ -219,28 +219,20 @@ class FaceView extends WatchUi.WatchFace {
         return true;
     }
 
-    // lights: [label, 1 on / 0 off / null unknown], one segment each
+    // lights: [name, 1 on / 0 off / null unknown], one segment each in
+    // watch-context's order, without names (the lights app has them):
+    // on amber, off dim, unknown a thin dim line
     function drawLights(dc as Graphics.Dc, lights as Array<Array>, stale as Boolean) as Void {
         var n = lights.size();
         if (n == 0) {
             return;
         }
         var step = 360 / n;
-        dc.setPenWidth(pen);
         for (var i = 0; i < n; i++) {
             var on = lights[i][1];
-            var color = on == null ? Graphics.COLOR_BLACK : (on == 1 ? (stale ? GREY : LIGHT) : DIM);
-            dc.setColor(color, Graphics.COLOR_TRANSPARENT);
+            dc.setPenWidth(on == null ? pen / 3 : pen);
+            dc.setColor(on == 1 ? (stale ? GREY : LIGHT) : DIM, Graphics.COLOR_TRANSPARENT);
             arc(dc, r, i * step + 3, (i + 1) * step - 3);
-            var p = point(i * step + step / 2.0, r - pen - 14);
-            dc.setColor(on == 1 && !stale ? LIGHT : GREY, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(
-                p[0],
-                p[1],
-                Graphics.FONT_XTINY,
-                (on == null ? "?" : "") + (lights[i][0] as String),
-                Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER
-            );
         }
     }
 
