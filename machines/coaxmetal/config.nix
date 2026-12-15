@@ -28,6 +28,7 @@
     ./slopulus.nix
     ./slopulus-voice.nix
     ./hermes-webapp.nix
+    ./watch-context.nix
     # Helios voting (vote.lassul.us)
     ./backup.nix
   ];
