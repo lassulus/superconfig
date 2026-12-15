@@ -68,8 +68,9 @@ class FaceView extends WatchUi.WatchFace {
         var battery = System.getSystemStats().battery.format("%d") + "%";
         text(dc, cy + h * 17 / 100, Graphics.FONT_SMALL, GREY, info.day_of_week + " " + info.day + "  " + battery);
 
-        var ctx = Storage.getValue("ctx") as Dictionary?;
-        var code = Storage.getValue("code");
+        var app = Application.getApp() as FaceApp;
+        var ctx = app.ctx;
+        var code = app.code;
         if (ctx == null) {
             text(dc, cy + h * 30 / 100, Graphics.FONT_XTINY, GREY, code == null ? "no data" : "no data " + code);
             return;
@@ -193,7 +194,7 @@ class FaceDelegate extends WatchUi.WatchFaceDelegate {
     // Touch and hold on the ring at gg23: open GarminHomeAssistant through
     // the complication it publishes (tools/garmin-face/build.sh builds it).
     function onPress(event as WatchUi.ClickEvent) as Boolean {
-        var ctx = Storage.getValue("ctx") as Dictionary?;
+        var ctx = (Application.getApp() as FaceApp).ctx;
         if (ctx == null || !"gg23".equals(ctx["mode"] as String)) {
             return false;
         }
