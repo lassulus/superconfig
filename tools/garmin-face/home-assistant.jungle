@@ -1,0 +1,7 @@
+# GarminHomeAssistant (HA_SRC) for our devices only: upstream's monkey.jungle
+# names devices the SDK fails on without their device files, and gives
+# descentmk343mm the resources of descentmk2s. Launcher and menu icons as
+# upstream; resources-complication publishes the complication the face opens.
+project.manifest = manifest.xml
+descentmk343mm.resourcePath = $(descentmk343mm.resourcePath);resources-launcher-60-60;resources-icons-46;resources-complication
+descentmk351mm.resourcePath = $(descentmk351mm.resourcePath);resources-launcher-60-60;resources-icons-53;resources-complication
