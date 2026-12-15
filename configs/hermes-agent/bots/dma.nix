@@ -48,6 +48,10 @@ in
     # same session instead of one per sender (Hermes' default).
     settings.group_sessions_per_user = false;
 
+    # No command approval prompts (lass): Domi got one for every
+    # execute_code script and can't judge them. Secret redaction stays on.
+    settings.approvals.mode = "off";
+
     settings.model = {
       provider = "anthropic";
       default = "claude-opus-5-5";
