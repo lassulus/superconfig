@@ -21,8 +21,8 @@ rustPlatform.buildRustPackage {
 
   src = fetchgit {
     url = "https://tangled.org/tangled.org/core";
-    rev = "c4f29321ea8ce1faeefecd56c836c9fa9f794b45";
-    hash = "sha256-69K05XzV6eCbE+YKgO+JpkkP31W9IgVViGa89yYg1tE=";
+    rev = "ca90b7cc1fe229514955fd4ad3714a5a2766c691";
+    hash = "sha256-QYvrIUE7tOmfPDpDNvEBrLClmf4UsstbPYb48dKsvEw=";
   };
 
   cargoHash = "sha256-y7eArdz4A1ZSzpQdPPzYQdCW+n1ln7w4aaQ5GRnZ7Mo=";
