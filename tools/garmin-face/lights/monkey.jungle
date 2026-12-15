@@ -1,0 +1,3 @@
+# resources/properties.xml (url, token) is written by
+# tools/garmin-face/build.sh into its copy of this directory.
+project.manifest = manifest.xml

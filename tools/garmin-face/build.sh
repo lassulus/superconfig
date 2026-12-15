@@ -1,7 +1,8 @@
 # shellcheck shell=bash
-# Build the watch face (face/) and our GarminHomeAssistant (pinned upstream,
-# HA_SRC) for lass's Descent Mk3i sizes, with endpoints and tokens baked in as
-# property defaults: sideloaded apps get no settings through Gadgetbridge.
+# Build the watch face (face/), the lights app (lights/) and our
+# GarminHomeAssistant (pinned upstream, HA_SRC) for lass's Descent Mk3i sizes,
+# with endpoints and tokens baked in as property defaults: sideloaded apps get
+# no settings through Gadgetbridge.
 #
 # The Connect IQ SDK (unfree) and the device files (Garmin login) are used
 # from outside the Nix store only, so nothing of them reaches a derivation,
@@ -94,12 +95,21 @@ monkeyc() {
 }
 
 cp -r "$FACE_SRC" "$work/face"
+cp -r "$LIGHTS_SRC" "$work/lights"
 cp -r "$HA_SRC" "$work/ha"
-chmod -R u+w "$work/face" "$work/ha"
+chmod -R u+w "$work/face" "$work/lights" "$work/ha"
 cat > "$work/face/resources/properties.xml" <<PROPERTIES
 <resources>
   <properties>
     <property id="context_url" type="string">$(xml "$url/context")</property>
+    <property id="token" type="string">$(xml "$token")</property>
+  </properties>
+</resources>
+PROPERTIES
+cat > "$work/lights/resources/properties.xml" <<PROPERTIES
+<resources>
+  <properties>
+    <property id="url" type="string">$(xml "$url")</property>
     <property id="token" type="string">$(xml "$token")</property>
   </properties>
 </resources>
@@ -130,7 +140,10 @@ done
 for device in $DEVICES; do
   monkeyc -d "$device" -f "$work/face/monkey.jungle" -y "$key" -r -w -l 3 \
     -o "$work/bin/garmin-face-$device.prg"
+  monkeyc -d "$device" -f "$work/lights/monkey.jungle" -y "$key" -r -w -l 3 \
+    -o "$work/bin/lights-$device.prg"
   monkeyc -d "$device" -f "$work/ha/lass.jungle" -y "$key" -r -w \
     -o "$work/bin/home-assistant-$device.prg"
-  cp "$work/bin/garmin-face-$device.prg" "$work/bin/home-assistant-$device.prg" "$out/"
+  cp "$work/bin/garmin-face-$device.prg" "$work/bin/lights-$device.prg" \
+    "$work/bin/home-assistant-$device.prg" "$out/"
 done

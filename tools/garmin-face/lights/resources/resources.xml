@@ -1,0 +1,8 @@
+<resources>
+  <strings>
+    <string id="AppName" scope="glance">Licht</string>
+  </strings>
+  <drawables>
+    <bitmap id="LauncherIcon" filename="launcher.svg"/>
+  </drawables>
+</resources>

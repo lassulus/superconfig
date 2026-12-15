@@ -4,13 +4,14 @@
     { pkgs, ... }:
     {
       # nix run .#garmin-face-build -- --help: the watch face for lass's
-      # Descent Mk3i (machines/coaxmetal/watch-context.nix serves its data)
-      # and our build of GarminHomeAssistant, which it opens at gg23.
+      # Descent Mk3i (machines/coaxmetal/watch-context.nix serves its data),
+      # the lights app with its glance (lights/) and our build of
+      # GarminHomeAssistant, which the face opens at gg23.
       # An app, not a package or check: CI and the machines never build it,
       # and the unfree SDK it downloads at run time never enters the store.
       apps.garmin-face-build = {
         type = "app";
-        meta.description = "Build the Garmin watch face and GarminHomeAssistant";
+        meta.description = "Build the Garmin watch face, lights app and GarminHomeAssistant";
         program = pkgs.lib.getExe (
           pkgs.writeShellApplication {
             name = "garmin-face-build";
@@ -25,6 +26,7 @@
             ];
             runtimeEnv = {
               FACE_SRC = ./face;
+              LIGHTS_SRC = ./lights;
               # v3.20, the first release that publishes the complication
               # (v3.19) and builds with SDK 9
               HA_SRC = pkgs.fetchFromGitHub {

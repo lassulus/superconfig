@@ -1,0 +1,16 @@
+<?xml version="1.0"?>
+<iq:manifest version="3" xmlns:iq="http://www.garmin.com/xml/connectiq">
+  <iq:application id="17b0c8fb-51f0-48be-ad90-641280d38ae3" type="watch-app" name="@Strings.AppName" entry="LightsApp" launcherIcon="@Drawables.LauncherIcon" minApiLevel="4.2.0">
+    <iq:products>
+      <iq:product id="descentmk343mm"/>
+      <iq:product id="descentmk351mm"/>
+    </iq:products>
+    <iq:permissions>
+      <iq:uses-permission id="Communications"/>
+    </iq:permissions>
+    <iq:languages>
+      <iq:language>eng</iq:language>
+    </iq:languages>
+    <iq:barrels/>
+  </iq:application>
+</iq:manifest>
