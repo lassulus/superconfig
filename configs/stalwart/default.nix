@@ -46,7 +46,6 @@ in
         "::1"
       ]
       ++ map (name: self.inputs.kartei.hosts.${name}.nets.retiolum.ip6.addr) [
-        "aergia"
         "ignavia"
         "coaxmetal"
         "green"

@@ -152,10 +152,6 @@
               "laptop"
               "focus"
             ];
-            aergia.tags = [
-              "laptop"
-              "focus"
-            ];
             barnacle = {
               machineClass = "darwin";
               tags = [

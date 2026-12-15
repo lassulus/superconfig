@@ -10,7 +10,7 @@ let
       "green"
       "coaxmetal"
       "ignavia"
-    ]; # TODO add aergia
+    ];
     "/home/lass/tmp/the_playlist" = [
       "radio"
     ];

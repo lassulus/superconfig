@@ -4,7 +4,6 @@
     automatic =
       !(
         lib.elem config.networking.hostName [
-          "aergia"
           "ignavia"
           "coaxmetal"
         ]
