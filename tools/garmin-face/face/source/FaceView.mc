@@ -17,7 +17,8 @@ const VORLAUF_MAX = 90.0;
 const DIM = 0x333333;
 const GREY = 0x888888;
 const FIRE = 0xff5500;
-const EVENT = 0x00aaff;
+// c-base: the event lanes, outermost first
+const LANE_COLORS = [0x00aaff, 0x55ff55, 0xff55ff] as Array<Number>;
 const LIGHT = 0xffaa00;
 
 class FaceView extends WatchUi.WatchFace {
@@ -105,39 +106,72 @@ class FaceView extends WatchUi.WatchFace {
         dc.setColor(DIM, Graphics.COLOR_TRANSPARENT);
         dc.drawCircle(cx, cy, r);
         dc.setColor(stale ? GREY : FIRE, Graphics.COLOR_TRANSPARENT);
-        arc(dc, 0, (fraction * 360).toNumber());
+        arc(dc, r, 0, (fraction * 360).toNumber());
         text(dc, cy - dc.getHeight() * 22 / 100, Graphics.FONT_MEDIUM, stale ? GREY : FIRE, vorlauf.format("%.0f") + "°");
     }
 
-    // events: [start minute, end minute, title] of today, on a 24 h ring
-    // with midnight at the top
+    // events: [start, end, title] of today, in minutes since midnight. The
+    // ring is the current half of the dial (00:00-12:00 or 12:00-24:00),
+    // read like the hour hand: each event from its start to its end, cut to
+    // the half-day, overlapping events on their own lanes inside the outer
+    // one, ended ones grey. Those not ended are listed above the time.
     function drawEvents(dc as Graphics.Dc, events as Array<Array>, now as Number, stale as Boolean) as Void {
         dc.setPenWidth(pen / 3);
         dc.setColor(DIM, Graphics.COLOR_TRANSPARENT);
         dc.drawCircle(cx, cy, r);
         dc.setPenWidth(pen);
-        dc.setColor(stale ? GREY : EVENT, Graphics.COLOR_TRANSPARENT);
-        var next = null as Array?;
+        var half = now < 720 ? 0 : 720;
+        // end of the last event on each lane, greedy by start time
+        var laneEnds = [] as Array<Number>;
+        var lines = [] as Array<[String, Number]>;
         for (var i = 0; i < events.size(); i++) {
             var event = events[i];
-            arc(dc, (event[0] as Number) / 4, (event[1] as Number) / 4);
-            if (next == null && (event[1] as Number) > now) {
-                next = event;
+            var start = event[0] as Number;
+            var end = event[1] as Number;
+            var from = start > half ? start : half;
+            var to = end < half + 720 ? end : half + 720;
+            if (to <= from) {
+                continue;
+            }
+            var lane = 0;
+            while (lane < laneEnds.size() && laneEnds[lane] > from) {
+                lane++;
+            }
+            var color = GREY;
+            if (lane < LANE_COLORS.size()) {
+                if (lane == laneEnds.size()) {
+                    laneEnds.add(to);
+                } else {
+                    laneEnds[lane] = to;
+                }
+                color = stale || end <= now ? GREY : LANE_COLORS[lane];
+                dc.setColor(color, Graphics.COLOR_TRANSPARENT);
+                arc(dc, r - lane * (pen + 3), from / 2, to / 2);
+            }
+            if (end > now && lines.size() < LANE_COLORS.size()) {
+                var hhmm = (start / 60).format("%02d") + ":" + (start % 60).format("%02d");
+                lines.add([hhmm + " " + (event[2] as String), color]);
             }
         }
         // now
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
-        var p = point(now / 4.0, r);
+        var p = point(now / 2.0, r);
         dc.fillCircle(p[0], p[1], pen / 2 + 2);
-        if (next != null) {
-            var start = next[0] as Number;
-            text(
-                dc,
-                cy - dc.getHeight() * 22 / 100,
-                Graphics.FONT_TINY,
-                stale ? GREY : EVENT,
-                (start / 60).format("%02d") + ":" + (start % 60).format("%02d") + " " + (next[2] as String)
-            );
+
+        // one line per event, above the time, cut to the innermost lane
+        var font = Graphics.FONT_TINY;
+        var lh = dc.getFontHeight(font);
+        var inner = r - (laneEnds.size() - 1) * (pen + 3) - pen;
+        var bottom = cy - dc.getFontHeight(Graphics.FONT_NUMBER_HOT) / 2 - lh / 2;
+        for (var i = 0; i < lines.size(); i++) {
+            var y = bottom - (lines.size() - 1 - i) * lh;
+            var dy = cy - y + lh / 2;
+            var width = dy < inner ? 2 * Math.sqrt(inner * inner - dy * dy).toNumber() - 8 : 0;
+            var s = lines[i][0];
+            while (s.length() > 1 && dc.getTextWidthInPixels(s, font) > width) {
+                s = s.substring(0, s.length() - 1) as String;
+            }
+            text(dc, y, font, lines[i][1], s);
         }
     }
 
@@ -153,7 +187,7 @@ class FaceView extends WatchUi.WatchFace {
             var on = lights[i][1];
             var color = on == null ? Graphics.COLOR_BLACK : (on == 1 ? (stale ? GREY : LIGHT) : DIM);
             dc.setColor(color, Graphics.COLOR_TRANSPARENT);
-            arc(dc, i * step + 3, (i + 1) * step - 3);
+            arc(dc, r, i * step + 3, (i + 1) * step - 3);
             var p = point(i * step + step / 2.0, r - pen - 14);
             dc.setColor(on == 1 && !stale ? LIGHT : GREY, Graphics.COLOR_TRANSPARENT);
             dc.drawText(
@@ -166,12 +200,13 @@ class FaceView extends WatchUi.WatchFace {
         }
     }
 
-    // ring arc clockwise between clock angles (degrees from 12 o'clock)
-    function arc(dc as Graphics.Dc, from as Number, to as Number) as Void {
+    // arc clockwise between clock angles (degrees from 12 o'clock, may be
+    // past 360)
+    function arc(dc as Graphics.Dc, radius as Number, from as Number, to as Number) as Void {
         if (to - from >= 360) {
-            dc.drawCircle(cx, cy, r);
+            dc.drawCircle(cx, cy, radius);
         } else if (to > from) {
-            dc.drawArc(cx, cy, r, Graphics.ARC_CLOCKWISE, 90 - from, 90 - to);
+            dc.drawArc(cx, cy, radius, Graphics.ARC_CLOCKWISE, (450 - from % 360) % 360, (450 - to % 360) % 360);
         }
     }
 
