@@ -65,6 +65,12 @@ rustPlatform.buildRustPackage {
     "simtest"
   ];
 
+  # All tests are unit tests in the lib; the bins have none and the only doc
+  # block is JSON. Without --lib, cargo test compiles the lib a second time
+  # (for the bins) next to the lib test, two big rustc at once, which runs
+  # the 6 GiB aarch64 builder out of memory (rustc killed by a signal).
+  cargoTestFlags = [ "--lib" ];
+
   # the test build reruns that build script, which copies the zip over its read-only copy
   preCheck = ''
     find target -path '*utoipa-swagger-ui*' -name '*.zip' -exec chmod u+w {} +
