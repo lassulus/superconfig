@@ -1,0 +1,12 @@
+bin "watch-context"
+about "Serve the context of the Garmin watch face (GET /context) and the GarminHomeAssistant menu (GET /menu)"
+
+flag "--config" help="JSON config (machines/coaxmetal/watch-context.nix)" required=#true {
+  arg "<file>"
+}
+flag "--token-file" help="File with the watch token the face and GarminHomeAssistant send" required=#true {
+  arg "<file>"
+}
+flag "--hass-token-file" help="File with the Home Assistant long-lived access token" required=#true {
+  arg "<file>"
+}

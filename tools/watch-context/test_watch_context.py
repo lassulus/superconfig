@@ -1,0 +1,263 @@
+"""Tests of watch_context against recorded upstream responses (fixtures/)."""
+
+import copy
+import datetime
+import json
+import pathlib
+import threading
+import unittest
+import urllib.error
+import urllib.request
+import zoneinfo
+
+import watch_context
+
+FIXTURES = pathlib.Path(__file__).parent / "fixtures"
+BERLIN = zoneinfo.ZoneInfo("Europe/Berlin")
+ICS_URL = "https://c-base.org/calendar/exported/c-base-events.ics"
+HASS = "http://hass.test:8123"
+GRAFANA = "http://grafana.test"
+
+CONFIG = {
+    "listen": {"host": "127.0.0.1", "port": 0},
+    "timezone": "Europe/Berlin",
+    "cache_seconds": {"hass": 60, "grafana": 60, "calendar": 3600},
+    "hass": {"url": HASS, "person": "person.lass"},
+    "zones": {"home": "gg23", "c-base": "cbase", "Alte Hölle": "hoelle"},
+    "boiler": {"grafana": GRAFANA, "datasource": "JMFvYRcnk", "query": "from(bucket: ...)", "threshold": 30},
+    "calendars": [ICS_URL],
+    "lights": [
+        {"entity": "light.l_essen", "label": "Kü", "name": "Küche"},
+        {"entity": "light.l_wohn", "label": "Wo", "name": "Wohnzimmer"},
+        {"entity": "light.l_bett", "label": "Be", "name": "Schlafzimmer"},
+        {"entity": "light.l_flur", "label": "Fl", "name": "Flur"},
+        {"entity": "light.l_nass", "label": "Ba", "name": "Bad"},
+    ],
+}
+
+
+def at(*args):
+    return datetime.datetime(*args, tzinfo=BERLIN).timestamp()
+
+
+class Upstreams:
+    """Fake upstreams answering with the fixtures; `down` lists failing hosts."""
+
+    def __init__(self, place="home", vorlauf_response=None):
+        self.states = {s["entity_id"]: s for s in json.loads((FIXTURES / "hass-states.json").read_text())}
+        self.states["person.lass"]["state"] = place
+        self.grafana = vorlauf_response or (FIXTURES / "grafana-vorlauf.json").read_bytes()
+        self.ics = (FIXTURES / "c-base-events.ics").read_bytes()
+        self.down = set()
+        self.calls = []
+
+    def fetch(self, url, headers=None, body=None):
+        self.calls.append(url)
+        host = url.split("/")[2]
+        if host in self.down:
+            raise urllib.error.URLError("connection refused")
+        if url.startswith(f"{HASS}/api/states/"):
+            assert headers == {"Authorization": "Bearer hass-token"}
+            return json.dumps(self.states[url.rsplit("/", 1)[1]]).encode()
+        if url == f"{GRAFANA}/api/ds/query":
+            query = json.loads(body)["queries"][0]
+            assert query["datasource"]["uid"] == "JMFvYRcnk"
+            return self.grafana
+        if url == ICS_URL:
+            return self.ics
+        raise AssertionError(url)
+
+
+def grafana(values):
+    response = json.loads((FIXTURES / "grafana-vorlauf.json").read_text())
+    response["results"]["A"]["frames"][0]["data"]["values"] = values
+    return json.dumps(response).encode()
+
+
+class Clock:
+    def __init__(self, now):
+        self.now = now
+
+    def __call__(self):
+        return self.now
+
+
+def context(upstreams, now, config=CONFIG):
+    return watch_context.Context(config, "hass-token", fetch=upstreams.fetch, clock=Clock(now))
+
+
+class ModeTest(unittest.TestCase):
+    def test_gg23_lights(self):
+        now = at(2026, 12, 15, 20, 0)
+        self.assertEqual(
+            context(Upstreams("home"), now).get(),
+            {
+                "mode": "gg23",
+                # l_bett is unavailable: unknown, not off
+                "lights": [["Kü", 1], ["Wo", 0], ["Be", None], ["Fl", 1], ["Ba", 0]],
+                "ts": int(now),
+            },
+        )
+
+    def test_hoelle_boiler_running(self):
+        now = at(2026, 12, 15, 20, 0)
+        self.assertEqual(
+            context(Upstreams("Alte Hölle"), now).get(),
+            {"mode": "hoelle", "vorlauf": 73.5, "ts": int(now)},
+        )
+
+    def test_hoelle_boiler_threshold(self):
+        now = at(2026, 12, 15, 20, 0)
+        cold = Upstreams("Alte Hölle", grafana([[1797353261830], [29.9]]))
+        self.assertEqual(context(cold, now).get(), {"mode": "plain", "ts": int(now)})
+        warm = Upstreams("Alte Hölle", grafana([[1797353261830], [30.0]]))
+        self.assertEqual(context(warm, now).get()["vorlauf"], 30.0)
+        config = copy.deepcopy(CONFIG)
+        config["boiler"]["threshold"] = 75
+        self.assertEqual(context(Upstreams("Alte Hölle"), now, config).get()["mode"], "plain")
+
+    def test_hoelle_no_recent_sample(self):
+        # what Grafana answers when the query's range has no sample
+        now = at(2026, 12, 15, 20, 0)
+        self.assertEqual(context(Upstreams("Alte Hölle", grafana([])), now).get(), {"mode": "plain", "ts": int(now)})
+
+    def test_cbase_events_with_rrule(self):
+        # Kotlin Meetup (single event) and NixOS-Stammtisch (weekly RRULE,
+        # Europe/Amsterdam) on Tuesday 2026-12-15
+        now = at(2026, 12, 15, 17, 0)
+        self.assertEqual(
+            context(Upstreams("c-base"), now).get(),
+            {
+                "mode": "cbase",
+                "events": [[1080, 1320, "Kotlin Meetup"], [1140, 1435, "NixOS-Stammtisch"]],
+                "ts": int(now),
+            },
+        )
+
+    def test_cbase_exdate_duration_and_all_day(self):
+        upstreams = Upstreams("c-base")
+        # EXDATE 20251230T190000: no Stammtisch that Tuesday
+        self.assertEqual(context(upstreams, at(2025, 12, 30, 12, 0)).get()["events"], [])
+        # RRULE with COUNT and DURATION instead of DTEND
+        self.assertEqual(context(upstreams, at(2019, 11, 15, 12, 0)).get()["events"], [[1080, 1290, "Kotlin Lounge"]])
+        # the all-day "camp" (2015-08-05 to 2015-08-24) is left out
+        self.assertEqual(context(upstreams, at(2015, 8, 10, 12, 0)).get()["events"], [])
+
+    def test_not_home(self):
+        now = at(2026, 12, 15, 20, 0)
+        self.assertEqual(context(Upstreams("not_home"), now).get(), {"mode": "plain", "ts": int(now)})
+
+    def test_unmapped_zone(self):
+        now = at(2026, 12, 15, 20, 0)
+        self.assertEqual(context(Upstreams("Arbeit"), now).get(), {"mode": "plain", "ts": int(now)})
+
+
+class UpstreamTest(unittest.TestCase):
+    def test_hass_down(self):
+        upstreams = Upstreams("home")
+        upstreams.down.add("hass.test:8123")
+        now = at(2026, 12, 15, 20, 0)
+        self.assertEqual(context(upstreams, now).get(), {"mode": "plain", "ts": int(now), "err": "hass"})
+
+    def test_hass_cached_then_down(self):
+        upstreams = Upstreams("home")
+        ctx = context(upstreams, at(2026, 12, 15, 20, 0))
+        ctx.get()
+        upstreams.down.add("hass.test:8123")
+        # within the TTL: cached, no new request
+        calls = len(upstreams.calls)
+        ctx.clock.now += 30
+        self.assertEqual(ctx.get()["mode"], "gg23")
+        self.assertEqual(len(upstreams.calls), calls)
+        # after the TTL a failing Home Assistant is not taken as still home
+        ctx.clock.now += 60
+        self.assertEqual(ctx.get(), {"mode": "plain", "ts": int(ctx.clock.now), "err": "hass"})
+        upstreams.down.clear()
+        ctx.clock.now += 1
+        self.assertNotIn("err", ctx.get())
+
+    def test_grafana_down(self):
+        upstreams = Upstreams("Alte Hölle")
+        upstreams.down.add("grafana.test")
+        now = at(2026, 12, 15, 20, 0)
+        self.assertEqual(context(upstreams, now).get(), {"mode": "plain", "ts": int(now), "err": "grafana"})
+
+    def test_calendar_stale(self):
+        # the last good calendar is kept and flagged while c-base.org fails
+        upstreams = Upstreams("c-base")
+        ctx = context(upstreams, at(2026, 12, 15, 17, 0))
+        events = ctx.get()["events"]
+        upstreams.down.add("c-base.org")
+        ctx.clock.now += 2 * 3600
+        context_ = ctx.get()
+        self.assertEqual(context_["events"], events)
+        self.assertEqual(context_["err"], "calendar")
+
+    def test_calendar_down_from_start(self):
+        upstreams = Upstreams("c-base")
+        upstreams.down.add("c-base.org")
+        now = at(2026, 12, 15, 17, 0)
+        self.assertEqual(context(upstreams, now).get(), {"mode": "cbase", "events": [], "ts": int(now), "err": "calendar"})
+
+    def test_calendar_fetched_hourly(self):
+        upstreams = Upstreams("c-base")
+        ctx = context(upstreams, at(2026, 12, 15, 17, 0))
+        for _ in range(12):
+            ctx.get()
+            ctx.clock.now += 300
+        self.assertEqual(upstreams.calls.count(ICS_URL), 1)
+        ctx.get()
+        self.assertEqual(upstreams.calls.count(ICS_URL), 2)
+
+
+class HttpTest(unittest.TestCase):
+    def setUp(self):
+        self.upstreams = Upstreams("home")
+        ctx = context(self.upstreams, at(2026, 12, 15, 20, 0))
+        self.server = watch_context.server(CONFIG, ctx, "watch-token")
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def get(self, path, headers):
+        request = urllib.request.Request(self.base + path, headers=headers)
+        try:
+            with urllib.request.urlopen(request) as response:
+                return response.status, json.loads(response.read())
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code, json.loads(e.read())
+
+    def test_auth(self):
+        for headers in [
+            {},
+            {"Authorization": "Bearer wrong"},
+            {"Authorization": "watch-token"},
+            {"Authorization": "Basic watch-token"},
+            {"X-Watch-Token": "wrong"},
+        ]:
+            with self.subTest(headers=headers):
+                self.assertEqual(self.get("/context", headers), (401, {"error": "unauthorized"}))
+                self.assertEqual(self.get("/menu", headers)[0], 401)
+        self.assertEqual(self.upstreams.calls, [])
+
+    def test_context(self):
+        status, body = self.get("/context", {"Authorization": "Bearer watch-token"})
+        self.assertEqual(status, 200)
+        self.assertEqual(body["mode"], "gg23")
+
+    def test_menu(self):
+        status, body = self.get("/menu", {"X-Watch-Token": "watch-token"})
+        self.assertEqual(status, 200)
+        self.assertEqual(body["items"][0], {"entity": "light.l_essen", "name": "Küche", "type": "toggle"})
+        self.assertEqual(len(body["items"]), 5)
+
+    def test_unknown_path(self):
+        self.assertEqual(self.get("/", {"Authorization": "Bearer watch-token"})[0], 404)
+
+
+if __name__ == "__main__":
+    unittest.main()

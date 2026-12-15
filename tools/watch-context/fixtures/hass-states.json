@@ -1,0 +1,74 @@
+[
+  {
+    "entity_id": "person.lass",
+    "state": "home",
+    "attributes": {
+      "editable": true,
+      "id": "lass",
+      "device_trackers": ["device_tracker.massulus"],
+      "user_id": "0d6f1b4c8e3a4f0c9a1b2c3d4e5f6a7b",
+      "friendly_name": "lass"
+    },
+    "last_changed": "2026-12-15T16:02:11.401023+00:00",
+    "last_reported": "2026-12-15T16:40:57.118903+00:00",
+    "last_updated": "2026-12-15T16:40:57.118903+00:00",
+    "context": { "id": "01KCJ7Z0Q4E4G8V1W3X5Y7Z9A1", "parent_id": null, "user_id": null }
+  },
+  {
+    "entity_id": "light.l_essen",
+    "state": "on",
+    "attributes": {
+      "supported_color_modes": ["brightness"],
+      "color_mode": "brightness",
+      "brightness": 254,
+      "friendly_name": "l_essen",
+      "supported_features": 40
+    },
+    "last_changed": "2026-12-15T16:30:00.000000+00:00",
+    "last_reported": "2026-12-15T16:30:00.000000+00:00",
+    "last_updated": "2026-12-15T16:30:00.000000+00:00",
+    "context": { "id": "01KCJ7Z0Q4E4G8V1W3X5Y7Z9A2", "parent_id": null, "user_id": null }
+  },
+  {
+    "entity_id": "light.l_wohn",
+    "state": "off",
+    "attributes": {
+      "supported_color_modes": ["brightness"],
+      "color_mode": null,
+      "brightness": null,
+      "friendly_name": "l_wohn",
+      "supported_features": 40
+    },
+    "last_changed": "2026-12-15T08:10:00.000000+00:00",
+    "last_reported": "2026-12-15T08:10:00.000000+00:00",
+    "last_updated": "2026-12-15T08:10:00.000000+00:00",
+    "context": { "id": "01KCJ7Z0Q4E4G8V1W3X5Y7Z9A3", "parent_id": null, "user_id": null }
+  },
+  {
+    "entity_id": "light.l_bett",
+    "state": "unavailable",
+    "attributes": { "friendly_name": "l_bett", "supported_features": 40 },
+    "last_changed": "2026-12-15T08:10:00.000000+00:00",
+    "last_reported": "2026-12-15T08:10:00.000000+00:00",
+    "last_updated": "2026-12-15T08:10:00.000000+00:00",
+    "context": { "id": "01KCJ7Z0Q4E4G8V1W3X5Y7Z9A4", "parent_id": null, "user_id": null }
+  },
+  {
+    "entity_id": "light.l_flur",
+    "state": "on",
+    "attributes": { "friendly_name": "l_flur", "supported_features": 40 },
+    "last_changed": "2026-12-15T16:31:00.000000+00:00",
+    "last_reported": "2026-12-15T16:31:00.000000+00:00",
+    "last_updated": "2026-12-15T16:31:00.000000+00:00",
+    "context": { "id": "01KCJ7Z0Q4E4G8V1W3X5Y7Z9A5", "parent_id": null, "user_id": null }
+  },
+  {
+    "entity_id": "light.l_nass",
+    "state": "off",
+    "attributes": { "friendly_name": "l_nass", "supported_features": 40 },
+    "last_changed": "2026-12-15T07:00:00.000000+00:00",
+    "last_reported": "2026-12-15T07:00:00.000000+00:00",
+    "last_updated": "2026-12-15T07:00:00.000000+00:00",
+    "context": { "id": "01KCJ7Z0Q4E4G8V1W3X5Y7Z9A6", "parent_id": null, "user_id": null }
+  }
+]
