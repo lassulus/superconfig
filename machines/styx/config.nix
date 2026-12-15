@@ -11,7 +11,6 @@
     # no VM tests, the TV box's 4 cores also run the TV and its services
     ../../configs/nix-farm/builder.nix
     ../../configs/nix-farm/no-vm-tests.nix
-    ../../configs/nix-farm/client.nix
     ../../configs/services/continuum
     ../../configs/services/agentd
     # shared browser sessions (browser.lassul.us through neoprism)

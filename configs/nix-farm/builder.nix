@@ -15,6 +15,10 @@
 # over nix-daemon's socket). That applies to the machine's own builds too.
 # The nix-darwin builders (builder-darwin.nix) only build, at the normal
 # priority.
+#
+# Builders don't use the farm as remote builder (client.nix): the scheduler
+# can hand a build back to the machine that sent it, whose nix-daemon then
+# hangs on the output lock its own build hook holds (atlas: 43 min).
 let
   common = import ./common.nix;
   scheduler = self.inputs.kartei.hosts.${common.scheduler}.nets.retiolum.ip4.addr;
