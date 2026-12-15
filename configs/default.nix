@@ -33,6 +33,8 @@ in
 
     ./kartei.nix
     ./initrd-unlock/known-hosts.nix
+    # every NixOS machine is a node of our continuum
+    ./services/continuum
     {
       # nix-index
       imports = [

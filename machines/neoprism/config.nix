@@ -26,7 +26,6 @@
     ../../configs/services/paperless
     ../../configs/services/agentd
     ../../configs/services/agentd/web.nix
-    ../../configs/services/continuum
     ../../configs/services/continuum/dashboard.nix
     ../../configs/services/mc.nix
 
