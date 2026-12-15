@@ -28,6 +28,8 @@ class FaceView extends WatchUi.WatchFace {
     // radius and width of the ring
     var r as Number = 0;
     var pen as Number = 0;
+    // centre of the time, lower in c-base mode when the event lines need room
+    var timeY as Number = 0;
 
     function initialize() {
         WatchFace.initialize();
@@ -64,7 +66,6 @@ class FaceView extends WatchUi.WatchFace {
             return;
         }
 
-        text(dc, cy, Graphics.FONT_NUMBER_HOT, Graphics.COLOR_WHITE, time);
         var info = Gregorian.info(Time.now(), Time.FORMAT_MEDIUM);
         var battery = System.getSystemStats().battery.format("%d") + "%";
         text(dc, cy + h * 17 / 100, Graphics.FONT_SMALL, GREY, info.day_of_week + " " + info.day + "  " + battery);
@@ -73,6 +74,7 @@ class FaceView extends WatchUi.WatchFace {
         var ctx = app.ctx;
         var code = app.code;
         if (ctx == null) {
+            text(dc, cy, Graphics.FONT_NUMBER_HOT, Graphics.COLOR_WHITE, time);
             text(dc, cy + h * 30 / 100, Graphics.FONT_XTINY, GREY, code == null ? "no data" : "no data " + code);
             return;
         }
@@ -90,13 +92,16 @@ class FaceView extends WatchUi.WatchFace {
         text(dc, cy + h * 30 / 100, Graphics.FONT_XTINY, stale ? GREY : Graphics.COLOR_RED, status);
 
         var mode = ctx["mode"] as String;
+        var timeFont = Graphics.FONT_NUMBER_HOT as Graphics.FontType;
+        timeY = cy;
         if (mode.equals("hoelle")) {
             drawVorlauf(dc, (ctx["vorlauf"] as Numeric).toFloat(), stale);
         } else if (mode.equals("cbase")) {
-            drawEvents(dc, ctx["events"] as Array<Array>, clock.hour * 60 + clock.min, stale);
+            timeFont = drawEvents(dc, ctx["events"] as Array<Array>, clock.hour * 60 + clock.min, stale);
         } else if (mode.equals("gg23")) {
             drawLights(dc, ctx["lights"] as Array<Array>, stale);
         }
+        text(dc, timeY, timeFont, Graphics.COLOR_WHITE, time);
     }
 
     function drawVorlauf(dc as Graphics.Dc, vorlauf as Float, stale as Boolean) as Void {
@@ -115,7 +120,8 @@ class FaceView extends WatchUi.WatchFace {
     // read like the hour hand: each event from its start to its end, cut to
     // the half-day, overlapping events on their own lanes inside the outer
     // one, ended ones grey. Those not ended are listed above the time.
-    function drawEvents(dc as Graphics.Dc, events as Array<Array>, now as Number, stale as Boolean) as Void {
+    // Returns the font for the time: smaller if the lines need the room.
+    function drawEvents(dc as Graphics.Dc, events as Array<Array>, now as Number, stale as Boolean) as Graphics.FontType {
         dc.setPenWidth(pen / 3);
         dc.setColor(DIM, Graphics.COLOR_TRANSPARENT);
         dc.drawCircle(cx, cy, r);
@@ -158,21 +164,59 @@ class FaceView extends WatchUi.WatchFace {
         var p = point(now / 2.0, r);
         dc.fillCircle(p[0], p[1], pen / 2 + 2);
 
-        // one line per event, above the time, cut to the innermost lane
-        var font = Graphics.FONT_TINY;
-        var lh = dc.getFontHeight(font);
-        var inner = r - (laneEnds.size() - 1) * (pen + 3) - pen;
-        var bottom = cy - dc.getFontHeight(Graphics.FONT_NUMBER_HOT) / 2 - lh / 2;
-        for (var i = 0; i < lines.size(); i++) {
-            var y = bottom - (lines.size() - 1 - i) * lh;
-            var dy = cy - y + lh / 2;
-            var width = dy < inner ? 2 * Math.sqrt(inner * inner - dy * dy).toNumber() - 8 : 0;
-            var s = lines[i][0];
-            while (s.length() > 1 && dc.getTextWidthInPixels(s, font) > width) {
-                s = s.substring(0, s.length() - 1) as String;
+        // one line per event above the time, inside the innermost lane: the
+        // first of these layouts (time font, line font, the time moved down by
+        // this many half lines) all lines fit in, else the last one, cut with "…"
+        var inner = r - (laneEnds.size() - 1) * (pen + 3) - pen / 2 - 4;
+        var layouts = [
+            [Graphics.FONT_NUMBER_HOT, Graphics.FONT_TINY, 0],
+            [Graphics.FONT_NUMBER_HOT, Graphics.FONT_XTINY, 0],
+            [Graphics.FONT_NUMBER_MEDIUM, Graphics.FONT_XTINY, 1]
+        ] as Array<[Graphics.FontType, Graphics.FontType, Number]>;
+        for (var i = 0; i < layouts.size(); i++) {
+            var last = i == layouts.size() - 1;
+            timeY = cy + layouts[i][2] * dc.getFontHeight(layouts[i][1]) / 2;
+            if (drawLines(dc, lines, inner, layouts[i][0], layouts[i][1], last)) {
+                return layouts[i][0];
             }
-            text(dc, y, font, lines[i][1], s);
         }
+        return Graphics.FONT_NUMBER_HOT;
+    }
+
+    // the lines above the time in timeFont at timeY, if they fit or cut is set
+    function drawLines(
+        dc as Graphics.Dc,
+        lines as Array<[String, Number]>,
+        inner as Number,
+        timeFont as Graphics.FontType,
+        font as Graphics.FontType,
+        cut as Boolean
+    ) as Boolean {
+        var lh = dc.getFontHeight(font);
+        // the number font's box is about twice its digits: their top is about
+        // its descent above the centre
+        var bottom = timeY - Graphics.getFontDescent(timeFont) - lh / 2 - 2;
+        var texts = [] as Array<String>;
+        for (var i = 0; i < lines.size(); i++) {
+            // the top of the line's letters is where it is narrowest
+            var dy = lh / 3 + (lines.size() - 1 - i) * lh + cy - bottom;
+            var width = dy < inner ? 2 * Math.sqrt(inner * inner - dy * dy).toNumber() : 0;
+            var s = lines[i][0];
+            if (dc.getTextWidthInPixels(s, font) > width) {
+                if (!cut) {
+                    return false;
+                }
+                while (s.length() > 1 && dc.getTextWidthInPixels(s + "…", font) > width) {
+                    s = s.substring(0, s.length() - 1) as String;
+                }
+                s += "…";
+            }
+            texts.add(s);
+        }
+        for (var i = 0; i < texts.size(); i++) {
+            text(dc, bottom - (texts.size() - 1 - i) * lh, font, lines[i][1], texts[i]);
+        }
+        return true;
     }
 
     // lights: [label, 1 on / 0 off / null unknown], one segment each
