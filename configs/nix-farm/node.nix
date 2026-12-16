@@ -117,6 +117,16 @@ in
           };
           scopes = [ "write" ];
         };
+        # nixbot's builds of git.lassul.us repositories, PRs included
+        # (configs/services/nixbot): an ID token per build, the same role.
+        # Effects could get tokens for this audience too, effect = build
+        # keeps them out.
+        oidc.providers.nixbot = {
+          issuer = "https://ci.lassul.us";
+          audience = "https://${common.domain}";
+          bound_claims.effect = [ "build" ];
+          scopes = [ "write" ];
+        };
         niks3 = {
           package = self.inputs.niks3.packages.${pkgs.stdenv.hostPlatform.system}.niks3;
           inherit (common) cacheUrl;
