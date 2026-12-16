@@ -38,6 +38,7 @@ let
                       "^b/(agent|gateway|hermes_cli|speech|tui_gateway)/"
                     )
                     (hermesPatch ./hermes-voice-call-tasks.patch "wheel" "^b/(agent|gateway|hermes_cli|tui_gateway)/")
+                    (hermesPatch ./hermes-matrix-mention-on-prompts.patch "wheel" "^b/(gateway|plugins)/")
                   ];
                 });
               }
@@ -115,6 +116,11 @@ let
   # duplicate; a background process outlives its delegation (upstream's
   # persist_on_release) and its end is spoken or lands in the chat
   # (hermes-voice-call-tasks.patch, local).
+  # Clarify and approval prompts on Matrix mention the room's allowed users
+  # when MATRIX_MENTION_ON_PROMPTS is set, so a user whose push rules only
+  # push mentions from the bot still gets pinged for decisions; the clarify
+  # card is marked as a decision prompt like its text fallback already was
+  # (hermes-matrix-mention-on-prompts.patch, local).
   package =
     self.inputs.hermes-agent.packages.${pkgs.stdenv.hostPlatform.system}.default.override
       (old: {

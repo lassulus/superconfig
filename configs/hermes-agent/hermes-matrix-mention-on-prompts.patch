@@ -1,0 +1,132 @@
+diff --git a/gateway/run_turn_runner.py b/gateway/run_turn_runner.py
+index 5183b767..076ba3bb 100644
+--- a/gateway/run_turn_runner.py
++++ b/gateway/run_turn_runner.py
+@@ -736,7 +736,9 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
+         choices = list(choices) if choices else None
+         send_kwargs = dict(
+             chat_id=ctx._status_chat_id, question=question, choices=choices, clarify_id=clarify_id,
+-            session_key=session_key, metadata=ctx._status_thread_metadata,
++            # A human-decision prompt, like the text fallback and approvals: Telegram's "important"
++            # mode pushes it and Matrix (mention_on_prompts) mentions the user.
++            session_key=session_key, metadata={**(ctx._status_thread_metadata or {}), "is_approval_prompt": True},
+         )
+ 
+         def _text_fallback():
+diff --git a/plugins/platforms/matrix/adapter.py b/plugins/platforms/matrix/adapter.py
+index d39c86b3..80017079 100644
+--- a/plugins/platforms/matrix/adapter.py
++++ b/plugins/platforms/matrix/adapter.py
+@@ -702,6 +702,10 @@ class MatrixAdapter(BasePlatformAdapter):
+         raw_session_scope = str(_extra_or_secret(config.extra, "session_scope", "MATRIX_SESSION_SCOPE", "auto")).strip().lower()
+         self._matrix_session_scope = raw_session_scope if raw_session_scope in {"auto", "room", "thread"} else "auto"
+         self._process_notices: bool = self._extra_truthy(config, "process_notices", "MATRIX_PROCESS_NOTICES", "false")
++        # Decision prompts (clarify, approvals) @-mention the room's humans, so users whose push
++        # rules keep the bot quiet unless it mentions them still get pinged for those.
++        self._mention_on_prompts: bool = self._extra_truthy(
++            config, "mention_on_prompts", "MATRIX_MENTION_ON_PROMPTS", "false")
+         self._reactions_enabled: bool = str(_extra_or_secret(config.extra, "reactions", "MATRIX_REACTIONS", "true")).lower() not in {"false", "0", "no"}
+         self._pending_reactions: dict[tuple[str, str], str] = {}
+         # Let the final message land before redacting reactions ("missing event" in some
+@@ -1231,6 +1235,10 @@ class MatrixAdapter(BasePlatformAdapter):
+         metadata: Optional[dict[str, Any]] = None) -> SendResult:
+         if not content:
+             return SendResult(success=True)
++        if self._mention_on_prompts and (metadata or {}).get("is_approval_prompt"):
++            missing = [m for m in await self._prompt_mentions(chat_id) if m not in content]
++            if missing:
++                content = " ".join(missing) + " " + content
+         last_event_id = None
+         for chunk in self.truncate_message(
+                 self.format_message(content), self.max_message_length, len_fn=self.message_len_fn):
+@@ -2625,6 +2633,23 @@ class MatrixAdapter(BasePlatformAdapter):
+                 return str(value)
+         return None
+ 
++    async def _prompt_mentions(self, room_id: str) -> list[str]:
++        """Users a decision prompt mentions: the room's other members, only allowed users when
++        MATRIX_ALLOWED_USERS is set (other bots and guests in a shared room are not pinged)."""
++        members = None
++        state_store = getattr(self._client, "state_store", None) if self._client else None
++        if state_store:
++            with suppress(Exception):
++                members = await state_store.get_members(room_id)
++        client = getattr(self, "_client", None)
++        if members is None and client is not None and hasattr(client, "joined_members"):
++            with suppress(Exception):
++                members = getattr(await client.joined_members(room_id), "members", None)
++        others = [str(m) for m in members or [] if str(m) != self._user_id]
++        if self._allowed_user_ids:
++            others = [m for m in others if m in self._allowed_user_ids]
++        return others
++
+     async def _get_room_member_count(self, room_id: str) -> Optional[int]:
+         """state_store first (cached), then a direct joined_members API query."""
+         state_store = getattr(self._client, "state_store", None) if self._client else None
+diff --git a/tests/plugins/platforms/matrix/test_mention_on_prompts.py b/tests/plugins/platforms/matrix/test_mention_on_prompts.py
+new file mode 100644
+index 00000000..8920fa6f
+--- /dev/null
++++ b/tests/plugins/platforms/matrix/test_mention_on_prompts.py
+@@ -0,0 +1,61 @@
++"""Decision prompts mention the room's humans when ``mention_on_prompts`` is on.
++
++Users whose push rules keep the bot quiet unless it mentions them (updates still land unread in the
++room) need clarify and approval prompts to ping them: those carry ``is_approval_prompt``.
++"""
++
++from types import SimpleNamespace
++
++import pytest
++
++from gateway.config import PlatformConfig
++
++ROOM = "!room:example.org"
++
++
++def _make_adapter(extra=None, members=("@bot:example.org", "@human:example.org")):
++    from plugins.platforms.matrix.adapter import MatrixAdapter
++
++    adapter = MatrixAdapter(PlatformConfig(enabled=True, token="syt_test_token", extra={
++        "homeserver": "https://matrix.example.org", "user_id": "@bot:example.org", **(extra or {})}))
++    adapter._user_id = "@bot:example.org"
++    sent = []
++
++    async def get_members(room_id):
++        return list(members)
++
++    async def _send_room_message(chat_id, msg_content):
++        sent.append(msg_content)
++        return "$event"
++
++    adapter._client = SimpleNamespace(state_store=SimpleNamespace(get_members=get_members))
++    adapter._send_room_message = _send_room_message
++    return adapter, sent
++
++
++@pytest.mark.asyncio
++async def test_prompt_mentions_the_other_member():
++    adapter, sent = _make_adapter({"mention_on_prompts": "true"})
++    await adapter.send(ROOM, "Merge it?", metadata={"is_approval_prompt": True})
++    assert sent[0]["body"].startswith("@human:example.org ")
++    assert sent[0]["m.mentions"] == {"user_ids": ["@human:example.org"]}
++
++
++@pytest.mark.asyncio
++async def test_plain_messages_and_default_config_mention_nobody():
++    adapter, sent = _make_adapter({"mention_on_prompts": "true"})
++    await adapter.send(ROOM, "CI is green.")
++    off, off_sent = _make_adapter()
++    await off.send(ROOM, "Merge it?", metadata={"is_approval_prompt": True})
++    assert "m.mentions" not in sent[0] and "m.mentions" not in off_sent[0]
++
++
++@pytest.mark.asyncio
++async def test_only_allowed_users_and_no_double_mention(monkeypatch):
++    monkeypatch.setenv("MATRIX_ALLOWED_USERS", "@human:example.org")
++    adapter, sent = _make_adapter(
++        {"mention_on_prompts": "true"}, members=("@bot:example.org", "@human:example.org", "@otherbot:example.org"))
++    await adapter.send(ROOM, "Merge it?", metadata={"is_approval_prompt": True})
++    await adapter.send(ROOM, "@human:example.org merge it?", metadata={"is_approval_prompt": True})
++    assert sent[0]["m.mentions"] == {"user_ids": ["@human:example.org"]}
++    assert sent[1]["body"] == "@human:example.org merge it?"

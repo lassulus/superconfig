@@ -299,6 +299,10 @@ in
       # slopulus-voice.nix). Without it cron delivery fails with "no delivery
       # target resolved for deliver=matrix".
       MATRIX_HOME_ROOM = "!QSmQTYGdeExThpCqNh:lassul.us";
+      # lass's push rules leave messages from slopulus unread without a
+      # phone push unless they mention him; clarify and approval prompts
+      # mention him so decisions still ping (hermes-matrix-mention-on-prompts.patch).
+      MATRIX_MENTION_ON_PROMPTS = "true";
 
       # lass's calendar on neoprism (configs/stalwart/calendar.nix), shared
       # with slopulus' account, for the calendar skill; CALDAV_PASSWORD (its
