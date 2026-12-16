@@ -18,8 +18,9 @@ const VORLAUF_MAX = 90.0;
 const DIM = 0x333333;
 const GREY = 0x888888;
 const FIRE = 0xff5500;
-// c-base and plain: the event lanes, outermost first
-const LANE_COLORS = [0x00aaff, 0x55ff55, 0xff55ff] as Array<Number>;
+// c-base and plain: one colour per event, in order of start time; none of
+// the status colours, repeated only after the last
+const EVENT_COLORS = [0x00aaff, 0x55ff55, 0xff55ff, 0xffff55, 0x00ffff, 0xaa77ff] as Array<Number>;
 const LIGHT = 0xffaa00;
 
 class FaceView extends WatchUi.WatchFace {
@@ -173,9 +174,11 @@ class FaceView extends WatchUi.WatchFace {
         dc.setColor(DIM, Graphics.COLOR_TRANSPARENT);
         dc.drawCircle(cx, cy, r);
         dc.setPenWidth(pen);
-        // end of the last event on each lane, greedy by start time
+        // end of the last event on each lane (at most 3), greedy by start time
         var laneEnds = [] as Array<Number>;
         var lines = [] as Array<[String, Number]>;
+        // events of the window so far, for their colour
+        var n = 0;
         for (var i = 0; i < events.size(); i++) {
             var event = events[i];
             var start = event[0] as Number;
@@ -185,22 +188,24 @@ class FaceView extends WatchUi.WatchFace {
             if (to <= from) {
                 continue;
             }
+            var eventColor = EVENT_COLORS[n % EVENT_COLORS.size()];
+            n++;
             var lane = 0;
             while (lane < laneEnds.size() && laneEnds[lane] > from) {
                 lane++;
             }
             var color = GREY;
-            if (lane < LANE_COLORS.size()) {
+            if (lane < 3) {
                 if (lane == laneEnds.size()) {
                     laneEnds.add(to);
                 } else {
                     laneEnds[lane] = to;
                 }
-                color = stale || end <= now ? GREY : LANE_COLORS[lane];
+                color = stale || end <= now ? GREY : eventColor;
                 dc.setColor(color, Graphics.COLOR_TRANSPARENT);
                 arc(dc, r - lane * (pen + 3), from * 360 / span, to * 360 / span);
             }
-            if (end > now && lines.size() < LANE_COLORS.size()) {
+            if (end > now && lines.size() < 3) {
                 var hhmm = (start / 60).format("%02d") + ":" + (start % 60).format("%02d");
                 lines.add([hhmm + " " + (event[2] as String), color]);
             }
