@@ -9,7 +9,7 @@ let
   vars = config.secrets.store;
 in
 {
-  imports = [ ../../configs/hermes-agent ];
+  imports = [ ./.. ];
 
   # Hermes for brockman development with kmein, reachable over Matrix as
   # @hermes-brockman:lassul.us. Unit hermes-brockman.service, user and group

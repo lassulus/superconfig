@@ -1,6 +1,6 @@
 {
   # Public door to slopulus' Hermes Webapp on coaxmetal
-  # (machines/coaxmetal/hermes-webapp.nix): TLS ends here, the nginx on
+  # (configs/hermes-agent/bots/slopulus-webapp.nix): TLS ends here, the nginx on
   # coaxmetal:9121 (retiolum) forwards to the gateway. The Webapp signs in
   # itself, against the Zitadel app below. WebSockets and long-lived
   # connections; coaxmetal can be asleep or off the mesh, so connect fails

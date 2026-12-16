@@ -28,11 +28,11 @@
     ../../configs/services/matrix/bridges
     ../../configs/tv-proxy.nix
     # Hermes agent for brockman development with kmein
-    ./hermes-brockman.nix
+    ../../configs/hermes-agent/bots/brockman.nix
     # Hermes agent for administrating dma.lassul.us with Domi
-    ./hermes-dma.nix
+    ../../configs/hermes-agent/bots/dma.nix
     # Hermes agent for the c3gsm Matrix room
-    ./hermes-c3gsm.nix
+    ../../configs/hermes-agent/bots/c3gsm.nix
     # its staging instances (*.c3gsm.lassul.us through neoprism)
     ../../configs/services/c3gsm-staging/host.nix
     ./backup.nix

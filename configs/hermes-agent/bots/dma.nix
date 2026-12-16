@@ -22,7 +22,7 @@ let
   ];
 in
 {
-  imports = [ ../../configs/hermes-agent ];
+  imports = [ ./.. ];
 
   # Hermes for administrating the NixOS server dma.lassul.us together with
   # Domi, as a Telegram bot (BotFather token) in a Telegram group with lass

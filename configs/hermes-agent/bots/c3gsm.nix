@@ -7,13 +7,13 @@
 let
   cfg = config.lass.hermes.instances.c3gsm;
   vars = config.secrets.store;
-  staging = import ../../configs/services/c3gsm-staging/common.nix;
+  staging = import ../../services/c3gsm-staging/common.nix;
 
   # The c3gsm room in lass's Clank space. Everyone in it may talk to the bot.
   room = "!AesLMLTyQE7w2Y6mE4AEwaGd-xmFs2KtV7tdux6p1pg";
 in
 {
-  imports = [ ../../configs/hermes-agent ];
+  imports = [ ./.. ];
 
   # Hermes for the c3gsm room, reachable over Matrix as
   # @hermes-c3gsm:lassul.us. Unit hermes-c3gsm.service, user and group

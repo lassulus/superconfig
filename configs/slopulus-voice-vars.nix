@@ -1,7 +1,7 @@
 { lib, ... }:
 {
   # Bearer token of slopulus-voice's API routes. Shared: coaxmetal
-  # (machines/coaxmetal/slopulus-voice.nix) checks it, neoprism
+  # (configs/hermes-agent/bots/slopulus-voice.nix) checks it, neoprism
   # (configs/slopulus-proxy.nix) adds it to logged-in requests to
   # assist.lassul.us. Both machines import this file so the shared secret
   # definition stays identical. Read it out for clients on retiolum with

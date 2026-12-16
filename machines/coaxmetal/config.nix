@@ -24,9 +24,9 @@
     ../../configs/services/agentd
     ../../configs/monitoring/server.nix
     ./strom.nix
-    ./slopulus.nix
-    ./slopulus-voice.nix
-    ./hermes-webapp.nix
+    ../../configs/hermes-agent/bots/slopulus.nix
+    ../../configs/hermes-agent/bots/slopulus-voice.nix
+    ../../configs/hermes-agent/bots/slopulus-webapp.nix
     ./watch-context.nix
     # Helios voting (vote.lassul.us)
     ./backup.nix

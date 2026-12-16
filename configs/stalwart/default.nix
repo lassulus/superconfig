@@ -78,7 +78,7 @@ in
         # tranquil-pds (configs/services/git/pds.nix): email verification and
         # password resets
         "pds@${domain}" = { };
-        # slopulus, the agent on coaxmetal (machines/coaxmetal/slopulus.nix);
+        # slopulus, the agent on coaxmetal (configs/hermes-agent/bots/slopulus.nix);
         # hermes@ is its old address, slop@ agentd's.
         "slopulus@${domain}".aliases = [
           "hermes@${domain}"

@@ -36,7 +36,7 @@ let
     # slopulus' account: its PRs from its fork (instead of crit reviews),
     # also those of the update-pkgs and cve-watch bots
     "slopulus@lassul.us" = { };
-    # hermes-dma (machines/styx/hermes-dma.nix): pushes to the dma repo
+    # hermes-dma (configs/hermes-agent/bots/dma.nix): pushes to the dma repo
     # on knot.lassul.us
     "hermes-dma@lassul.us" = {
       handle = "hermes-dma";

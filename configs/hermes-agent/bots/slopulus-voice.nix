@@ -14,7 +14,7 @@ let
   voiceCallsRoom = "!Thd1S8q0NG33XpPn1ZMgw_ahLowb3adgt7_sIy7Hw2E";
 in
 {
-  imports = [ ../../configs/slopulus-voice-vars.nix ];
+  imports = [ ../../slopulus-voice-vars.nix ];
 
   lass.ports."8790" = "slopulus-voice";
 
@@ -24,7 +24,7 @@ in
   # https://assist.lassul.us through neoprism (configs/slopulus-proxy.nix).
   #
   # SECURITY: the page drives slopulus, which has terminal tools and code
-  # execution as lass (machines/coaxmetal/slopulus.nix). The access token
+  # execution as lass (configs/hermes-agent/bots/slopulus.nix). The access token
   # (configs/slopulus-voice-vars.nix) and the Android app's token
   # (hermes-voice-app below) are the gates on every API route; treat both
   # like the hermes-api key. The app takes calls from the headset button with
@@ -101,7 +101,7 @@ in
   # to the task's session so replies there continue it.
   services.hermes-agent.extraPlugins = [
     (pkgs.runCommand "slopulus-voice" { } ''
-      cp -r ${../../tools/slopulus-voice/hermes-plugin} $out
+      cp -r ${../../../tools/slopulus-voice/hermes-plugin} $out
     '')
   ];
   services.hermes-agent.environment = {

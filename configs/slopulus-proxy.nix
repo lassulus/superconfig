@@ -27,7 +27,7 @@ in
 {
   imports = [ ./slopulus-voice-vars.nix ];
 
-  # Public door to slopulus-voice on coaxmetal (machines/coaxmetal/slopulus-voice.nix):
+  # Public door to slopulus-voice on coaxmetal (configs/hermes-agent/bots/slopulus-voice.nix):
   # the voice page for the phone. Everything but the files Chrome fetches
   # without cookies to install the page needs a login on id.lassul.us
   # (oauth2-proxy below, via auth_request); logged-in requests get

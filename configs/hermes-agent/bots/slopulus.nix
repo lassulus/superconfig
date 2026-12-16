@@ -64,13 +64,13 @@ in
   };
 
   imports = [
-    ../../configs/hermes-agent
+    ./..
     # Phone-approved ssh for the agent: the phonetpm user service runs in the
     # hermes user manager (the module sets linger), see SSH_AUTH_SOCK below.
-    ../../configs/phonetpm.nix
+    ../../phonetpm.nix
     # BROWSER_SESSIONS_TOKEN in hermes-env: create and kill browser sessions
     # over the gateway's API (tools/browser-sessions/api.go)
-    ../../configs/services/browser-sessions/api-tokens.nix
+    ../../services/browser-sessions/api-tokens.nix
   ];
 
   # slopulus: Hermes Agent (Nous Research), an autonomous agent run as a
@@ -196,7 +196,7 @@ in
       base_url = "http://atlas.r:8080/v1";
     };
 
-    # Live voice is GPT-Live in the Webapp (hermes-webapp.nix): pressing the
+    # Live voice is GPT-Live in the Webapp (slopulus-webapp.nix): pressing the
     # voice button opens a WebRTC session from the browser to OpenAI's
     # gpt-live-1, which hands real work to slopulus as normal turns. The key
     # (VOICE_TOOLS_OPENAI_KEY in hermes-env) stays here; the gateway creates
@@ -533,7 +533,7 @@ in
             EMAIL_PASSWORD=$(cat "$in"/slopulus-stalwart/mail)
             HASS_TOKEN=$(cat "$in"/hermes-homeassistant/token)
             AGENTD_TOKEN=$(cat "$in"/agentd/hermes-token)
-            BROWSER_SESSIONS_URL=https://${(import ../../configs/services/browser-sessions/common.nix).domain}
+            BROWSER_SESSIONS_URL=https://${(import ../../services/browser-sessions/common.nix).domain}
             BROWSER_SESSIONS_TOKEN=$(cat "$in"/browser-sessions-api/hermes-token)
             HERMES_DASHBOARD_OIDC_CLIENT_ID=$(cat "$in"/hermes-webapp-oidc/client-id)
             VOICE_TOOLS_OPENAI_KEY=$(cat "$in"/hermes-voice-openai/api-key)

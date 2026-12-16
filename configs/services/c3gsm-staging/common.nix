@@ -1,4 +1,4 @@
-# Staging instances of the c3gsm room's Hermes (machines/styx/hermes-c3gsm.nix):
+# Staging instances of the c3gsm room's Hermes (configs/hermes-agent/bots/c3gsm.nix):
 # https://<name>.c3gsm.lassul.us ends TLS on `proxy` (proxy.nix: wildcard
 # cert, login on id.lassul.us for the Zitadel project c3gsm) and goes over
 # retiolum to a Caddy on `backend` (host.nix), whose Caddyfile the bot edits
