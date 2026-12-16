@@ -247,22 +247,16 @@ in
           prompts.password.description = "Password of the outside mailbox ${key} at ${box.host}";
           files.address = { };
           files.password = { };
-          # random, changes on every generate; restarts stalwart
-          files.revision.backend = "in_repo";
           generate =
             { pkgs, ... }:
             lib.getExe (
               pkgs.writeShellApplication {
                 name = "outside-${key}";
-                runtimeInputs = [
-                  pkgs.coreutils
-                  pkgs.util-linux
-                ];
+                runtimeInputs = [ pkgs.coreutils ];
                 excludeShellChecks = [ "SC2154" ];
                 text = ''
                   tr -d '[:space:]' < "$prompts/address" > "$out/address"
                   cat "$prompts/password" > "$out/password"
-                  uuidgen > "$out/revision"
                 '';
               }
             );
@@ -275,12 +269,26 @@ in
   systemd.services.stalwart = {
     wants = [ "zitadel-reconcile.service" ];
     after = [ "zitadel-reconcile.service" ];
-    # a new 40c3 recipient list or outside mailbox login (revision)
-    # applies it
-    restartTriggers = lib.concatMap (rev: lib.optional rev.exists rev.value) (
-      [ vars.mailserver-40c3.files."revision" ]
-      ++ lib.mapAttrsToList (key: _: vars."outside-${key}".files.revision) outsideMailboxes.mailboxes
-    );
+  };
+  # Stalwart loads the 40c3 recipients and the outside mailboxes' logins as
+  # credentials at its start: a deploy changing them restarts it.
+  # outside-mailboxes reads its credentials anew on every run.
+  systemd.paths.stalwart-secrets = {
+    wantedBy = [ "multi-user.target" ];
+    pathConfig.PathChanged = [
+      vars.mailserver-40c3.files."virtual".path
+    ]
+    ++ lib.concatMap (key: [
+      vars."outside-${key}".files.address.path
+      vars."outside-${key}".files.password.path
+    ]) (lib.attrNames outsideMailboxes.mailboxes);
+  };
+  systemd.services.stalwart-secrets = {
+    description = "Restart Stalwart for changed secrets";
+    serviceConfig = {
+      Type = "oneshot";
+      ExecStart = "${config.systemd.package}/bin/systemctl try-restart stalwart.service";
+    };
   };
   systemd.services.bulwark = {
     wants = [ "zitadel-reconcile.service" ];
@@ -433,8 +441,6 @@ in
   secrets.store.mailserver-40c3 = {
     prompts.recipients.description = "40c3@lassul.us recipients, one per line";
     files."virtual" = { };
-    # random, changes on every generate; restarts stalwart
-    files."revision".backend = "in_repo";
     generate =
       { pkgs, ... }:
       lib.getExe (
@@ -443,13 +449,11 @@ in
           runtimeInputs = [
             pkgs.coreutils
             pkgs.gnused
-            pkgs.util-linux
           ];
           excludeShellChecks = [ "SC2154" ];
           text = ''
             printf '40c3@lassul.us %s\n' \
               "$(sed 's/[[:space:]]//g; /^$/d' "$prompts/recipients" | paste -sd,)" > "$out/virtual"
-            uuidgen > "$out/revision"
           '';
         }
       );
