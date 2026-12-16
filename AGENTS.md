@@ -173,6 +173,9 @@ Deployed secrets are root:root 0400, there is no owner option: a service
 not running as root gets one with `serviceConfig.LoadCredential =
 "<id>:<path>"` and reads `/run/credentials/<unit>.service/<id>`
 (`$CREDENTIALS_DIRECTORY/<id>`).
+The activation renames only new or changed files into `/run/secrets`, so a
+service that must pick up a new value gets a path unit with `PathChanged=`
+on the secret's path (e.g. `stalwart-secrets` in configs/stalwart).
 
 ## Adding New Machines
 

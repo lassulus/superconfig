@@ -165,6 +165,20 @@ pkgs.testers.runNixOSTest {
         isNormalUser = true;
         hashedPasswordFile = config.secrets.store.hash.files.hash.path;
       };
+      # started by a path unit on each change of watched/v
+      secrets.store.watched = {
+        files.v = { };
+        generate = script ''head -c 16 /dev/urandom | od -An -tx1 >"$out"/v'';
+      };
+      systemd.paths.watched = {
+        wantedBy = [ "multi-user.target" ];
+        pathConfig.PathChanged = config.secrets.store.watched.files.v.path;
+      };
+      systemd.services.watched = {
+        serviceConfig.Type = "oneshot";
+        script = "echo >>/tmp/watched";
+      };
+
       # a service not running as root gets a secret as credential
       systemd.services.svc = {
         serviceConfig = {
@@ -268,7 +282,7 @@ pkgs.testers.runNixOSTest {
     t.assertIn("Running fixup for 'prompt/answer' (2 prompt(s))", out)
     for name in ["existing", "common"]:
       t.assertIn(f"Skipping '{name}'", out)
-    for name in ["derived", "undeployed", "hash", "ssh-keygen", "early", "pair", "shared-new", "asked", "asked-multi"]:
+    for name in ["derived", "undeployed", "hash", "ssh-keygen", "early", "pair", "shared-new", "asked", "asked-multi", "watched"]:
       t.assertIn(f"Updating '{name}'", out)
     t.assertEqual("v a l", machine.succeed(env + "pass show clan-vars/per-machine/machine/asked/key"))
     t.assertEqual("line 1\nline 2\n", machine.succeed(env + "pass show clan-vars/per-machine/machine/asked-multi/text"))
@@ -329,12 +343,43 @@ pkgs.testers.runNixOSTest {
     machine.succeed("rm -f /tmp/shows")
     machine.succeed(remote)
     machine.succeed("grep -q hash/hash /tmp/shows")
-    # reinstalled over the mounted /run/secrets, both backends' files again
+    # reinstalled into the mounted /run/secrets, both backends' files again
     machine.succeed("/run/current-system/activate")
     machine.succeed(
       "test \"$(cat /run/secrets/shared/common/token)\" = shared-token",
       "test \"$(getent shadow alice | cut -d: -f2)\" = \"$(cat /run/secrets/per-machine/machine/hash/hash)\"",
       "test \"$(findmnt -n -o TARGET /run/secrets | wc -l)\" = 1",
+    )
+
+    # the same values again: no file is touched, the path unit stays quiet;
+    # a file not in the tarball (a removed secret) disappears
+    stat = "find /run/secrets -type f -printf '%P %i %Y %m %u\\n' | sort"
+    # watched.path started before the first install mounted the tmpfs over
+    # the dir it watched; on boot the activation mounts it before systemd runs
+    machine.succeed("systemctl restart watched.path", "rm -f /tmp/watched")
+    before = machine.succeed(stat)
+    machine.succeed(
+      "mkdir -p /run/secrets/per-machine/machine/removed",
+      "echo x >/run/secrets/per-machine/machine/removed/f",
+      "/run/current-system/activate",
+    )
+    machine.succeed(
+      "test ! -e /run/secrets/per-machine/machine/removed",
+      "test ! -e /run/secrets/.staging",
+      "test \"$(stat -c %a /run/secrets)\" = 511",
+    )
+    t.assertEqual(before, machine.succeed(stat))
+    machine.sleep(2)
+    machine.succeed("test ! -e /tmp/watched")
+
+    # a new watched/v is renamed into place, the path unit fires
+    old = machine.succeed("cat /run/secrets/per-machine/machine/watched/v")
+    machine.succeed(cli.format("generate -g watched"), remote, "/run/current-system/activate")
+    t.assertNotEqual(old, machine.succeed("cat /run/secrets/per-machine/machine/watched/v"))
+    machine.wait_until_succeeds("test -e /tmp/watched")
+    machine.succeed(
+      "test \"$(stat -c '%u:%g %a' /run/secrets/per-machine/machine/watched/v)\" = '0:0 400'",
+      "test \"$(cat /run/secrets/shared/common/token)\" = shared-token",
     )
 
     # a generate failing after it read an answer keeps the answer, the next

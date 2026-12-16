@@ -99,11 +99,16 @@ let
     lib.filterAttrs (name: _: deployed name != [ ]) backends
   );
 
-  # copy of clan-core's (nixosModules/clanCore/vars/secret/password-store.nix),
-  # extracting several tarballs; a missing one (no deploy yet) changes nothing
+  # after clan-core's (nixosModules/clanCore/vars/secret/password-store.nix),
+  # extracting several tarballs; a missing one (no deploy yet) changes nothing.
+  # Installs file by file into the one tmpfs, so watchers of a file (path
+  # units, inotify) see only its changes.
   installSecretTarball = pkgs.writeShellApplication {
     name = "install-secret-tarball";
     runtimeInputs = [
+      pkgs.coreutils
+      pkgs.diffutils
+      pkgs.findutils
       pkgs.gnutar
       pkgs.gzip
       pkgs.util-linux
@@ -121,7 +126,6 @@ let
         fi
       done
 
-      set -x
       echo "installing secrets from $* to $target" >&2
 
       extract() {
@@ -132,28 +136,52 @@ let
         done
       }
 
-      mkdir -p "$target".tmp "$target"
-      if mountpoint -q "$target"; then
-        # Prepare new mount with secrets in a staging location.
-        mount -t tmpfs -o noswap tmpfs "$target".tmp
-        chmod 511 "$target".tmp
-        extract "$target".tmp "$@"
-
-        # Attach a fresh bind of the staged mount BENEATH the live target,
-        # then unmount the old top atomically. `mount --bind --beneath`
-        # avoids the stacked-mount accumulation that a plain `--move` would
-        # produce on shared subtrees, and matches the clone+move semantics
-        # the previous `move-mount --detached --beneath` helper provided.
-        # Requires util-linux >= 2.40.
-        mount --bind --beneath "$target".tmp "$target"
-        umount --lazy "$target"
-        umount "$target".tmp
-        rmdir "$target".tmp
-      else
+      mkdir -p "$target"
+      if ! mountpoint -q "$target"; then
         mount -t tmpfs -o noswap tmpfs "$target"
         chmod 511 "$target"
-        extract "$target" "$@"
       fi
+
+      # on the same tmpfs, so that rename(2) moves a file into place atomically
+      staging=$target/.staging
+      rm -rf "$staging"
+      mkdir -m 700 "$staging"
+      extract "$staging" "$@"
+
+      # gone from the tarball: removed
+      mapfile -d "" old < <(find "$target" -mindepth 1 -path "$staging" -prune -o -printf '%P\0')
+      for p in "''${old[@]}"; do
+        if [ ! -e "$staging/$p" ] && [ ! -L "$staging/$p" ]; then
+          rm -rf "''${target:?}/$p"
+        fi
+      done
+
+      # new dirs, with the tarball's owner and mode
+      mapfile -d "" dirs < <(find "$staging" -mindepth 1 -type d -printf '%P\0')
+      for d in "''${dirs[@]}"; do
+        if [ -L "$target/$d" ] || [ ! -d "$target/$d" ]; then
+          rm -rf "''${target:?}/$d"
+          mkdir "$target/$d"
+        fi
+        chown --reference="$staging/$d" "$target/$d"
+        chmod --reference="$staging/$d" "$target/$d"
+      done
+
+      # new or changed files are renamed into place, unchanged ones keep
+      # their inode and mtime
+      mapfile -d "" files < <(find "$staging" -mindepth 1 ! -type d -printf '%P\0')
+      for f in "''${files[@]}"; do
+        if [ -d "$target/$f" ] && [ ! -L "$target/$f" ]; then
+          rm -rf "''${target:?}/$f"
+        fi
+        if [ -L "$staging/$f" ] || [ -L "$target/$f" ] ||
+          [ "$(stat -c '%a %u %g' "$staging/$f")" != "$(stat -c '%a %u %g' "$target/$f" 2>/dev/null)" ] ||
+          ! cmp -s "$staging/$f" "$target/$f"; then
+          mv -fT "$staging/$f" "$target/$f"
+        fi
+      done
+
+      rm -rf "$staging"
     '';
   };
 in
@@ -211,7 +239,9 @@ in
     secrets.backends.store = lib.mapAttrs (name: b: passBackend (b // { inherit name; })) backends;
 
     # installs what deploy uploaded before users (password hashes), all
-    # root:root 0400; services that don't run as root use LoadCredential
+    # root:root 0400; services that don't run as root use LoadCredential.
+    # A changed file is replaced, not rewritten: a path unit watching it
+    # needs PathChanged= (IN_MOVED_TO), not PathModified= alone.
     system.activationScripts = lib.mkIf (tarballs != [ ]) {
       setupSecrets = lib.stringAfter [ "specialfs" ] ''
         [ -e /run/current-system ] || echo setting up secrets...
