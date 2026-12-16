@@ -45,6 +45,13 @@
   lists,
   # mail to an address also goes to these addresses
   copies,
+  # { account, mailboxes = { <key> = { host, smtpPort, addressFile,
+  # passwordFile, ... }; } }: mailboxes at an outside provider whose
+  # addresses `account` sends as, through the provider's submission port
+  # (smtpPort, implicit TLS) logged in as the address. The address is read
+  # from its file at every start (./plan.py), it is in neither the plan
+  # nor the Nix store
+  outsideMailboxes,
   # { owner, grantee, type (Mailbox or Calendar), rights (JMAP) }: on all of
   # the owner's mailboxes or calendars
   shares,
@@ -87,6 +94,7 @@ let
           rewriteDomains
           lists
           copies
+          outsideMailboxes
           ;
         spamFilterRules = "${package.spam-filter}/spam-filter-rules.json.gz";
         inherit ports;
@@ -191,7 +199,13 @@ in
         lib.mapAttrsToList (name: file: "${name}:${file}") (
           builtins.removeAttrs credentials [ "admin-env" ]
         )
-        ++ lib.mapAttrsToList (name: file: "${name}:${file}") memberFiles;
+        ++ lib.mapAttrsToList (name: file: "${name}:${file}") memberFiles
+        ++ lib.concatLists (
+          lib.mapAttrsToList (key: box: [
+            "outside-${key}-address:${box.addressFile}"
+            "outside-${key}-password:${box.passwordFile}"
+          ]) outsideMailboxes.mailboxes
+        );
       EnvironmentFile = [
         credentials.admin-env
         oidc.envFile

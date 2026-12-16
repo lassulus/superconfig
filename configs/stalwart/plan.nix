@@ -13,11 +13,23 @@
   rewriteDomains,
   lists,
   copies,
+  outsideMailboxes,
   ports,
   spamFilterRules,
   credential,
 }:
 let
+  # The outside mailboxes' addresses are only in their credential files
+  # (outside-<key>-address); ./plan.py puts them in where these markers are:
+  # - { "$outside" = { mailbox; format; }; }: format with {address},
+  #   {local} and {domain} of that mailbox;
+  # - "$outsideDomains" in an object: one Domain per domain of the
+  #   addresses (dom-<domain>) with this value and its name;
+  # - { "$outsideAliases" = aliases; }: the aliases and the addresses.
+  # The addresses are aliases of their account: Stalwart lists an
+  # account's addresses as its identities and sends only from those.
+  hasOutside = outsideMailboxes.mailboxes != { };
+  outside = mailbox: format: { "$outside" = { inherit mailbox format; }; };
   # plan ids: #dom-lassul.us, #acc-lass@lassul.us
   ref = prefix: name: "#${prefix}-${name}";
   localPart = address: lib.head (lib.splitString "@" address);
@@ -116,6 +128,16 @@ in
         }
       ) domains
     )
+    // lib.optionalAttrs hasOutside {
+      # an outside mailbox's domain: only there for the alias; its other
+      # addresses are taken too (not refused as unknown here), and the
+      # route sends all of its mail to its MX
+      "$outsideDomains" = {
+        dkimManagement."@type" = "Manual";
+        certificateManagement."@type" = "Manual";
+        allowRelaying = true;
+      };
+    }
   ))
   (reconcile "DkimSignature" [ "domainId" "selector" ] {
     dkim = {
@@ -152,7 +174,14 @@ in
         nameAt address
         // {
           "@type" = "User";
-          aliases = objectList (map nameAt (account.aliases or [ ]));
+          aliases =
+            let
+              aliases = objectList (map nameAt (account.aliases or [ ]));
+            in
+            if hasOutside && address == outsideMailboxes.account then
+              { "$outsideAliases" = aliases; }
+            else
+              aliases;
         }
       )
     ) accounts
@@ -214,6 +243,57 @@ in
   # hosts, as postfix's permit_mynetworks before reject_non_fqdn_helo_hostname
   (update "MtaStageEhlo" {
     rejectNonFqdn = expression [ (lib.nameValuePair inbound "true") ] "false";
+  })
+  # Stalwart's default routes (mx, local), and one through each outside
+  # mailbox's provider, logged in as that mailbox (the SPF and DMARC of its
+  # domain pass only from there).
+  (reconcile "MtaRoute" [ "name" ] (
+    {
+      mx = {
+        "@type" = "Mx";
+        name = "mx";
+        description = "MX delivery route";
+        maxMxHosts = 2;
+        maxMultihomed = 2;
+      };
+      local = {
+        "@type" = "Local";
+        name = "local";
+        description = "Local delivery route";
+      };
+    }
+    // lib.mapAttrs' (
+      key: box:
+      lib.nameValuePair "outside-${key}" {
+        "@type" = "Relay";
+        name = "outside-${key}";
+        description = outside key "{address} at ${box.host}";
+        inherit (box) host;
+        port = box.smtpPort;
+        implicitTls = true;
+        auth = {
+          "@type" = "Basic";
+          username = outside key "{address}";
+          secret = file "outside-${key}-password";
+        };
+      }
+    ) outsideMailboxes.mailboxes
+  ))
+  # Local delivery only for the domains of this plan (not the outside
+  # mailboxes' domains, which are only here for the aliases: mail to them
+  # goes to their MX), mail from an outside mailbox's address through its
+  # provider, the rest to the MX.
+  (update "MtaOutboundStrategy" {
+    route = expression (
+      [
+        (lib.nameValuePair (lib.concatMapStringsSep " || " (
+          name: "rcpt_domain == '${name}'"
+        ) domains) "'local'")
+      ]
+      ++ map (key: lib.nameValuePair (outside key "sender == '{address}'") "'outside-${key}'") (
+        lib.attrNames outsideMailboxes.mailboxes
+      )
+    ) "'mx'";
   })
   (update "MtaStageRcpt" {
     allowRelaying = expression [

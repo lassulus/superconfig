@@ -3,8 +3,10 @@
 # again without changes, app passwords created once into token files and
 # used for IMAP, SMTP and CalDAV, bearer tokens via introspection, relay
 # from localhost, catch-all, copies, a list with an outside member (envelope
-# sender rewritten), DKIM signing, the mailbox and calendar shares, and
-# Bulwark serving its login page with Stalwart reachable.
+# sender rewritten), DKIM signing, the mailbox and calendar shares,
+# Bulwark serving its login page with Stalwart reachable, and the outside
+# mailboxes against a provider (Postfix and Dovecot): sending as them
+# through the provider, mail to them through its MX.
 {
   pkgs,
   stalwart,
@@ -14,6 +16,26 @@ let
   domain = "example.org";
   issuer = "http://127.0.0.1:9000";
   tokenDir = "/var/lib/stalwart-tokens";
+  # the provider: MX of the outside domain, IMAP and submission
+  outsideDomain = "provider.example.net";
+  providerHost = "mx.${outsideDomain}";
+  # the addresses only in the files, as the answers to the prompts on
+  # neoprism
+  boxes = {
+    mailbox1 = "box1@${outsideDomain}";
+    mailbox2 = "box2@${outsideDomain}";
+  };
+  outsideMailboxes = {
+    account = "alice@${domain}";
+    mailboxes = lib.mapAttrs (key: _: {
+      host = providerHost;
+      imapPort = 993;
+      smtpPort = 465;
+      addressFile = "${secrets}/${key}-address";
+      passwordFile = "${secrets}/${key}-password";
+    }) boxes;
+  };
+  inherit (pkgs) lib;
   secrets =
     pkgs.runCommand "stalwart-test-secrets"
       {
@@ -31,6 +53,27 @@ let
         openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj /CN=mail.${domain} \
           -keyout $out/tls-key -out $out/tls-cert
         openssl genrsa -out $out/dkim 2048
+        # the provider's certificate, from a CA the Stalwart host trusts
+        openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj /CN=test-ca \
+          -addext keyUsage=critical,keyCertSign,cRLSign \
+          -keyout ca-key -out $out/ca-cert
+        openssl req -newkey rsa:2048 -nodes -subj /CN=${providerHost} \
+          -keyout $out/provider-key -out provider.csr
+        cat > ext <<EOF
+        subjectAltName=DNS:${providerHost}
+        basicConstraints=critical,CA:FALSE
+        keyUsage=critical,digitalSignature,keyEncipherment
+        extendedKeyUsage=serverAuth
+        subjectKeyIdentifier=hash
+        authorityKeyIdentifier=keyid
+        EOF
+        openssl x509 -req -in provider.csr -CA $out/ca-cert -CAkey ca-key -CAcreateserial \
+          -days 3650 -extfile ext -out $out/provider-cert
+        ${lib.concatMapStrings (key: ''
+          echo '${boxes.${key}}' > $out/${key}-address
+          printf '${key}-pw' > $out/${key}-password
+          echo '${boxes.${key}}:{PLAIN}${key}-pw:5000:5000::/var/vmail/${boxes.${key}}' >> $out/dovecot-users
+        '') (lib.attrNames boxes)}
       '';
 
   idp = pkgs.writers.writePython3 "idp" { flakeIgnore = [ "E501" ]; } ''
@@ -98,8 +141,94 @@ let
 in
 pkgs.testers.runNixOSTest {
   name = "stalwart";
+  nodes.provider =
+    { ... }:
+    {
+      networking.firewall.allowedTCPPorts = [
+        25
+        465
+        993
+      ];
+      users.users.vmail = {
+        uid = 5000;
+        group = "vmail";
+        isSystemUser = true;
+      };
+      users.groups.vmail.gid = 5000;
+      systemd.tmpfiles.rules = [ "d /var/vmail 0700 vmail vmail -" ];
+      services.dovecot2 = {
+        enable = true;
+        package = pkgs.dovecot;
+        settings = {
+          dovecot_config_version = pkgs.dovecot.version;
+          dovecot_storage_version = pkgs.dovecot.version;
+          protocols = [
+            "imap"
+            "lmtp"
+          ];
+          mail_driver = "maildir";
+          mail_path = "~/Maildir";
+          ssl = "required";
+          ssl_server_cert_file = "${secrets}/provider-cert";
+          ssl_server_key_file = "${secrets}/provider-key";
+          "passdb passwd-file".passwd_file_path = "${secrets}/dovecot-users";
+          "userdb passwd-file".passwd_file_path = "${secrets}/dovecot-users";
+          "namespace inbox" = {
+            inbox = true;
+            separator = "/";
+            "mailbox Sent" = {
+              special_use = "\\Sent";
+              auto = "subscribe";
+            };
+            "mailbox Trash" = {
+              special_use = "\\Trash";
+              auto = "subscribe";
+            };
+          };
+          "service lmtp"."unix_listener /var/lib/postfix/queue/private/dovecot-lmtp" = {
+            user = "postfix";
+            group = "postfix";
+            mode = "0600";
+          };
+          "service auth"."unix_listener /var/lib/postfix/queue/private/auth" = {
+            user = "postfix";
+            group = "postfix";
+            mode = "0600";
+          };
+        };
+      };
+      systemd.services.dovecot = {
+        after = [ "postfix-setup.service" ];
+        wants = [ "postfix-setup.service" ];
+      };
+      services.postfix = {
+        enable = true;
+        enableSubmissions = true;
+        settings.main = {
+          myhostname = providerHost;
+          virtual_mailbox_domains = [ outsideDomain ];
+          virtual_transport = "lmtp:unix:private/dovecot-lmtp";
+          smtpd_tls_chain_files = [
+            "${secrets}/provider-key"
+            "${secrets}/provider-cert"
+          ];
+          smtpd_tls_security_level = "may";
+          smtpd_sasl_type = "dovecot";
+          smtpd_sasl_path = "private/auth";
+          # a mailbox sends only as itself, as at the real provider
+          smtpd_sender_login_maps = "pcre:${pkgs.writeText "logins" "/^(.*)$/ \${1}\n"}";
+        };
+        submissionsOptions = {
+          smtpd_sasl_auth_enable = "yes";
+          smtpd_client_restrictions = "permit_sasl_authenticated,reject";
+          smtpd_sender_restrictions = "reject_sender_login_mismatch";
+          smtpd_relay_restrictions = "permit_sasl_authenticated,reject";
+        };
+      };
+      environment.systemPackages = [ pkgs.python3 ];
+    };
   nodes.machine =
-    { config, ... }:
+    { config, nodes, ... }:
     {
       imports = [
         ../../modules/ports.nix
@@ -130,6 +259,7 @@ pkgs.testers.runNixOSTest {
             "id@${domain}" = { };
           };
           catchAll.${domain} = "alice@${domain}";
+          inherit outsideMailboxes;
           # retiolum's TLD, which Stalwart refuses as a domain
           rewriteDomains."box.r" = "alice@${domain}";
           lists."team@${domain}" = {
@@ -203,6 +333,21 @@ pkgs.testers.runNixOSTest {
       ];
       virtualisation.memorySize = 3072;
       virtualisation.cores = 2;
+      # the provider's certificate
+      security.pki.certificateFiles = [ "${secrets}/ca-cert" ];
+      # DNS of the outside domain (MX and the provider's name) instead of
+      # the resolver of ./server.nix
+      services.kresd.enable = lib.mkForce false;
+      services.unbound = {
+        enable = true;
+        settings.server = {
+          local-zone = [ "\"${outsideDomain}.\" static" ];
+          local-data = [
+            "\"${outsideDomain}. IN MX 10 ${providerHost}.\""
+            "\"${providerHost}. IN A ${nodes.provider.networking.primaryIPAddress}\""
+          ];
+        };
+      };
       environment.systemPackages = [
         pkgs.curl
         pkgs.python3
@@ -270,6 +415,7 @@ pkgs.testers.runNixOSTest {
           out = machine.succeed(f"curl -fsS -u admin:adminpw -H 'Content-Type: application/json' -d '{body}' ${http}/jmap/")
           return json.loads(out)["methodResponses"][0]
 
+      start_all()
       machine.wait_for_unit("stalwart.service")
       machine.wait_for_open_port(993)
       machine.wait_until_succeeds("systemctl is-active stalwart-reconcile", timeout=180)
@@ -423,5 +569,93 @@ pkgs.testers.runNixOSTest {
           policy = json.loads(machine.succeed("curl -fsS ${bulwarkUrl}/api/admin/policy"))
           assert policy["features"]["crossAllViewEnabled"] is True, policy["features"]
           assert policy["defaults"] == {"enableUnifiedMailbox": True, "enableCrossAllView": True}, policy["defaults"]
+
+      box1, box2 = "${boxes.mailbox1}", "${boxes.mailbox2}"
+      box_pw = {box1: "mailbox1-pw", box2: "mailbox2-pw"}
+
+      def at_provider(box, code):
+          # from the Stalwart host: the provider's name, its certificate verified
+          return py(f"""
+      import imaplib, ssl
+      m = imaplib.IMAP4_SSL("${providerHost}", 993, ssl_context=ssl.create_default_context())
+      m.login({box!r}, {box_pw[box]!r})
+      {code}
+      """)
+
+      # FLAGS of the message with this subject in the mailbox, "" if there is none
+      def flags_code(mailbox, subject):
+          return f"""
+      m.select({mailbox!r}, readonly=True)
+      ids = m.search(None, "SUBJECT", {json.dumps(subject)!r})[1][0].split()
+      print(m.fetch(ids[0], "(FLAGS)")[1][0].decode() if ids else "")
+      """
+
+      def outside_count(box, mailbox="INBOX"):
+          return int(at_provider(box, f"print(m.select({mailbox!r}, readonly=True)[1][0].decode())"))
+
+      def jmap(user, password, calls):
+          return json.loads(py(f"""
+      import base64, json, urllib.request
+      req = urllib.request.Request("${http}/jmap/", data=json.dumps({{
+          "using": ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail", "urn:ietf:params:jmap:submission"],
+          "methodCalls": {calls!r}}}).encode(), headers={{
+          "Content-Type": "application/json",
+          "Authorization": "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()}})
+      print(json.dumps(json.load(urllib.request.urlopen(req))["methodResponses"]))
+      """))
+
+      provider.wait_for_unit("postfix.service")
+      provider.wait_for_unit("dovecot.service")
+      provider.wait_for_open_port(465)
+      provider.wait_for_open_port(993)
+
+      with subtest("outside: alice sends as box1 (as Bulwark does) through the provider, logged in as box1"):
+          session = json.loads(machine.succeed(f"curl -fsS -u alice@${domain}:{alice} ${http}/jmap/session"))
+          account = session["primaryAccounts"]["urn:ietf:params:jmap:mail"]
+          [[_, identities, _], [_, mailboxes, _]] = jmap("alice@${domain}", alice, [
+              ["Identity/get", {"accountId": account}, "0"],
+              ["Mailbox/get", {"accountId": account, "properties": ["id", "role", "name"]}, "1"]])
+          print(identities)
+          identity = next(i["id"] for i in identities["list"] if i["email"] == box1)
+          role = {m["role"]: m["id"] for m in mailboxes["list"] if m.get("role")}
+          res = jmap("alice@${domain}", alice, [
+              ["Email/set", {"accountId": account, "create": {"e": {
+                  "mailboxIds": {role["drafts"]: True}, "keywords": {"$seen": True, "$draft": True},
+                  "from": [{"email": box1}], "to": [{"email": box2}], "subject": "from box1",
+                  "bodyValues": {"1": {"value": "hello"}}, "textBody": [{"partId": "1", "type": "text/plain"}]}}}, "0"],
+              ["EmailSubmission/set", {"accountId": account,
+                  "create": {"s": {"emailId": "#e", "identityId": identity}},
+                  "onSuccessUpdateEmail": {"#s": {"mailboxIds": {role["sent"]: True}, "keywords/$draft": None}}}, "1"]])
+          print(res)
+          assert "s" in res[1][1].get("created", {}), res
+          retry(lambda _: outside_count(box2) == 1)
+          logins = provider.succeed("journalctl --no-pager | grep sasl_username")
+          print(logins)
+          assert f"sasl_username={box1}" in logins, logins
+          # Bulwark's sent copy is in alice's Sent (the account's one mailbox
+          # with role sent)
+          assert imap("alice@${domain}", alice, flags_code("Sent", "from box1")) != ""
+
+      with subtest("outside: alice's mail to box1 goes to the provider's MX, not into her mailbox"):
+          # another address of the domain, unknown to Stalwart: taken, and to the MX too
+          smtp(465, "alice@${domain}", ["other@${outsideDomain}"], "to other", ("alice@${domain}", alice))
+          retry(lambda _: "to=<other@${outsideDomain}>" in provider.succeed("journalctl --no-pager | grep postfix"))
+          smtp(465, "alice@${domain}", [box1], "to box1", ("alice@${domain}", alice))
+          retry(lambda _: at_provider(box1, flags_code("INBOX", "to box1")) != "")
+          assert "from=<alice@${domain}>" in provider.succeed("journalctl --no-pager | grep 'postfix/qmgr'")
+          assert imap("alice@${domain}", alice, flags_code("INBOX", "to box1")) == ""
+
+      with subtest("outside: addresses only in the credential files, said once"):
+          # the units, the plan and the scripts that use them
+          paths = machine.succeed(
+              "nix-store -qR /etc/systemd/system/stalwart.service"
+              " | grep -E 'stalwart-plan|stalwart-apply|unit-' | grep -v test-secrets"
+          ).split()
+          assert any("stalwart-plan" in p for p in paths), paths
+          machine.fail(f"grep -rl box1@ {' '.join(paths)}")
+          # Stalwart was restarted: it says the mailboxes once
+          said = machine.succeed("journalctl -u stalwart --no-pager | grep -c 'outside mailboxes now:'").strip()
+          assert said == "1", said
+          machine.succeed("journalctl -u stalwart --no-pager | grep -q 'mailbox1: box1@${outsideDomain}'")
     '';
 }

@@ -24,6 +24,21 @@ let
   };
   # root-only; the files of the clients elsewhere are copied by hand
   tokenDir = "/var/lib/stalwart-tokens";
+  # The house project's mailboxes at its provider (mail.fnord.wtf, the MX of
+  # its domains), which others read there too: lass sends as them through
+  # the provider. One login per mailbox for IMAP and SMTP; its address (the
+  # user) and password are the answers to the prompts of the secret
+  # outside-<key>, not in the repo.
+  outsideMailboxes = {
+    account = "lass@${domain}";
+    mailboxes = lib.genAttrs [ "buero" "kreislauf" ] (key: {
+      host = "mail.fnord.wtf";
+      imapPort = 993;
+      smtpPort = 465;
+      addressFile = vars."outside-${key}".files.address.path;
+      passwordFile = vars."outside-${key}".files.password.path;
+    });
+  };
   stalwartProxyHeaders = ''
     proxy_set_header Host $host;
     proxy_set_header X-Forwarded-For $stalwart_forwarded_for;
@@ -88,6 +103,7 @@ in
         "scan@${domain}" = { };
       };
       catchAll.${domain} = "lass@${domain}";
+      inherit outsideMailboxes;
       # retiolum-internal mail (cron, root@neoprism.r from other krebs hosts)
       rewriteDomains."neoprism.r" = "lass@${domain}";
       lists = {
@@ -194,18 +210,50 @@ in
     })
     ./calendar.nix
     ./notmuch.nix
+    # the outside mailboxes' logins (a module of its own: secrets.store has
+    # entries below)
+    {
+      secrets.store = lib.mapAttrs' (
+        key: box:
+        lib.nameValuePair "outside-${key}" {
+          prompts.address.description = "Address of the outside mailbox ${key} at ${box.host} (also its IMAP and SMTP user)";
+          prompts.password.description = "Password of the outside mailbox ${key} at ${box.host}";
+          files.address = { };
+          files.password = { };
+          # random, changes on every generate; restarts stalwart
+          files.revision.backend = "in_repo";
+          generate =
+            { pkgs, ... }:
+            lib.getExe (
+              pkgs.writeShellApplication {
+                name = "outside-${key}";
+                runtimeInputs = [
+                  pkgs.coreutils
+                  pkgs.util-linux
+                ];
+                excludeShellChecks = [ "SC2154" ];
+                text = ''
+                  tr -d '[:space:]' < "$prompts/address" > "$out/address"
+                  cat "$prompts/password" > "$out/password"
+                  uuidgen > "$out/revision"
+                '';
+              }
+            );
+        }
+      ) outsideMailboxes.mailboxes;
+    }
   ];
 
   # the OIDC client's id and secret
   systemd.services.stalwart = {
     wants = [ "zitadel-reconcile.service" ];
     after = [ "zitadel-reconcile.service" ];
-    # a new 40c3 recipient list (revision) applies it
-    restartTriggers =
-      let
-        rev = vars.mailserver-40c3.files."revision";
-      in
-      lib.optional rev.exists rev.value;
+    # a new 40c3 recipient list or outside mailbox login (revision)
+    # applies it
+    restartTriggers = lib.concatMap (rev: lib.optional rev.exists rev.value) (
+      [ vars.mailserver-40c3.files."revision" ]
+      ++ lib.mapAttrsToList (key: _: vars."outside-${key}".files.revision) outsideMailboxes.mailboxes
+    );
   };
   systemd.services.bulwark = {
     wants = [ "zitadel-reconcile.service" ];
