@@ -348,6 +348,9 @@ in
   })
   # behind nginx
   (update "Http" { clientIpSource = "xForwardedFor"; })
+  # an IMAP APPEND as big as Email's maxMessageSize (75 MB): mbsync copies
+  # such mails from the outside mailboxes (default 50 MiB refused them)
+  (update "Imap" { maxRequestSize = 100 * 1024 * 1024; })
   # dovecot's folder names (lass's \Archive is "archive")
   (update "Email" {
     defaultFolders = {
