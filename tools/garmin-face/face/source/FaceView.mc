@@ -1,3 +1,4 @@
+import Toybox.ActivityMonitor;
 import Toybox.Application;
 import Toybox.Complications;
 import Toybox.Graphics;
@@ -17,7 +18,7 @@ const VORLAUF_MAX = 90.0;
 const DIM = 0x333333;
 const GREY = 0x888888;
 const FIRE = 0xff5500;
-// c-base: the event lanes, outermost first
+// c-base and plain: the event lanes, outermost first
 const LANE_COLORS = [0x00aaff, 0x55ff55, 0xff55ff] as Array<Number>;
 const LIGHT = 0xffaa00;
 
@@ -89,15 +90,21 @@ class FaceView extends WatchUi.WatchFace {
         } else if (ctx["err"] != null) {
             status = "! " + (ctx["err"] as String);
         }
-        text(dc, cy + h * 30 / 100, Graphics.FONT_XTINY, stale ? GREY : Graphics.COLOR_RED, status);
-
         var mode = ctx["mode"] as String;
+        // plain has its temperature and steps line there
+        var statusY = cy + h * (mode.equals("plain") ? 37 : 30) / 100;
+        text(dc, statusY, Graphics.FONT_XTINY, stale ? GREY : Graphics.COLOR_RED, status);
+
         var timeFont = Graphics.FONT_NUMBER_HOT as Graphics.FontType;
         timeY = cy;
         if (mode.equals("hoelle")) {
             drawVorlauf(dc, (ctx["vorlauf"] as Numeric).toFloat(), stale);
         } else if (mode.equals("cbase")) {
-            timeFont = drawEvents(dc, ctx["events"] as Array<Array>, clock.hour * 60 + clock.min, stale);
+            // the current half of the dial: 00:00-12:00 or 12:00-24:00
+            var now = clock.hour * 60 + clock.min;
+            timeFont = drawEvents(dc, ctx["events"] as Array<Array>, now, stale, now < 720 ? 0 : 720, 720);
+        } else if (mode.equals("plain")) {
+            timeFont = drawPlain(dc, ctx, clock.hour * 60 + clock.min, stale);
         } else if (mode.equals("gg23")) {
             drawLights(dc, ctx["lights"] as Array<Array>, stale);
         }
@@ -115,18 +122,57 @@ class FaceView extends WatchUi.WatchFace {
         text(dc, cy - dc.getHeight() * 22 / 100, Graphics.FONT_MEDIUM, stale ? GREY : FIRE, vorlauf.format("%.0f") + "°");
     }
 
-    // events: [start, end, title] of today, in minutes since midnight. The
-    // ring is the current half of the dial (00:00-12:00 or 12:00-24:00),
-    // read like the hour hand: each event from its start to its end, cut to
-    // the half-day, overlapping events on their own lanes inside the outer
-    // one, ended ones grey. Those not ended are listed above the time.
-    // Returns the font for the time: smaller if the lines need the room.
-    function drawEvents(dc as Graphics.Dc, events as Array<Array>, now as Number, stale as Boolean) as Graphics.FontType {
+    // Anywhere else: lass's own events of today on a 24 h dial (midnight
+    // at the top, 0/6/12/18 marked), the temperature at his position and
+    // today's steps below the date.
+    function drawPlain(dc as Graphics.Dc, ctx as Dictionary, now as Number, stale as Boolean) as Graphics.FontType {
+        var events = ctx["events"] as Array<Array>?;
+        var timeFont = drawEvents(dc, events == null ? [] as Array<Array> : events, now, stale, 0, 1440);
+        var font = Graphics.FONT_XTINY;
+        for (var hour = 0; hour < 24; hour += 6) {
+            var p = point(hour * 15.0, r);
+            dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_TRANSPARENT);
+            dc.fillCircle(p[0], p[1], dc.getFontHeight(font) / 2);
+            dc.setColor(GREY, Graphics.COLOR_TRANSPARENT);
+            dc.drawText(p[0], p[1], font, hour.toString(), Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
+        }
+        var temp = ctx["temp"] as Numeric?;
+        var steps = ActivityMonitor.getInfo().steps;
+        text(
+            dc,
+            cy + dc.getHeight() * 27 / 100,
+            Graphics.FONT_TINY,
+            Graphics.COLOR_WHITE,
+            (temp == null ? "--" : temp.toFloat().format("%.0f")) + "°   " + grouped(steps == null ? 0 : steps) + " steps"
+        );
+        return timeFont;
+    }
+
+    // 4312 -> "4 312"
+    function grouped(n as Number) as String {
+        var s = (n % 1000).format(n >= 1000 ? "%03d" : "%d");
+        return n >= 1000 ? grouped(n / 1000) + " " + s : s;
+    }
+
+    // events: [start, end, title] of today, in minutes since midnight, on
+    // the part of the dial from `start` that is `span` minutes long
+    // (720: read like the hour hand, 1440: midnight at the top): each event
+    // from its start to its end, cut to that part, overlapping events on
+    // their own lanes inside the outer one, ended ones grey, a dot at now.
+    // Those not ended are listed above the time. Returns the font for the
+    // time: smaller if the lines need the room.
+    function drawEvents(
+        dc as Graphics.Dc,
+        events as Array<Array>,
+        now as Number,
+        stale as Boolean,
+        first as Number,
+        span as Number
+    ) as Graphics.FontType {
         dc.setPenWidth(pen / 3);
         dc.setColor(DIM, Graphics.COLOR_TRANSPARENT);
         dc.drawCircle(cx, cy, r);
         dc.setPenWidth(pen);
-        var half = now < 720 ? 0 : 720;
         // end of the last event on each lane, greedy by start time
         var laneEnds = [] as Array<Number>;
         var lines = [] as Array<[String, Number]>;
@@ -134,8 +180,8 @@ class FaceView extends WatchUi.WatchFace {
             var event = events[i];
             var start = event[0] as Number;
             var end = event[1] as Number;
-            var from = start > half ? start : half;
-            var to = end < half + 720 ? end : half + 720;
+            var from = start > first ? start : first;
+            var to = end < first + span ? end : first + span;
             if (to <= from) {
                 continue;
             }
@@ -152,7 +198,7 @@ class FaceView extends WatchUi.WatchFace {
                 }
                 color = stale || end <= now ? GREY : LANE_COLORS[lane];
                 dc.setColor(color, Graphics.COLOR_TRANSPARENT);
-                arc(dc, r - lane * (pen + 3), from / 2, to / 2);
+                arc(dc, r - lane * (pen + 3), from * 360 / span, to * 360 / span);
             }
             if (end > now && lines.size() < LANE_COLORS.size()) {
                 var hhmm = (start / 60).format("%02d") + ":" + (start % 60).format("%02d");
@@ -161,7 +207,7 @@ class FaceView extends WatchUi.WatchFace {
         }
         // now
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
-        var p = point(now / 2.0, r);
+        var p = point(now * 360.0 / span, r);
         dc.fillCircle(p[0], p[1], pen / 2 + 2);
 
         // one line per event above the time, inside the innermost lane: the
