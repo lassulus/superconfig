@@ -1,0 +1,169 @@
+# nixbot (github.com/Mic92/nixbot, the successor of buildbot-nix): CI for
+# git.lassul.us at ci.lassul.us. It builds the repositories its Gitea user
+# `nixbot` is a collaborator (with admin rights, for the webhook) of, once an
+# admin enabled them in its web UI; on the first discovery that finds any
+# repository, those with the topic build-with-buildbot are enabled by
+# themselves. Statuses go to Gitea: nixbot/nix-eval, nixbot/nix-build and one
+# per failed attribute.
+#
+# This machine only evaluates (into its own store, as nixbot's nix-eval-jobs
+# runs with --eval-store daemon). Every build, also of aarch64-linux and
+# darwin derivations, runs in the build farm's store (configs/nix-farm) with
+# an ID token nixbot mints per build (audience https://farm.lassul.us, role
+# write on the farm, configs/nix-farm/node.nix); the farm's builders push the
+# outputs to cache.lassul.us and nothing is copied back here.
+{
+  config,
+  pkgs,
+  self,
+  ...
+}:
+let
+  domain = "ci.lassul.us";
+  common = import ../../nix-farm/common.nix;
+  gitea = config.services.gitea;
+  # Gitea makes up a client id for a new OAuth2 app, nixbot takes it only as
+  # a Nix string: nixbot-gitea pins the app's client id to this.
+  clientId = "nixbot";
+  secrets = "/var/lib/nixbot-gitea";
+in
+{
+  imports = [
+    self.inputs.nixbot.nixosModules.nixbot
+    # the grpc:// store plugin (nix.settings.plugin-files), for the farm
+    "${self.inputs.nix-grpc-store}/nixos/client.nix"
+  ];
+
+  programs.nix-grpc-store.enable = true;
+
+  services.nixbot = {
+    enable = true;
+    inherit domain;
+    nginx.enableACME = true;
+    admins = [ "gitea:lass" ];
+    gitea = {
+      enable = true;
+      instanceUrl = "https://git.lassul.us";
+      tokenFile = "${secrets}/token";
+      oauthId = clientId;
+      oauthSecretFile = "${secrets}/oauth-secret";
+      topic = "build-with-buildbot";
+    };
+    buildStore = {
+      url = "grpc://${common.domain}:${toString common.port}";
+      oidcAudience = "https://${common.domain}";
+    };
+    buildSystems = common.systems;
+    # Matrix, mail, Gitea and the farm scheduler run here too
+    evalWorkerCount = 2;
+    evalMaxMemorySize = 4096;
+  };
+
+  systemd.services.nixbot = {
+    wants = [ "nixbot-gitea.service" ];
+    after = [ "nixbot-gitea.service" ];
+    # the whole service with its evaluations; the kernel kills in here
+    # before it touches the rest of the machine
+    serviceConfig = {
+      MemoryHigh = "10G";
+      MemoryMax = "12G";
+      CPUWeight = 20;
+      IOWeight = 20;
+    };
+  };
+
+  # The Gitea user nixbot, its API token (the scopes nixbot's docs/GITEA.md
+  # asks for) and the OAuth2 app of the login, made once and again when one
+  # is lost. Gitea's API needs a login for tokens and apps: a random password
+  # set for the moment, replaced by another unknown one afterwards. Statuses,
+  # webhooks (one secret per repository) and the projects are nixbot's own,
+  # in its database.
+  systemd.services.nixbot-gitea = {
+    wants = [ "gitea.service" ];
+    after = [ "gitea.service" ];
+    path = [
+      gitea.package
+      config.services.postgresql.package
+      pkgs.curl
+      pkgs.jq
+      pkgs.openssl
+      pkgs.util-linux
+    ];
+    environment = {
+      GITEA_WORK_DIR = gitea.stateDir;
+      GITEA_CUSTOM = gitea.customDir;
+      HOME = gitea.stateDir;
+    };
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+      StateDirectory = "nixbot-gitea";
+      StateDirectoryMode = "0700";
+      UMask = "0077";
+      WorkingDirectory = secrets;
+    };
+    script = ''
+      api=http://127.0.0.1:${toString gitea.settings.server.HTTP_PORT}/api/v1
+      as_gitea() { runuser -u ${gitea.user} -- "$@"; }
+      sql() { as_gitea psql -tA ${gitea.database.name} -c "$1"; }
+
+      for _ in $(seq 120); do
+        curl -fsS -o /dev/null "$api/version" && break
+        sleep 1
+      done
+
+      if [ "$(sql "select count(*) from \"user\" where lower_name = 'nixbot'")" = 0 ]; then
+        as_gitea gitea admin user create --username nixbot --email nixbot@${domain} \
+          --random-password --must-change-password=false > /dev/null
+      fi
+
+      password=
+      login() {
+        if [ -z "$password" ]; then
+          password=$(openssl rand -hex 32)
+          as_gitea gitea admin user change-password --username nixbot \
+            --password "$password" --must-change-password=false
+        fi
+      }
+      gitea_api() {
+        curl -fsS -K <(printf 'user = "nixbot:%s"\n' "$password") \
+          -H 'Content-Type: application/json' "$@"
+      }
+
+      if [ ! -s token ] ||
+        ! curl -fsS -o /dev/null -H @<(printf 'Authorization: token %s\n' "$(cat token)") "$api/user"; then
+        login
+        gitea_api -X DELETE "$api/users/nixbot/tokens/nixbot" || true
+        gitea_api -d '{"name": "nixbot", "scopes": ["write:repository", "write:issue", "read:user"]}' \
+          "$api/users/nixbot/tokens" | jq -re .sha1 > token.new
+        mv token.new token
+      fi
+
+      if [ ! -s oauth-secret ] ||
+        [ "$(sql "select count(*) from oauth2_application where client_id = '${clientId}'")" != 1 ]; then
+        login
+        for id in $(gitea_api "$api/user/applications/oauth2" | jq -r '.[] | select(.name == "nixbot") | .id'); do
+          gitea_api -X DELETE "$api/user/applications/oauth2/$id"
+        done
+        app=$(gitea_api -d '{"name": "nixbot", "confidential_client": true, "skip_secondary_authorization": true, "redirect_uris": ["https://${domain}/auth/gitea/callback"]}' \
+          "$api/user/applications/oauth2")
+        sql "update oauth2_application set client_id = '${clientId}' where id = $(jq -re .id <<< "$app")"
+        jq -re .client_secret <<< "$app" > oauth-secret.new
+        mv oauth-secret.new oauth-secret
+      fi
+
+      if [ -n "$password" ]; then
+        as_gitea gitea admin user change-password --username nixbot \
+          --password "$(openssl rand -hex 32)" --must-change-password=false
+      fi
+    '';
+  };
+
+  # projects, builds and statuses; logs and clones in /var/lib/nixbot are
+  # left out, the outputs are in cache.lassul.us
+  lass.backup.state.nixbot.preBackup = ''
+    mkdir -p /var/backup/postgresql
+    ${pkgs.sudo}/bin/sudo -u postgres ${config.services.postgresql.package}/bin/pg_dump \
+      nixbot | ${pkgs.gzip}/bin/gzip > /var/backup/postgresql/nixbot.sql.gz
+  '';
+}

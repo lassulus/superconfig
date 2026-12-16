@@ -146,6 +146,17 @@
               canmount = "noauto";
             };
           };
+          # nixbot (configs/services/nixbot), capped like radicle. Create on
+          # an existing host with:
+          #   zfs create -o mountpoint=/var/lib/nixbot -o canmount=noauto -o quota=50G tank/nixbot
+          nixbot = {
+            type = "zfs_fs";
+            mountpoint = "/var/lib/nixbot";
+            options = {
+              canmount = "noauto";
+              quota = "50G";
+            };
+          };
           # encrypted = {
           #   type = "zfs_fs";
           #   options = {

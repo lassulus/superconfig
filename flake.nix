@@ -376,6 +376,7 @@
               };
               nix-farm = import ./configs/nix-farm/test.nix { inherit pkgs self; };
               gitea = import ./configs/services/gitea/test.nix { inherit pkgs; };
+              nixbot = import ./configs/services/nixbot/test.nix { inherit pkgs self; };
               initrd-unlock = import ./configs/initrd-unlock/test.nix { inherit pkgs; };
               # configs/services/git/ci-trigger.py against a fake knot
               tangled-ci-trigger = pkgs.runCommand "tangled-ci-trigger-test" { } ''

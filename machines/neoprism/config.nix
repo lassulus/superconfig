@@ -136,6 +136,8 @@
 
     # Gitea (git.lassul.us)
     ../../configs/services/gitea
+    # CI for Gitea (ci.lassul.us)
+    ../../configs/services/nixbot
 
     # radicle public seed (radicle.lassul.us)
     ../../configs/radicle.lassul.us.nix
@@ -199,6 +201,11 @@
   # Without the dataset Gitea stays down instead of writing to zroot.
   fileSystems."/var/lib/gitea".options = [ "nofail" ];
   systemd.services.gitea.unitConfig.RequiresMountsFor = [ "/var/lib/gitea" ];
+
+  # tank/nixbot (build logs, repository clones), the same way:
+  #   zfs create -o mountpoint=/var/lib/nixbot -o canmount=noauto -o quota=50G tank/nixbot
+  fileSystems."/var/lib/nixbot".options = [ "nofail" ];
+  systemd.services.nixbot.unitConfig.RequiresMountsFor = [ "/var/lib/nixbot" ];
 
   # Fleet-wide safety net: this box is headless (Hetzner, console only via
   # KVM), so a failed critical target must never strand us at the emergency
