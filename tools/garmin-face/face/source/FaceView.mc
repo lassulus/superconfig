@@ -68,13 +68,15 @@ class FaceView extends WatchUi.WatchFace {
             return;
         }
 
-        var info = Gregorian.info(Time.now(), Time.FORMAT_MEDIUM);
-        var battery = System.getSystemStats().battery.format("%d") + "%";
-        text(dc, cy + h * 17 / 100, Graphics.FONT_SMALL, GREY, info.day_of_week + " " + info.day + "  " + battery);
-
         var app = Application.getApp() as FaceApp;
         var ctx = app.ctx;
         var code = app.code;
+        // travel has its own centre
+        if (ctx == null || !"travel".equals(ctx["mode"] as String)) {
+            var info = Gregorian.info(Time.now(), Time.FORMAT_MEDIUM);
+            var battery = System.getSystemStats().battery.format("%d") + "%";
+            text(dc, cy + h * 17 / 100, Graphics.FONT_SMALL, GREY, info.day_of_week + " " + info.day + "  " + battery);
+        }
         if (ctx == null) {
             text(dc, cy, Graphics.FONT_NUMBER_HOT, Graphics.COLOR_WHITE, time);
             text(dc, cy + h * 30 / 100, Graphics.FONT_XTINY, GREY, code == null ? "no data" : "no data " + code);
@@ -93,7 +95,7 @@ class FaceView extends WatchUi.WatchFace {
         }
         var mode = ctx["mode"] as String;
         // plain has its temperature and steps line there
-        var statusY = cy + h * (mode.equals("plain") ? 37 : 30) / 100;
+        var statusY = cy + h * (mode.equals("plain") || mode.equals("travel") ? 37 : 30) / 100;
         text(dc, statusY, Graphics.FONT_XTINY, stale ? GREY : Graphics.COLOR_RED, status);
 
         var timeFont = Graphics.FONT_NUMBER_HOT as Graphics.FontType;
@@ -108,6 +110,8 @@ class FaceView extends WatchUi.WatchFace {
             timeFont = drawPlain(dc, ctx, clock.hour * 60 + clock.min, stale);
         } else if (mode.equals("gg23")) {
             drawLights(dc, ctx["lights"] as Array<Array>, stale);
+        } else if (mode.equals("travel")) {
+            timeFont = drawTravel(dc, ctx, stale);
         }
         text(dc, timeY, timeFont, Graphics.COLOR_WHITE, time);
     }
@@ -147,6 +151,136 @@ class FaceView extends WatchUi.WatchFace {
             (temp == null ? "--" : temp.toFloat().format("%.0f")) + "°   " + grouped(steps == null ? 0 : steps) + " steps"
         );
         return timeFont;
+    }
+
+    // lass's trip (watch-context's travel mode): legs are [dep, arr (epochs,
+    // live), dep delay, arr delay (minutes), mode, line, to, at, note]. The
+    // current leg is the first not arrived, from the watch's clock, so ended
+    // legs drop out between fetches. On a leg the ring fills from departure
+    // to arrival; before a departure it empties toward it, like a timer
+    // running out (from the previous arrival, or 30 minutes before the first
+    // departure). Centre: the final arrival small, the time, what to do next
+    // large (where to get off, or the line and where to board) with its
+    // planned time and the delay, the leg's note small.
+    function drawTravel(dc as Graphics.Dc, ctx as Dictionary, stale as Boolean) as Graphics.FontType {
+        var h = dc.getHeight();
+        var now = Time.now().value();
+        var legs = ctx["legs"] as Array<Array>;
+        var i = 0;
+        while (i < legs.size() && (legs[i][1] as Number) <= now) {
+            i++;
+        }
+        timeY = cy - h * 13 / 100;
+        dc.setPenWidth(pen);
+        dc.setColor(DIM, Graphics.COLOR_TRANSPARENT);
+        dc.drawCircle(cx, cy, r);
+        var inner = r - pen / 2 - 6;
+        if (legs.size() > 0) {
+            var arrival = " " + hhmm(legs[legs.size() - 1][1] as Number);
+            textIn(dc, cy - h * 29 / 100, Graphics.FONT_TINY, GREY, ctx["dest"] as String, arrival, inner);
+        }
+        if (i == legs.size()) {
+            return Graphics.FONT_NUMBER_MEDIUM;
+        }
+        var leg = legs[i];
+        var dep = leg[0] as Number;
+        var arr = leg[1] as Number;
+        var to = leg[6] as String;
+        var action;
+        var at;
+        var delay;
+        var fraction;
+        if (now < dep) {
+            var from = i > 0 ? legs[i - 1][1] as Number : dep - 30 * 60;
+            fraction = (dep - now).toFloat() / (dep > from ? dep - from : 1);
+            dc.setColor(stale ? GREY : LIGHT, Graphics.COLOR_TRANSPARENT);
+            action = (leg[5] as String) + " " + (leg[7] as String);
+            if (action.equals(" ")) {
+                action = "Walk to " + to;
+            }
+            delay = leg[2] as Number;
+            at = dep;
+        } else {
+            fraction = (now - dep).toFloat() / (arr > dep ? arr - dep : 1);
+            dc.setColor(stale ? GREY : EVENT_COLORS[0], Graphics.COLOR_TRANSPARENT);
+            action = ((leg[4] as String).equals("walk") ? "Walk to " : "Off at ") + to;
+            delay = leg[3] as Number;
+            at = arr;
+        }
+        arc(dc, r, 0, (fraction > 1.0 ? 360 : fraction * 360).toNumber());
+        var font = Graphics.FONT_MEDIUM;
+        textIn(dc, cy + h * 5 / 100, font, Graphics.COLOR_WHITE, action, "", inner);
+        textLate(dc, cy + h * 16 / 100, font, hhmm(at - 60 * delay), delay, inner);
+        // riding: what to catch next instead of the note
+        if (now >= dep && i + 1 < legs.size()) {
+            var next = legs[i + 1];
+            if ((next[4] as String).equals("walk")) {
+                textIn(dc, cy + h * 27 / 100, Graphics.FONT_TINY, Graphics.COLOR_WHITE, "» walk to " + (next[6] as String), "", inner);
+            } else {
+                var nextDelay = next[2] as Number;
+                var catch_ = "» " + (next[5] as String) + " " + (next[7] as String) + " " + hhmm((next[0] as Number) - 60 * nextDelay);
+                // smaller rather than cut, it is what lass has to catch
+                var y = cy + h * 27 / 100;
+                var small = Graphics.FONT_TINY;
+                if (dc.getTextWidthInPixels(catch_ + (nextDelay > 0 ? " +" + nextDelay : ""), small) > widthAt(dc, y, small, inner)) {
+                    small = Graphics.FONT_XTINY;
+                }
+                textLate(dc, y, small, catch_, nextDelay, inner);
+            }
+        } else {
+            textIn(dc, cy + h * 27 / 100, Graphics.FONT_TINY, GREY, leg[8] as String, "", inner);
+        }
+        return Graphics.FONT_NUMBER_MEDIUM;
+    }
+
+    // s in white and "+delay" in the delay colour, centred together, s cut
+    // so that both fit inside the circle of radius inner
+    function textLate(dc as Graphics.Dc, y as Number, font as Graphics.FontType, s as String, delay as Number, inner as Number) as Void {
+        var late = delay > 0 ? " +" + delay : "";
+        s = fit(dc, s, font, widthAt(dc, y, font, inner) - dc.getTextWidthInPixels(late, font));
+        var x = cx - dc.getTextWidthInPixels(s + late, font) / 2;
+        dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
+        dc.drawText(x, y, font, s, Graphics.TEXT_JUSTIFY_LEFT | Graphics.TEXT_JUSTIFY_VCENTER);
+        dc.setColor(FIRE, Graphics.COLOR_TRANSPARENT);
+        dc.drawText(x + dc.getTextWidthInPixels(s, font), y, font, late, Graphics.TEXT_JUSTIFY_LEFT | Graphics.TEXT_JUSTIFY_VCENTER);
+    }
+
+    // the width of the circle of radius inner at the letters of a line at y
+    function widthAt(dc as Graphics.Dc, y as Number, font as Graphics.FontType, inner as Number) as Number {
+        var dy = (y > cy ? y - cy : cy - y) + dc.getFontHeight(font) / 3;
+        return dy < inner ? 2 * Math.sqrt(inner * inner - dy * dy).toNumber() : 0;
+    }
+
+    // the watch's local time of an epoch, "18:41"
+    function hhmm(epoch as Number) as String {
+        var info = Gregorian.info(new Time.Moment(epoch), Time.FORMAT_SHORT);
+        return (info.hour as Number).format("%02d") + ":" + (info.min as Number).format("%02d");
+    }
+
+    // s and then keep centred at y, s cut with "…" so that both fit inside
+    // the circle of radius inner
+    function textIn(
+        dc as Graphics.Dc,
+        y as Number,
+        font as Graphics.FontType,
+        color as Number,
+        s as String,
+        keep as String,
+        inner as Number
+    ) as Void {
+        var width = widthAt(dc, y, font, inner) - dc.getTextWidthInPixels(keep, font);
+        text(dc, y, font, color, fit(dc, s, font, width) + keep);
+    }
+
+    // s, cut with "…" to at most width pixels
+    function fit(dc as Graphics.Dc, s as String, font as Graphics.FontType, width as Number) as String {
+        if (dc.getTextWidthInPixels(s, font) <= width) {
+            return s;
+        }
+        while (s.length() > 1 && dc.getTextWidthInPixels(s + "…", font) > width) {
+            s = s.substring(0, s.length() - 1) as String;
+        }
+        return s + "…";
     }
 
     // 4312 -> "4 312"
@@ -253,16 +387,10 @@ class FaceView extends WatchUi.WatchFace {
             var dy = lh / 3 + (lines.size() - 1 - i) * lh + cy - bottom;
             var width = dy < inner ? 2 * Math.sqrt(inner * inner - dy * dy).toNumber() : 0;
             var s = lines[i][0];
-            if (dc.getTextWidthInPixels(s, font) > width) {
-                if (!cut) {
-                    return false;
-                }
-                while (s.length() > 1 && dc.getTextWidthInPixels(s + "…", font) > width) {
-                    s = s.substring(0, s.length() - 1) as String;
-                }
-                s += "…";
+            if (!cut && dc.getTextWidthInPixels(s, font) > width) {
+                return false;
             }
-            texts.add(s);
+            texts.add(fit(dc, s, font, width));
         }
         for (var i = 0; i < texts.size(); i++) {
             text(dc, bottom - (texts.size() - 1 - i) * lh, font, lines[i][1], texts[i]);
