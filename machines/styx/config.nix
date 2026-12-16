@@ -35,6 +35,8 @@
     ../../configs/hermes-agent/bots/c3gsm.nix
     # its staging instances (*.c3gsm.lassul.us through neoprism)
     ../../configs/services/c3gsm-staging/host.nix
+    # Hermes agent that controls the glotz.lassul.us channel
+    ../../configs/hermes-agent/bots/glotz.nix
     ./backup.nix
   ];
 
