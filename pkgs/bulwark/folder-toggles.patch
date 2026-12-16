@@ -1,0 +1,1040 @@
+diff --git a/components/email/__tests__/viewer-mark-read.test.tsx b/components/email/__tests__/viewer-mark-read.test.tsx
+index 569b0c285..11a4789cc 100644
+--- a/components/email/__tests__/viewer-mark-read.test.tsx
++++ b/components/email/__tests__/viewer-mark-read.test.tsx
+@@ -2,6 +2,8 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+ import { describe, it, expect, vi, afterEach } from 'vitest';
+ import type { Email, Mailbox } from '@/lib/jmap/types';
+ import { useSettingsStore } from '@/stores/settings-store';
++import { useAuthStore } from '@/stores/auth-store';
++import { useEmailStore } from '@/stores/email-store';
+ 
+ // A read change the server refuses (a read-only shared folder, on Stalwart
+ // 0.16 and 1.0) is reported by the host when the user asked for it, but not
+@@ -83,6 +85,48 @@ describe('EmailViewer mark as read', () => {
+     expect(onMarkAsRead).not.toHaveBeenCalled();
+   });
+ 
++  describe('in a folder below one switched to "Don\'t mark as read when opened"', () => {
++    const folders = [
++      { id: 'inbox', name: 'Inbox', role: 'inbox' },
++      { id: 'shared', name: 'shared' },
++      { id: 'alice', name: 'alice', parentId: 'shared' },
++    ] as unknown as Mailbox[];
++    const inAlice = { ...unread, mailboxIds: { alice: true } } as Email;
++
++    afterEach(() => {
++      useSettingsStore.setState({ noAutoReadFolders: {} });
++    });
++
++    function switchOn() {
++      useSettingsStore.setState({ markAsReadDelay: 0, noAutoReadFolders: { 'login-a': ['shared'] } });
++      useAuthStore.setState({ activeAccountId: 'login-a' });
++      useEmailStore.setState({ mailboxes: folders, viewingAccountId: null });
++    }
++
++    it('stays unread on opening with markAsReadDelay 0', async () => {
++      switchOn();
++      const onMarkAsRead = vi.fn();
++      render(<EmailViewer email={inAlice} mailboxes={folders} selectedMailbox="alice" onMarkAsRead={onMarkAsRead} />);
++      await new Promise((resolve) => setTimeout(resolve, 20));
++      expect(onMarkAsRead).not.toHaveBeenCalled();
++    });
++
++    it('a message in a folder without the switch is still read', async () => {
++      switchOn();
++      const onMarkAsRead = vi.fn();
++      render(<EmailViewer email={unread} mailboxes={folders} selectedMailbox="inbox" currentMailboxRole="inbox" onMarkAsRead={onMarkAsRead} />);
++      await waitFor(() => expect(onMarkAsRead).toHaveBeenCalledWith('e1', true, { automatic: true }));
++    });
++
++    it('the toolbar button still reads it', () => {
++      switchOn();
++      const onMarkAsRead = vi.fn();
++      render(<EmailViewer email={inAlice} mailboxes={folders} selectedMailbox="alice" onMarkAsRead={onMarkAsRead} />);
++      fireEvent.click(screen.getAllByTitle('mark_read')[0]);
++      expect(onMarkAsRead.mock.calls).toEqual([['e1', true]]);
++    });
++  });
++
+   it("passes the toolbar button on as the user's own change", () => {
+     useSettingsStore.setState({ markAsReadDelay: -1 });
+     const onMarkAsRead = vi.fn();
+diff --git a/components/email/email-viewer.tsx b/components/email/email-viewer.tsx
+index f6d5048d6..08ce5f14e 100644
+--- a/components/email/email-viewer.tsx
++++ b/components/email/email-viewer.tsx
+@@ -156,7 +156,7 @@ import { useDeviceDetection } from "@/hooks/use-media-query";
+ import { useIsPaneScoped } from "@/hooks/use-pane-context";
+ import { useAuthStore } from "@/stores/auth-store";
+ import { useAccountStore } from "@/stores/account-store";
+-import { useEmailStore, resolveEmailBlobContext, bulkDeleteIsPermanent, type EmailBlobContext } from "@/stores/email-store";
++import { useEmailStore, resolveEmailBlobContext, bulkDeleteIsPermanent, skipsAutoRead, type EmailBlobContext } from "@/stores/email-store";
+ import { trashRestoreTarget } from "@/lib/trash-restore-target";
+ import { useListSelection } from "@/lib/plugin-sandbox/assistant/b.list-selection";
+ import { readability } from "@/lib/plugin-sandbox/assistant/b.projection";
+@@ -2656,8 +2656,8 @@ export function EmailViewer({
+ 
+     const markAsReadDelay = useSettingsStore.getState().markAsReadDelay;
+ 
+-    // Never auto-mark
+-    if (markAsReadDelay === -1) {
++    // Never auto-mark, also not in a no-auto-read folder
++    if (markAsReadDelay === -1 || skipsAutoRead(email)) {
+       return;
+     }
+ 
+diff --git a/components/email/thread-conversation-view.tsx b/components/email/thread-conversation-view.tsx
+index b6d5084a2..91a4b253e 100644
+--- a/components/email/thread-conversation-view.tsx
++++ b/components/email/thread-conversation-view.tsx
+@@ -72,7 +72,7 @@ import { editAccountOf, useEditAttachment } from "@/hooks/use-edit-attachment";
+ import { useSettingsStore } from "@/stores/settings-store";
+ import { densityShowsAvatar } from "@/lib/density";
+ import { useContactStore } from "@/stores/contact-store";
+-import { useEmailStore, resolveEmailBlobContext, type EmailBlobContext } from "@/stores/email-store";
++import { useEmailStore, resolveEmailBlobContext, skipsAutoRead, type EmailBlobContext } from "@/stores/email-store";
+ import { useAuthStore } from "@/stores/auth-store";
+ import { useIdentityStore } from "@/stores/identity-store";
+ import { useAccountStore } from "@/stores/account-store";
+@@ -192,8 +192,8 @@ export function useMarkReadWhenShown(
+ 
+     const markAsReadDelay = useSettingsStore.getState().markAsReadDelay;
+ 
+-    // Never auto-mark
+-    if (markAsReadDelay === -1) {
++    // Never auto-mark, also not in a no-auto-read folder
++    if (markAsReadDelay === -1 || skipsAutoRead(email)) {
+       return;
+     }
+ 
+diff --git a/components/layout/__tests__/mailbox-context-menu-states.test.tsx b/components/layout/__tests__/mailbox-context-menu-states.test.tsx
+index 24d51c176..7bacea642 100644
+--- a/components/layout/__tests__/mailbox-context-menu-states.test.tsx
++++ b/components/layout/__tests__/mailbox-context-menu-states.test.tsx
+@@ -38,6 +38,59 @@ function renderMenu(mailbox: Mailbox, mailboxes: Mailbox[], hasChildren = false)
+ 
+ const item = (name: string) => screen.getByRole('menuitem', { name }) as HTMLButtonElement;
+ 
++describe('folder switches', () => {
++  const parent = box('shared', 0);
++  const child = box('alice', 0, 'shared');
++  const other = box('projects', 0);
++  const all = [parent, child, other];
++
++  function renderWithSwitches(mailbox: Mailbox, set = vi.fn()) {
++    // "Don't mark as read" is on for shared (and so for alice); All mail is untouched.
++    const origin = (setting: string, id: string) =>
++      setting === 'noAutoReadFolders' && (id === 'shared' || id === 'alice') ? 'shared' : undefined;
++    render(
++      <MailboxContextMenu
++        target={{ kind: 'mailbox', mailbox, hasChildren: false }}
++        position={{ x: 0, y: 0 }}
++        isOpen
++        onClose={vi.fn()}
++        menuRef={{ current: null }}
++        mailboxes={all}
++        folderToggles={{ origin, set }}
++      />,
++    );
++    return set;
++  }
++
++  const toggle = (testId: string) => screen.getByTestId(testId) as HTMLButtonElement;
++
++  it('shows both switches on a folder, checked where set, and flips them', () => {
++    const set = renderWithSwitches(parent);
++    expect(toggle('mailbox-no-auto-read').getAttribute('aria-checked')).toBe('true');
++    expect(toggle('mailbox-leave-out-of-all-mail').getAttribute('aria-checked')).toBe('false');
++    toggle('mailbox-no-auto-read').click();
++    expect(set).toHaveBeenCalledWith('noAutoReadFolders', 'shared', false);
++    toggle('mailbox-leave-out-of-all-mail').click();
++    expect(set).toHaveBeenCalledWith('allMailExcludedFolders', 'shared', true);
++  });
++
++  it('shows a subfolder as inherited: checked, greyed out, saying from where', () => {
++    const set = renderWithSwitches(child);
++    const inherited = toggle('mailbox-no-auto-read');
++    expect(inherited.getAttribute('aria-checked')).toBe('true');
++    expect(inherited.disabled).toBe(true);
++    expect(inherited.textContent).toContain('folder_toggle_inherited');
++    inherited.click();
++    expect(set).not.toHaveBeenCalled();
++    expect(toggle('mailbox-leave-out-of-all-mail').disabled).toBe(false);
++  });
++
++  it('leaves an unrelated folder unchecked', () => {
++    renderWithSwitches(other);
++    expect(toggle('mailbox-no-auto-read').getAttribute('aria-checked')).toBe('false');
++  });
++});
++
+ describe('folder menu states', () => {
+   afterEach(() => {
+     useOfflineStore.setState({ browserOffline: false, downServers: [], enabled: [] });
+diff --git a/components/layout/mailbox-context-menu.tsx b/components/layout/mailbox-context-menu.tsx
+index 60588e44f..e7e5bb9ac 100644
+--- a/components/layout/mailbox-context-menu.tsx
++++ b/components/layout/mailbox-context-menu.tsx
+@@ -5,8 +5,10 @@ import { Mailbox, UnifiedMailboxRole } from "@/lib/jmap/types";
+ import { getMailboxPath } from "@/lib/utils";
+ import { canHideFolder } from "@/lib/folder-subscriptions";
+ import { localizeMailboxName } from "@/lib/mailbox-label";
++import type { FolderToggleSetting } from "@/lib/folder-toggles";
+ import {
+   ContextMenu,
++  ContextMenuCheckItem,
+   ContextMenuItem,
+   ContextMenuSeparator,
+   ContextMenuHeader,
+@@ -162,6 +164,14 @@ interface MailboxContextMenuProps {
+     canMove: (mailboxId: string, direction: "up" | "down") => boolean;
+     move: (mailboxId: string, direction: "up" | "down") => void;
+   };
++  /**
++   * Folder switches that cover the subfolders too (lib/folder-toggles.ts).
++   * `origin`: the folder the switch is set on, the folder itself or one above it.
++   */
++  folderToggles?: {
++    origin: (setting: FolderToggleSetting, mailboxId: string) => string | undefined;
++    set: (setting: FolderToggleSetting, mailboxId: string, on: boolean) => void;
++  };
+ }
+ 
+ export function MailboxContextMenu({
+@@ -188,6 +198,7 @@ export function MailboxContextMenu({
+   sharedAccountOrder,
+   notifications,
+   favorites,
++  folderToggles,
+ }: MailboxContextMenuProps) {
+   const t = useTranslations("mailbox_context_menu");
+   const tP2 = useTranslations("mail_p2_folders");
+@@ -450,6 +461,25 @@ export function MailboxContextMenu({
+           />
+         );
+       })()}
++      {folderToggles && ([
++        ["noAutoReadFolders", "no_auto_read", "mailbox-no-auto-read"],
++        ["allMailExcludedFolders", "leave_out_of_all_mail", "mailbox-leave-out-of-all-mail"],
++      ] as const).map(([setting, label, testId]) => {
++        const origin = folderToggles.origin(setting, mailbox.id);
++        // Set on a folder above: shown on, changed only there.
++        const from = origin && origin !== mailbox.id ? mailboxes.find((m) => m.id === origin) : undefined;
++        return (
++          <ContextMenuCheckItem
++            key={setting}
++            label={t(label)}
++            checked={!!origin}
++            disabled={!!from}
++            hint={from ? t("folder_toggle_inherited", { folder: getMailboxPath(from, mailboxes) }) : undefined}
++            onClick={() => handleAction(() => folderToggles.set(setting, mailbox.id, !origin))}
++            testId={testId}
++          />
++        );
++      })}
+       {onHideFolder && canHideFolder(mailbox) && (
+         <ContextMenuItem
+           icon={EyeOff}
+diff --git a/components/layout/sidebar.tsx b/components/layout/sidebar.tsx
+index feef65e56..503922093 100644
+--- a/components/layout/sidebar.tsx
++++ b/components/layout/sidebar.tsx
+@@ -78,6 +78,7 @@ import { useDragDropContext } from "@/contexts/drag-drop-context";
+ import { useMailboxDrop } from "@/hooks/use-mailbox-drop";
+ import { useDragHoverOpen } from "@/hooks/use-drag-hover-open";
+ import { favoriteFolderIds, swapFavoriteFolders, toggleFavoriteFolder } from "@/lib/favorite-folders";
++import { folderToggleOrigin, setFolderToggle, toggledFolderIds, type FolderToggleSetting } from "@/lib/folder-toggles";
+ import { MAILBOX_DRAG_MIME } from "@/components/pro/pro-shell-drop";
+ import { useTagDrop } from "@/hooks/use-tag-drop";
+ import { sidebarFolded, useUIStore } from "@/stores/ui-store";
+@@ -2733,6 +2734,15 @@ function SidebarImpl({
+       updateSetting('favoriteFolders', swapFavoriteFolders(current, activeAccountId, mailboxId, other));
+     },
+   } : undefined;
++  // The folder menu's switches, kept per login like the favourites.
++  const folderToggleActions = activeAccountId ? {
++    origin: (setting: FolderToggleSetting, mailboxId: string) =>
++      folderToggleOrigin(toggledFolderIds(useSettingsStore.getState()[setting], activeAccountId), mailboxId, mailboxes),
++    set: (setting: FolderToggleSetting, mailboxId: string, on: boolean) => {
++      const { [setting]: current, updateSetting } = useSettingsStore.getState();
++      updateSetting(setting, setFolderToggle(current, activeAccountId, mailboxId, on));
++    },
++  } : undefined;
+   const handleFavoriteContextMenu = (e: React.MouseEvent, node: MailboxNode) => {
+     const mailbox = mailboxes.find(mb => mb.id === node.id);
+     if (!mailbox) return;
+@@ -3417,6 +3427,7 @@ function SidebarImpl({
+         sharedAccountOrder={activeAccountId ? sharedAccountOrder : undefined}
+         notifications={notificationActions}
+         favorites={favoriteActions}
++        folderToggles={folderToggleActions}
+       />
+     </div>
+   );
+diff --git a/components/mail/mail-app.tsx b/components/mail/mail-app.tsx
+index 0e79f247e..4d23e50c3 100644
+--- a/components/mail/mail-app.tsx
++++ b/components/mail/mail-app.tsx
+@@ -71,7 +71,7 @@ import { connectedAccountsGrew, unifiedEmptySummary } from "@/lib/unified-mailbo
+ import { messagePriorityFromHeaders, type MessagePriority } from "@/lib/message-priority";
+ import { LazyKeyboardShortcutsModal } from "@/components/lazy-keyboard-shortcuts-modal";
+ import { lazyComponent } from "@/lib/lazy-component";
+-import { useEmailStore, mailboxesInView, annotateScheduledEmails, annotateScheduledEmail, pendingInitialData, buildUnifiedAccountClients, unifiedScopeOptions, invalidateUnifiedMailboxes, captureViewToken, ArchiveMailboxNotFoundError, ensureArchiveMailbox, resolveSelectedEmails, resolveUnstampedEmailAccountId, resolveEmailBlobContext, resolveEmailActionContext, emailWriteSource, emailLinkSource, type EmailBlobContext, type EmailWriteSource, emptyFolderMovesToTrash, bulkDeleteIsPermanent, shouldConfirmBulkDelete, viewedFolder, isAggregateListView, removalFolder, canRemoveFromFolder, restoreBatchesFor, restoreBatchesForSelection, TrashMailboxNotFoundError, type EmailRestoreBatch , type CrossAccountMoveReceipt, moveFoldersFor, type MoveFolderUnavailableError } from "@/stores/email-store";
++import { useEmailStore, skipsAutoRead, mailboxesInView, annotateScheduledEmails, annotateScheduledEmail, pendingInitialData, buildUnifiedAccountClients, unifiedScopeOptions, invalidateUnifiedMailboxes, captureViewToken, ArchiveMailboxNotFoundError, ensureArchiveMailbox, resolveSelectedEmails, resolveUnstampedEmailAccountId, resolveEmailBlobContext, resolveEmailActionContext, emailWriteSource, emailLinkSource, type EmailBlobContext, type EmailWriteSource, emptyFolderMovesToTrash, bulkDeleteIsPermanent, shouldConfirmBulkDelete, viewedFolder, isAggregateListView, removalFolder, canRemoveFromFolder, restoreBatchesFor, restoreBatchesForSelection, TrashMailboxNotFoundError, type EmailRestoreBatch , type CrossAccountMoveReceipt, moveFoldersFor, type MoveFolderUnavailableError } from "@/stores/email-store";
+ import { useMoveFolders, useMoveUnavailableHint } from "@/hooks/use-move-folders";
+ import { findDraftIdentityIdForLogin, listRowSource, resolveDraftSource, type DraftSource } from "@/lib/draft-source";
+ import { useRemoveFromFolder } from "@/hooks/use-remove-from-folder";
+@@ -933,8 +933,9 @@ export function MailApp({ linkSegments: routeSegments }: MailAppProps = {}) {
+   const activeIsLoading = isScheduledView ? isLoadingScheduled : isLoading;
+   const includeGroupInUnified = useSettingsStore((s) => s.includeGroupInUnified);
+   // A shared account left out of the unified mailbox (or taken back in)
+-  // recounts it and reloads its open list (#962).
+-  const unifiedExclusions = useSettingsStore((s) => JSON.stringify(s.unifiedExcludedSharedAccounts ?? {}));
++  // recounts it and reloads its open list (#962), as does a folder left out
++  // of All mail from its menu.
++  const unifiedExclusions = useSettingsStore((s) => JSON.stringify([s.unifiedExcludedSharedAccounts ?? {}, s.allMailExcludedFolders ?? {}]));
+   const unifiedCrossAccount = useSettingsStore((s) => s.unifiedCrossAccount);
+   const unifiedCrossAccountGate = usePolicyStore((s) => s.isFeatureEnabled('unifiedCrossAccountEnabled'));
+   const archiveActionEnabled = useArchiveActionEnabled();
+@@ -2830,6 +2831,12 @@ export function MailApp({ linkSegments: routeSegments }: MailAppProps = {}) {
+       return;
+     }
+ 
++    // Mail in a no-auto-read folder (the folder menu's switch) stays unread.
++    if (skipsAutoRead(selectedEmail)) {
++      debug.log('email', '[Mark as Read] Folder keeps mail unread on opening');
++      return;
++    }
++
+     // Get current setting value
+     const markAsReadDelay = useSettingsStore.getState().markAsReadDelay;
+     debug.log('email', '[Mark as Read] Delay setting:', markAsReadDelay, 'ms for email:', selectedEmail.id);
+diff --git a/components/pro/__tests__/pro-folder-tab-draft-login.test.tsx b/components/pro/__tests__/pro-folder-tab-draft-login.test.tsx
+index 242d6fc3f..ffc034d1e 100644
+--- a/components/pro/__tests__/pro-folder-tab-draft-login.test.tsx
++++ b/components/pro/__tests__/pro-folder-tab-draft-login.test.tsx
+@@ -53,7 +53,7 @@ const folders = vi.hoisted(() => {
+     accountMailboxes: { 'userb@v10': [drafts('d', { accountId: 'e' })] },
+   };
+ });
+-vi.mock('@/stores/email-store', () => ({ useEmailStore: selectorStore(folders) }));
++vi.mock('@/stores/email-store', () => ({ useEmailStore: selectorStore(folders), skipsAutoRead: () => false }));
+ vi.mock('@/stores/settings-store', () => ({
+   useSettingsStore: selectorStore({ emailsPerPage: 50 }),
+   getMessageListOrderFor: () => [],
+diff --git a/components/pro/pro-folder-tab-body.tsx b/components/pro/pro-folder-tab-body.tsx
+index e7ea6af4d..3eb22be1a 100644
+--- a/components/pro/pro-folder-tab-body.tsx
++++ b/components/pro/pro-folder-tab-body.tsx
+@@ -11,7 +11,7 @@ import { EmailViewer } from "@/components/email/email-viewer";
+ import { ProEmailView } from "@/components/pro/pro-email-tab-body";
+ import { RetentionNotice } from "@/components/email/retention-notice";
+ import { useAuthStore } from "@/stores/auth-store";
+-import { bulkDeleteIsPermanent, captureListedMove, emailRestorePoint, ensureArchiveMailbox, findArchiveMailbox, findTrashMailbox, TrashMailboxNotFoundError, useEmailStore, type EmailRestoreBatch } from "@/stores/email-store";
++import { bulkDeleteIsPermanent, captureListedMove, emailRestorePoint, ensureArchiveMailbox, findArchiveMailbox, findTrashMailbox, skipsAutoRead, TrashMailboxNotFoundError, useEmailStore, type EmailRestoreBatch } from "@/stores/email-store";
+ import { getMessageListOrderFor, useSettingsStore } from "@/stores/settings-store";
+ import { useProTabStore, type ProFolderTabData } from "@/stores/pro-tab-store";
+ import { useTabLogin } from "@/components/pro/pro-tab-login";
+@@ -269,8 +269,11 @@ export function ProFolderTabBody({ tabId, data }: ProFolderTabBodyProps) {
+       ? rowReads.selected
+       : { email, confirmedThroughFetch: 0 };
+     rowReads.selected = intent;
++    // A no-auto-read folder (the folder menu's switch) keeps the row unread.
+     cancelRowReadRef.current = scheduleAutoMarkAsRead(
+-      useSettingsStore.getState().markAsReadDelay,
++      skipsAutoRead(email, { clientAccountId: clientLogin ?? undefined, accountId: jmapAccountId })
++        ? -1
++        : useSettingsStore.getState().markAsReadDelay,
+       () => void markRowAsRead(intent),
+     );
+     if (isMobile) {
+@@ -279,7 +282,7 @@ export function ProFolderTabBody({ tabId, data }: ProFolderTabBodyProps) {
+       return;
+     }
+     setSelectedEmailId(email.id);
+-  }, [markRowAsRead, isMobile, openAsEmailTab, rowReads]);
++  }, [markRowAsRead, isMobile, openAsEmailTab, rowReads, clientLogin, jmapAccountId]);
+ 
+   // The selected message left the folder (deleted / archived / moved /
+   // reopened as a draft): drop its row and clear the reading pane.
+diff --git a/lib/__tests__/folder-toggles.test.ts b/lib/__tests__/folder-toggles.test.ts
+new file mode 100644
+index 000000000..a5d7aee23
+--- /dev/null
++++ b/lib/__tests__/folder-toggles.test.ts
+@@ -0,0 +1,109 @@
++import { describe, expect, it, vi } from 'vitest';
++import type { Email, Mailbox } from '@/lib/jmap/types';
++import type { IJMAPClient } from '@/lib/jmap/client-interface';
++import { folderToggleOrigin, sanitizeFolderToggles, setFolderToggle } from '@/lib/folder-toggles';
++import { fetchCrossViewEmails, getCrossIncludedMailboxes, getCrossUnreadTotal, type UnifiedAccountClient } from '@/lib/unified-mailbox';
++
++// The folder menu's switches (no automatic read, left out of All mail) are
++// set on one folder and cover every folder below it, also ones made later.
++
++const mb = (id: string, parentId?: string, unread = 0, role?: string): Mailbox =>
++  ({ id, name: id, parentId, role, unreadEmails: unread, totalEmails: unread } as unknown as Mailbox);
++
++// shared/            <- switched on
++//   alice/
++//     2026/
++//   bob/
++// projects/
++const tree = [mb('inbox', undefined, 1, 'inbox'), mb('shared', undefined, 2), mb('alice', 'shared', 3), mb('2026', 'alice', 4), mb('bob', 'shared', 5), mb('projects', undefined, 6)];
++
++describe('folderToggleOrigin', () => {
++  it('finds the switch on the folder itself and on every folder below it', () => {
++    expect(folderToggleOrigin(['shared'], 'shared', tree)).toBe('shared');
++    expect(folderToggleOrigin(['shared'], 'alice', tree)).toBe('shared');
++    expect(folderToggleOrigin(['shared'], '2026', tree)).toBe('shared');
++    expect(folderToggleOrigin(['shared'], 'bob', tree)).toBe('shared');
++  });
++
++  it('leaves other folders alone', () => {
++    expect(folderToggleOrigin(['shared'], 'projects', tree)).toBeUndefined();
++    expect(folderToggleOrigin(['shared'], 'inbox', tree)).toBeUndefined();
++    expect(folderToggleOrigin(['alice'], 'shared', tree)).toBeUndefined();
++  });
++
++  it('covers a subfolder made after the switch was set', () => {
++    expect(folderToggleOrigin(['shared'], 'carol', [...tree, mb('carol', 'shared')])).toBe('shared');
++  });
++
++  it('names the nearest folder that has it set', () => {
++    expect(folderToggleOrigin(['shared', 'alice'], '2026', tree)).toBe('alice');
++  });
++
++  it('ends on a parent loop', () => {
++    const loop = [mb('x', 'y'), mb('y', 'x')];
++    expect(folderToggleOrigin(['z'], 'x', loop)).toBeUndefined();
++  });
++});
++
++describe('setFolderToggle / sanitizeFolderToggles', () => {
++  it('sets and clears per login, dropping an emptied login', () => {
++    const on = setFolderToggle({ 'b@h': ['k'] }, 'a@h', 'shared', true);
++    expect(on).toEqual({ 'a@h': ['shared'], 'b@h': ['k'] });
++    expect(setFolderToggle(on, 'a@h', 'shared', true)).toEqual(on);
++    expect(setFolderToggle(on, 'a@h', 'shared', false)).toEqual({ 'b@h': ['k'] });
++  });
++
++  it('keeps only lists of folder ids', () => {
++    expect(sanitizeFolderToggles(['x'])).toEqual({});
++    expect(sanitizeFolderToggles({ 'a@h': ['x', 5, 'x', ''], 'b@h': 'y' })).toEqual({ 'a@h': ['x'] });
++  });
++});
++
++const account = (over: Partial<UnifiedAccountClient>, client: Partial<IJMAPClient> = {}): UnifiedAccountClient => ({
++  accountId: 'a',
++  accountLabel: 'a',
++  client: client as unknown as IJMAPClient,
++  mailboxes: tree,
++  clientAccountId: 'a',
++  jmapAccountId: 'a',
++  ...over,
++});
++
++describe('folders left out of All mail, Unread and Starred', () => {
++  it('drops the switched folder and its subfolders from the default set', () => {
++    const ids = getCrossIncludedMailboxes(account({ crossExcludedMailboxIds: ['shared'] })).map((m) => m.id);
++    expect(ids).toEqual(['inbox', 'projects']);
++  });
++
++  it('drops them from an explicit All mail folder selection too', () => {
++    const ids = getCrossIncludedMailboxes(account({
++      crossIncludedMailboxIds: ['inbox', 'alice', 'projects'],
++      crossExcludedMailboxIds: ['shared'],
++    })).map((m) => m.id);
++    expect(ids).toEqual(['inbox', 'projects']);
++  });
++
++  it('does not count their unread mail in the cross-view badge', () => {
++    expect(getCrossUnreadTotal([account({})])).toBe(1 + 2 + 3 + 4 + 5 + 6);
++    expect(getCrossUnreadTotal([account({ crossExcludedMailboxIds: ['shared'] })])).toBe(1 + 6);
++  });
++
++  it.each(['all', 'unread', 'starred'] as const)('queries the %s view without them', async (view) => {
++    const advancedSearchEmails = vi.fn().mockResolvedValue({ emails: [] as Email[], total: 0, hasMore: false });
++    await fetchCrossViewEmails([account({ crossExcludedMailboxIds: ['shared'] }, { advancedSearchEmails })], view, 50, 0);
++    const filter = JSON.stringify(advancedSearchEmails.mock.calls[0][0]);
++    expect(filter).toContain('"inMailbox":"inbox"');
++    expect(filter).toContain('"inMailbox":"projects"');
++    for (const id of ['shared', 'alice', '2026', 'bob']) expect(filter).not.toContain(`"inMailbox":"${id}"`);
++  });
++
++  it('skips an account whose every folder is left out', async () => {
++    const advancedSearchEmails = vi.fn();
++    const result = await fetchCrossViewEmails(
++      [account({ mailboxes: [mb('shared'), mb('alice', 'shared')], crossExcludedMailboxIds: ['shared'] }, { advancedSearchEmails })],
++      'all', 50, 0,
++    );
++    expect(advancedSearchEmails).not.toHaveBeenCalled();
++    expect(result.emails).toEqual([]);
++  });
++});
+diff --git a/lib/folder-toggles.ts b/lib/folder-toggles.ts
+new file mode 100644
+index 000000000..c77e95534
+--- /dev/null
++++ b/lib/folder-toggles.ts
+@@ -0,0 +1,67 @@
++import type { Mailbox } from '@/lib/jmap/types';
++
++/**
++ * Per-folder switches from the folder menu, kept per login ("user@host") as
++ * the ids of the folders in the sidebar: `noAutoReadFolders` (mail opened
++ * there is not marked read by itself) and `allMailExcludedFolders` (left out
++ * of the All mail / Unread / Starred views). A switch covers the folders
++ * below the one it is set on, also those made later: it is looked up along
++ * the parentId chain when used, never copied to the subfolders.
++ */
++export type FolderToggles = Record<string, string[]>;
++
++export type FolderToggleSetting = 'noAutoReadFolders' | 'allMailExcludedFolders';
++
++/** Stored lists are cut here. */
++export const MAX_TOGGLED_FOLDERS = 500;
++
++/** The folders the login set the switch on. */
++export function toggledFolderIds(map: FolderToggles | undefined, loginId: string | null | undefined): string[] {
++  if (!loginId || !map) return [];
++  const ids = map[loginId];
++  return Array.isArray(ids) ? ids : [];
++}
++
++/** Sets or clears the switch on one folder of the login. */
++export function setFolderToggle(map: FolderToggles, loginId: string, mailboxId: string, on: boolean): FolderToggles {
++  const ids = toggledFolderIds(map, loginId).filter((id) => id !== mailboxId);
++  if (on && ids.length < MAX_TOGGLED_FOLDERS) ids.push(mailboxId);
++  const next = { ...map };
++  if (ids.length > 0) next[loginId] = ids;
++  else delete next[loginId];
++  return next;
++}
++
++/**
++ * The folder the switch of `mailboxId` comes from: the folder itself or the
++ * nearest folder above it that has it set; undefined when neither has.
++ */
++export function folderToggleOrigin(
++  ids: readonly string[],
++  mailboxId: string,
++  mailboxes: readonly Mailbox[],
++): string | undefined {
++  if (ids.length === 0) return undefined;
++  const seen = new Set<string>();
++  let id: string | undefined = mailboxId;
++  while (id && !seen.has(id)) {
++    if (ids.includes(id)) return id;
++    seen.add(id);
++    const current: string = id;
++    id = mailboxes.find((m) => m.id === current)?.parentId;
++  }
++  return undefined;
++}
++
++/** What came from sync, an import or storage, as a map of id lists. */
++export function sanitizeFolderToggles(value: unknown): FolderToggles {
++  const out: FolderToggles = {};
++  if (!value || typeof value !== 'object' || Array.isArray(value)) return out;
++  for (const [loginId, ids] of Object.entries(value)) {
++    if (loginId === '__proto__' || loginId.length > 320 || !Array.isArray(ids)) continue;
++    const clean = [...new Set(ids.filter((id): id is string => typeof id === 'string' && id.length > 0 && id.length <= 256))]
++      .slice(0, MAX_TOGGLED_FOLDERS);
++    if (clean.length > 0) out[loginId] = clean;
++  }
++  return out;
++}
+diff --git a/lib/settings-schema.ts b/lib/settings-schema.ts
+index dd55ae7ab..fd97c1439 100644
+--- a/lib/settings-schema.ts
++++ b/lib/settings-schema.ts
+@@ -452,7 +452,7 @@ export const DENIED_SETTINGS: readonly string[] = [
+   'readAloudVoice',
+   // Maps and lists keyed by server ids.
+   'allMailFolderIds', 'hiddenSharedMailAccounts', 'sharedMailAccountOrder', 'unifiedExcludedSharedAccounts', 'notificationMutes', 'hiddenCompanyCalendars', 'sharedCalendarColors', 'calendarVisibility',
+-  'folderIcons', 'folderCountModes', 'favoriteFolders', 'preferredIdentityIds', 'signatureSources', 'replyOnlyIdentities',
++  'folderIcons', 'folderCountModes', 'favoriteFolders', 'noAutoReadFolders', 'allMailExcludedFolders', 'preferredIdentityIds', 'signatureSources', 'replyOnlyIdentities',
+   // Saved search criteria can contain private text and belong to their account.
+   'savedSearches',
+   // App bookkeeping and UI state, not preferences.
+diff --git a/lib/unified-mailbox.ts b/lib/unified-mailbox.ts
+index a42db5998..25f076bf1 100644
+--- a/lib/unified-mailbox.ts
++++ b/lib/unified-mailbox.ts
+@@ -5,6 +5,7 @@ import type { DeferredSnippetBatch } from '@/lib/search-snippet';
+ import { andFilters, textConditions, textFilter } from '@/lib/jmap/search-utils';
+ import { NOTE_KEYWORD } from '@/lib/team-mailboxes/hidden-folders';
+ import { compareEmails, type SortLevel } from '@/lib/message-list-order';
++import { folderToggleOrigin } from '@/lib/folder-toggles';
+ 
+ export interface UnifiedAccountClient {
+   // Display reference (avatar color / label). For personal entries this is the
+@@ -38,6 +39,10 @@ export interface UnifiedAccountClient {
+   // configurable and leave this undefined. When undefined, getCrossIncludedMailboxes
+   // falls back to the role-exclusion default (inbox + custom folders).
+   crossIncludedMailboxIds?: string[];
++  // Folders of this entry the user left out of the cross views from the folder
++  // menu (`allMailExcludedFolders`), each with every folder below it. Applied
++  // after the selection above.
++  crossExcludedMailboxIds?: string[];
+ }
+ 
+ export interface UnifiedFetchResult {
+@@ -468,11 +473,16 @@ export function fetchUnifiedMailboxCounts(
+  * custom/no-role folders).
+  */
+ export function getCrossIncludedMailboxes(account: UnifiedAccountClient): Mailbox[] {
++  let included: Mailbox[];
+   if (account.crossIncludedMailboxIds) {
+     const selected = new Set(account.crossIncludedMailboxIds);
+-    return account.mailboxes.filter((m) => selected.has(m.id));
++    included = account.mailboxes.filter((m) => selected.has(m.id));
++  } else {
++    included = account.mailboxes.filter((m) => !CROSS_EXCLUDED_ROLES.has(m.role ?? ''));
+   }
+-  return account.mailboxes.filter((m) => !CROSS_EXCLUDED_ROLES.has(m.role ?? ''));
++  const excluded = account.crossExcludedMailboxIds;
++  if (!excluded?.length) return included;
++  return included.filter((m) => !folderToggleOrigin(excluded, m.id, account.mailboxes));
+ }
+ 
+ /**
+diff --git a/locales/de/common.json b/locales/de/common.json
+index 1f3b093ab..46374f468 100644
+--- a/locales/de/common.json
++++ b/locales/de/common.json
+@@ -4225,6 +4225,9 @@
+     "move_shared_account_down": "Nach unten verschieben",
+     "add_to_favorites": "Zu Favoriten hinzufügen",
+     "remove_from_favorites": "Aus Favoriten entfernen",
++    "no_auto_read": "Beim Öffnen nicht als gelesen markieren",
++    "leave_out_of_all_mail": "Nicht in „Alle Mails“ anzeigen",
++    "folder_toggle_inherited": "Von {folder} übernommen",
+     "mute_notifications": "Benachrichtigungen stummschalten",
+     "unmute_notifications": "Benachrichtigungen einschalten",
+     "mute_account_notifications": "Benachrichtigungen für dieses Konto stummschalten",
+diff --git a/locales/en/common.json b/locales/en/common.json
+index bac1034ff..947597f6e 100644
+--- a/locales/en/common.json
++++ b/locales/en/common.json
+@@ -4225,6 +4225,9 @@
+     "move_shared_account_down": "Move down",
+     "add_to_favorites": "Add to Favourites",
+     "remove_from_favorites": "Remove from Favourites",
++    "no_auto_read": "Don't mark as read when opened",
++    "leave_out_of_all_mail": "Leave out of All mail",
++    "folder_toggle_inherited": "Inherited from {folder}",
+     "mute_notifications": "Mute notifications",
+     "unmute_notifications": "Unmute notifications",
+     "mute_account_notifications": "Mute notifications for this account",
+diff --git a/stores/__tests__/email-store-folder-toggles.test.ts b/stores/__tests__/email-store-folder-toggles.test.ts
+new file mode 100644
+index 000000000..0bb52484c
+--- /dev/null
++++ b/stores/__tests__/email-store-folder-toggles.test.ts
+@@ -0,0 +1,183 @@
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
++import { buildUnifiedAccountClients, invalidateUnifiedMailboxes, skipsAutoRead, useEmailStore } from '../email-store';
++import { useAccountStore } from '../account-store';
++import { useAuthStore } from '../auth-store';
++import { useSettingsStore } from '../settings-store';
++import { getCrossIncludedMailboxes } from '@/lib/unified-mailbox';
++import type { Email, Mailbox } from '@/lib/jmap/types';
++import type { IJMAPClient } from '@/lib/jmap/client-interface';
++
++// Folders switched to "Don't mark as read when opened" (and every folder
++// below them) keep opened mail unread whatever markAsReadDelay says; an
++// explicit Mark as read still reads it. "Leave out of All mail" takes them
++// out of the cross views. Both are kept per login and synced.
++
++const rights = {
++  mayReadItems: true, mayAddItems: true, mayRemoveItems: true, maySetSeen: true,
++  maySetKeywords: true, mayCreateChild: true, mayRename: true, mayDelete: true, maySubmit: true,
++};
++const mailbox = (id: string, parentId?: string, extra: Partial<Mailbox> = {}): Mailbox => ({
++  id, name: id, parentId, role: id === 'inbox' ? 'inbox' : undefined, sortOrder: 0,
++  totalEmails: 5, unreadEmails: 3, totalThreads: 5, unreadThreads: 3,
++  myRights: rights, isSubscribed: true, isShared: false, accountId: 'acct-a', ...extra,
++});
++// shared (switched on) > alice > 2026; inbox not switched.
++const folders = [mailbox('inbox'), mailbox('shared'), mailbox('alice', 'shared'), mailbox('2026', 'alice')];
++
++const email = (id: string, folder: string, threadId = id): Email => ({
++  id, threadId, mailboxIds: { [folder]: true }, keywords: {}, size: 1,
++  receivedAt: '2026-12-01T10:00:00Z', subject: id, preview: '', hasAttachment: false,
++} as unknown as Email);
++
++function makeClient() {
++  return {
++    getAccountId: () => 'acct-a',
++    markAsRead: vi.fn(async () => {}),
++    batchMarkAsRead: vi.fn(async () => {}),
++    setKeyword: vi.fn(async () => {}),
++    batchUpdateKeywords: vi.fn(async () => {}),
++    getEmailFields: vi.fn(async () => [] as Array<Record<string, unknown>>),
++  };
++}
++
++let client: ReturnType<typeof makeClient>;
++
++beforeEach(() => {
++  client = makeClient();
++  useAuthStore.setState({
++    activeAccountId: 'login-a',
++    client: client as never,
++    getClientForAccount: () => client as never,
++  } as never);
++  useSettingsStore.setState({
++    markAsReadDelay: 0,
++    markReadOnReply: true,
++    noAutoReadFolders: { 'login-a': ['shared'] },
++    allMailExcludedFolders: {},
++  });
++  useEmailStore.setState({
++    isUnifiedView: false, unifiedRole: null, viewingAccountId: null, selectedMailbox: 'alice',
++    mailboxes: folders, accountMailboxes: {},
++    emails: [], selectedEmail: null, selectedEmailKeys: new Set(),
++    processingReadStatus: new Set(), threadEmailsCache: new Map(), expandedThreadIds: new Set(),
++  } as never);
++});
++
++afterEach(() => {
++  useEmailStore.getState().collapseAllThreads();
++  useSettingsStore.setState({ noAutoReadFolders: {}, allMailExcludedFolders: {} });
++});
++
++describe('skipsAutoRead', () => {
++  it('holds for mail in the switched folder and every folder below it', () => {
++    expect(skipsAutoRead(email('m', 'shared'))).toBe(true);
++    expect(skipsAutoRead(email('m', 'alice'))).toBe(true);
++    expect(skipsAutoRead(email('m', '2026'))).toBe(true);
++  });
++
++  it('not for mail elsewhere, nor for the switch of another login', () => {
++    expect(skipsAutoRead(email('m', 'inbox'))).toBe(false);
++    useSettingsStore.setState({ noAutoReadFolders: { 'login-b': ['shared'] } });
++    expect(skipsAutoRead(email('m', 'alice'))).toBe(false);
++  });
++
++  it('a stamped message of a shared account matches that account only', () => {
++    const own = mailbox('a'), theirs = mailbox('acct-s:a', undefined, { originalId: 'a', accountId: 'acct-s', isShared: true });
++    useEmailStore.setState({ mailboxes: [own, theirs] });
++    useSettingsStore.setState({ noAutoReadFolders: { 'login-a': ['acct-s:a'] } });
++    const stamped = (account: string) => ({ ...email('m', 'a'), sourceClientAccountId: 'login-a', sourceAccountId: account });
++    expect(skipsAutoRead(stamped('acct-s'))).toBe(true);
++    expect(skipsAutoRead(stamped('acct-a'))).toBe(false);
++  });
++});
++
++describe('automatic read of an unfolded thread, markAsReadDelay 0', () => {
++  it('reads the messages outside the switched folders, not those in a subfolder of one', async () => {
++    useEmailStore.setState({ emails: [email('in-inbox', 'inbox', 't'), email('in-alice', 'alice', 't')] });
++    const key = 't';
++    useEmailStore.setState({ expandedThreadIds: new Set([key]) });
++    useEmailStore.getState().autoMarkExpandedThreadAsRead(client as unknown as IJMAPClient, key);
++    await vi.waitFor(() => expect(client.batchMarkAsRead).toHaveBeenCalled());
++    expect(client.batchMarkAsRead.mock.calls.flatMap((c) => (c as unknown[])[0] as string[])).toEqual(['in-inbox']);
++  });
++});
++
++describe('explicit Mark as read', () => {
++  it('still reads mail in a switched folder', async () => {
++    useEmailStore.setState({ emails: [email('m', 'alice')] });
++    await useEmailStore.getState().markAsRead(client as unknown as IJMAPClient, 'm', true);
++    expect(client.markAsRead).toHaveBeenCalledWith('m', true, undefined);
++    expect(useEmailStore.getState().emails[0].keywords.$seen).toBe(true);
++  });
++});
++
++describe('reply or forward with markReadOnReply on', () => {
++  it('sets $answered only for a listed message in a switched folder', async () => {
++    useEmailStore.setState({ emails: [email('m', '2026')] });
++    await useEmailStore.getState().markEmailKeyword(client as unknown as IJMAPClient, 'm', '$answered');
++    expect(client.batchUpdateKeywords).not.toHaveBeenCalled();
++    expect(client.setKeyword).toHaveBeenCalledWith('m', '$answered', undefined);
++  });
++
++  it('asks the server where an unlisted message is (a popout)', async () => {
++    client.getEmailFields.mockResolvedValue([{ id: 'm', mailboxIds: { alice: true } }]);
++    await useEmailStore.getState().markEmailKeyword(client as unknown as IJMAPClient, 'm', '$forwarded');
++    expect(client.getEmailFields).toHaveBeenCalledWith(['m'], ['mailboxIds'], undefined);
++    expect(client.setKeyword).toHaveBeenCalledWith('m', '$forwarded', undefined);
++    expect(client.batchUpdateKeywords).not.toHaveBeenCalled();
++  });
++
++  it('still reads a message outside them', async () => {
++    useEmailStore.setState({ emails: [email('m', 'inbox')] });
++    await useEmailStore.getState().markEmailKeyword(client as unknown as IJMAPClient, 'm', '$answered');
++    expect(client.batchUpdateKeywords).toHaveBeenCalledWith(['m'], { 'keywords/$answered': true, 'keywords/$seen': true }, undefined);
++  });
++});
++
++describe('Leave out of All mail', () => {
++  beforeEach(() => {
++    invalidateUnifiedMailboxes();
++    useEmailStore.setState({ accountMailboxes: {} });
++    const connected = {
++      getMailboxes: vi.fn(async () => folders),
++      getAllMailboxes: vi.fn(async () => folders),
++      getAccountId: () => 'acct-a',
++      getServerUrl: () => 'https://mail.example.org',
++    };
++    useAccountStore.setState({
++      accounts: [{
++        id: 'login-a', label: 'a', email: 'a@example.org', username: 'a', serverUrl: 'https://mail.example.org', displayName: 'a',
++        cookieSlot: 0, avatarColor: '#123456', rememberMe: true, isConnected: true, hasError: false,
++        isDefault: false, lastLoginAt: 0, authMode: 'basic',
++      }] as never,
++    });
++    useAuthStore.setState({ getAllConnectedClients: () => new Map([['login-a', connected as unknown as IJMAPClient]]) } as never);
++  });
++
++  it("takes the login's switched folders and their subfolders out of the cross views", async () => {
++    useSettingsStore.setState({ allMailExcludedFolders: { 'login-a': ['shared'] } });
++    const [entry] = await buildUnifiedAccountClients({ includeGroup: false });
++    expect(getCrossIncludedMailboxes(entry).map((m) => m.id)).toEqual(['inbox']);
++  });
++
++  it('keeps them without the switch', async () => {
++    const [entry] = await buildUnifiedAccountClients({ includeGroup: false });
++    expect(getCrossIncludedMailboxes(entry).map((m) => m.id)).toEqual(['inbox', 'shared', 'alice', '2026']);
++  });
++});
++
++describe('settings sync', () => {
++  it('exports both maps and a server load takes only that login\'s entry', () => {
++    useSettingsStore.setState({ noAutoReadFolders: { 'a@h': ['x'] }, allMailExcludedFolders: { 'a@h': ['y'] } });
++    const exported = JSON.parse(useSettingsStore.getState().exportSettings());
++    expect(exported.noAutoReadFolders).toEqual({ 'a@h': ['x'] });
++    expect(exported.allMailExcludedFolders).toEqual({ 'a@h': ['y'] });
++
++    useSettingsStore.getState().importSettings(
++      JSON.stringify({ noAutoReadFolders: { 'a@h': ['stale'], 'b@h': ['z'] }, allMailExcludedFolders: { 'b@h': ['w'] } }),
++      { serverAccountId: 'b@h' },
++    );
++    expect(useSettingsStore.getState().noAutoReadFolders).toEqual({ 'a@h': ['x'], 'b@h': ['z'] });
++    expect(useSettingsStore.getState().allMailExcludedFolders).toEqual({ 'a@h': ['y'], 'b@h': ['w'] });
++  });
++});
+diff --git a/stores/email-store.ts b/stores/email-store.ts
+index 5896ba1b2..f2da31d3b 100644
+--- a/stores/email-store.ts
++++ b/stores/email-store.ts
+@@ -21,6 +21,7 @@ import { SearchFilters, DEFAULT_SEARCH_FILTERS, buildJMAPFilter, isFilterEmpty,
+ import { knownTagIds } from "@/lib/known-tag-ids";
+ import { emailHooks } from "@/lib/plugin-hooks";
+ import { scheduleAutoMarkAsRead } from "@/lib/mark-as-read-delay";
++import { folderToggleOrigin, toggledFolderIds } from "@/lib/folder-toggles";
+ import { allowEmailMove, createMailboxWithHooks, emitEmailMove, idsFromSelectionKeys, keywordChangeLists, mailboxToView, quotaToView } from "@/lib/plugin-mail-hooks";
+ import { emailSummary, emailToReadView } from "@/lib/plugin-projection";
+ import { emailInMailbox } from "@/lib/move-targets";
+@@ -2250,6 +2251,70 @@ export function resolveEmailActionContext(
+   };
+ }
+ 
++/**
++ * Whether a message is in a folder where mail is not marked read by itself
++ * (`noAutoReadFolders`, set on the folder or one above it). Every automatic
++ * read asks this: opening a message, unfolding a thread or a conversation,
++ * the read that goes with a reply or forward. An explicit "Mark as read" does
++ * not. `source` names the login and JMAP account for a caller that knows them
++ * better than the message's stamps (a Pro tab); its `accountId` undefined is
++ * the login's own account.
++ */
++export function skipsAutoRead(
++  email: Pick<Email, 'mailboxIds' | 'sourceClientAccountId' | 'sourceAccountId'>,
++  source?: { clientAccountId?: string; accountId?: string },
++): boolean {
++  const state = useEmailStore.getState();
++  const activeId = useAuthStore.getState().activeAccountId;
++  const login = source?.clientAccountId ?? email.sourceClientAccountId ?? state.viewingAccountId ?? activeId;
++  const ids = toggledFolderIds(useSettingsStore.getState().noAutoReadFolders, login);
++  if (!login || ids.length === 0 || !email.mailboxIds) return false;
++  const mailboxes = login === activeId ? state.mailboxes : state.accountMailboxes[login] ?? [];
++  // The JMAP account the message is in; undefined: the login's own. Ids
++  // repeat across accounts, so a shared folder matches by owner and raw id.
++  const owner = source
++    ? source.accountId
++    : email.sourceAccountId ?? mailboxes.find((m) => m.id === state.selectedMailbox && m.isShared)?.accountId;
++  return Object.keys(email.mailboxIds).some((raw) => {
++    const mailbox = mailboxes.find((m) => m.isShared
++      ? m.accountId === owner && m.originalId === raw
++      : m.id === raw && (!owner || !m.accountId || m.accountId === owner));
++    return !!mailbox && !!folderToggleOrigin(ids, mailbox.id, mailboxes);
++  });
++}
++
++/**
++ * Whether replying to or forwarding a message leaves it unread although
++ * markReadOnReply is on: it is in a no-auto-read folder (skipsAutoRead). The
++ * message is looked up in the store, else its folders are asked of the server
++ * (a popout or a Pro tab may not have it listed). Not known: read as before.
++ */
++async function replyKeepsUnread(
++  emailId: string,
++  source: EmailWriteSource | undefined,
++  target: { client: IJMAPClient; accountId: string | undefined },
++): Promise<boolean> {
++  const state = useEmailStore.getState();
++  const login = source?.clientAccountId ?? state.viewingAccountId ?? useAuthStore.getState().activeAccountId;
++  if (toggledFolderIds(useSettingsStore.getState().noAutoReadFolders, login).length === 0) return false;
++  const rowSource = source?.clientAccountId ? { clientAccountId: source.clientAccountId, accountId: source.accountId } : undefined;
++  const rows = [...state.emails, ...(state.selectedEmail ? [state.selectedEmail] : []), ...[...state.threadEmailsCache.values()].flat()];
++  const row = rows.find((e) => e.id === emailId && e.mailboxIds
++    && (!rowSource || !e.sourceClientAccountId || e.sourceClientAccountId === rowSource.clientAccountId));
++  if (row) return skipsAutoRead(row, rowSource);
++  try {
++    const [fields] = await target.client.getEmailFields([emailId], ['mailboxIds'], target.accountId);
++    const mailboxIds = fields?.mailboxIds;
++    if (!mailboxIds || typeof mailboxIds !== 'object') return false;
++    return skipsAutoRead(
++      { mailboxIds: mailboxIds as Record<string, boolean> },
++      { clientAccountId: login ?? undefined, accountId: target.accountId },
++    );
++  } catch {
++    return false;
++  }
++}
++
+ /**
+  * Resolution for a keyword write, by email id.
+  *
+@@ -2473,7 +2538,10 @@ export async function buildUnifiedAccountClients(
+       // no-op (no namespacing) — keeps personal behavior identical while making
+       // resolution branch-free against shared sources.
+       const primaryJmapId = c.getAccountId();
+-      built.push({ accountId: a.id, accountLabel: a.label || a.email, client: c, mailboxes: ownMailboxes, clientAccountId: a.id, jmapAccountId: primaryJmapId, isShared: false, crossIncludedMailboxIds: resolveCrossIncludedMailboxIds(a.id, ownMailboxes) });
++      // Folders left out of the cross views from the folder menu, by their
++      // sidebar ids: the same for own and shared entries of this login.
++      const crossExcludedMailboxIds = toggledFolderIds(useSettingsStore.getState().allMailExcludedFolders, a.id);
++      built.push({ accountId: a.id, accountLabel: a.label || a.email, client: c, mailboxes: ownMailboxes, clientAccountId: a.id, jmapAccountId: primaryJmapId, isShared: false, crossIncludedMailboxIds: resolveCrossIncludedMailboxIds(a.id, ownMailboxes), crossExcludedMailboxIds });
+       publish(a.id, ownMailboxes);
+       // Also cache under the JMAP id so `accountMailboxes[email.sourceAccountId]`
+       // resolves uniformly for personal and shared sources alike, and under
+@@ -2503,6 +2571,7 @@ export async function buildUnifiedAccountClients(
+             clientAccountId: a.id,
+             jmapAccountId: ownerId,
+             isShared: true,
++            crossExcludedMailboxIds,
+           });
+           // Cache the owner's mailbox list keyed by its JMAP id so single-email
+           // and batch actions can resolve role-based destinations (trash/archive)
+@@ -6523,15 +6592,6 @@ export const useEmailStore = create<EmailStore>((set, get) => ({
+     // $mdnsent). Same routing, same reason: an unrouted write against the
+     // reaching client's primary account is a silent no-op on a shared/group
+     // message. Best-effort by contract - callers treat a failure as non-fatal.
+-    // Replying to or forwarding a message reads it too, in the same Email/set,
+-    // unless the user turned that off; "Mark as read" only covers opening (#1756).
+-    const alsoRead = (keyword === '$answered' || keyword === '$forwarded')
+-      && useSettingsStore.getState().markReadOnReply !== false;
+-    const added = alsoRead ? [keyword, '$seen'] : [keyword];
+-    if (emailHooks.onBeforeEmailKeywordChange.size > 0
+-      && !(await emailHooks.onBeforeEmailKeywordChange.intercept({ emailIds: [emailId], added, removed: [] }))) {
+-      return;
+-    }
+     // A source says where the message is: its login's client, or the caller's
+     // for a source that names an account only. The list is asked only when
+     // the caller knows nothing but the id: a listed row with that id may be
+@@ -6544,6 +6604,17 @@ export const useEmailStore = create<EmailStore>((set, get) => ({
+     } else if (source) target = { client, accountId: source.accountId };
+     else target = resolveKeywordActionContext(emailId, client);
+     const { client: actionClient, accountId } = target;
++    // Replying to or forwarding a message reads it too, in the same Email/set,
++    // unless the user turned that off; "Mark as read" only covers opening (#1756).
++    // Not in a folder where mail is never marked read by itself.
++    const alsoRead = (keyword === '$answered' || keyword === '$forwarded')
++      && useSettingsStore.getState().markReadOnReply !== false
++      && !(await replyKeepsUnread(emailId, source, target));
++    const added = alsoRead ? [keyword, '$seen'] : [keyword];
++    if (emailHooks.onBeforeEmailKeywordChange.size > 0
++      && !(await emailHooks.onBeforeEmailKeywordChange.intercept({ emailIds: [emailId], added, removed: [] }))) {
++      return;
++    }
+     if (!alsoRead) {
+       await actionClient.setKeyword(emailId, keyword, accountId);
+       void emailHooks.onEmailKeywordChange.emit({ emailIds: [emailId], added, removed: [] });
+@@ -8438,8 +8509,10 @@ export const useEmailStore = create<EmailStore>((set, get) => ({
+     for (const e of mainEmails) allEmailMap.set(e.id, e);
+     for (const e of threadEmails) allEmailMap.set(e.id, e);
+ 
++    // Only reached by the automatic read of an unfolded thread: messages in a
++    // no-auto-read folder stay unread.
+     const unreadIds = Array.from(allEmailMap.values())
+-      .filter(e => !e.keywords?.$seen)
++      .filter(e => !e.keywords?.$seen && !skipsAutoRead(e))
+       .map(e => e.id);
+ 
+     if (unreadIds.length === 0) return;
+diff --git a/stores/settings-store.ts b/stores/settings-store.ts
+index 2483f83de..e4c8fe99f 100644
+--- a/stores/settings-store.ts
++++ b/stores/settings-store.ts
+@@ -24,6 +24,7 @@ import { UNREAD_SECTION_SIZE, isUnreadSectionSize } from '@/lib/unread-first';
+ import { DEFAULT_COMPOSE_PLACEMENT, isComposePlacement, type ComposePlacement } from '@/lib/compose-placement';
+ import { EMPTY_SIGNATURE_DETAILS, sanitizeSignatureDetails, type SignatureDetails } from '@/lib/org-signature';
+ import { sanitizeFavoriteFolders } from '@/lib/favorite-folders';
++import { sanitizeFolderToggles } from '@/lib/folder-toggles';
+ import {
+   ACCESSIBILITY_DEFAULTS,
+   ACCESSIBILITY_KEYS,
+@@ -645,7 +646,7 @@ const DEVICE_LOCAL_SETTING_KEYS = new Set<string>(['proInterface']);
+  * Maps keyed by account id. Every account's server copy carries one, and a
+  * server load takes only the loading account's entry.
+  */
+-const PER_ACCOUNT_MAP_KEYS = new Set<string>(['preferredIdentityIds', 'signatureSources', 'replyOnlyIdentities', 'allMailFolderIds', 'hiddenSharedMailAccounts', 'sharedMailAccountOrder', 'unifiedExcludedSharedAccounts', 'calendarVisibility', 'savedSearches', 'favoriteFolders']);
++const PER_ACCOUNT_MAP_KEYS = new Set<string>(['preferredIdentityIds', 'signatureSources', 'replyOnlyIdentities', 'allMailFolderIds', 'hiddenSharedMailAccounts', 'sharedMailAccountOrder', 'unifiedExcludedSharedAccounts', 'calendarVisibility', 'savedSearches', 'favoriteFolders', 'noAutoReadFolders', 'allMailExcludedFolders']);
+ 
+ /** A map of plugin id → boolean, whatever came in (sync, import, storage). */
+ function booleanRecord(value: unknown): Record<string, boolean> {
+@@ -1119,6 +1120,11 @@ interface SettingsState extends AccessibilitySettings {
+   // Favourite folders at the top of the folder list, keyed by AccountEntry.id
+   // -> the folders' sidebar ids in display order (#1965).
+   favoriteFolders: Record<string, string[]>;
++  // Folder menu switches, keyed by AccountEntry.id -> folder ids; each covers
++  // the folders below it too (lib/folder-toggles.ts). Opened mail there is
++  // not marked read by itself / it is left out of All mail, Unread, Starred.
++  noAutoReadFolders: Record<string, string[]>;
++  allMailExcludedFolders: Record<string, string[]>;
+ 
+   // Keywords (labels/tags)
+   emailKeywords: KeywordDefinition[];
+@@ -1469,6 +1475,8 @@ const DEFAULT_SETTINGS = {
+   folderIcons: {} as Record<string, string>,
+   folderCountModes: {} as Record<string, FolderCountMode>,
+   favoriteFolders: {} as Record<string, string[]>,
++  noAutoReadFolders: {} as Record<string, string[]>,
++  allMailExcludedFolders: {} as Record<string, string[]>,
+ 
+   // Keywords
+   // The admin's defaults.emailKeywords replaces these for users who haven't
+@@ -2083,6 +2091,8 @@ export const useSettingsStore = create<SettingsState>()(
+             ? { [accountId]: state.savedSearches[accountId] ?? [] }
+             : state.savedSearches,
+           favoriteFolders: state.favoriteFolders,
++          noAutoReadFolders: state.noAutoReadFolders,
++          allMailExcludedFolders: state.allMailExcludedFolders,
+           emailKeywords: state.emailKeywords,
+           nestedTags: state.nestedTags,
+           emailKeywordsChoiceTracked: state.emailKeywordsChoiceTracked,
+@@ -2336,6 +2346,10 @@ export const useSettingsStore = create<SettingsState>()(
+                 if (!isPlainRecord(settings[key])) return;
+                 settings[key] = sanitizeFavoriteFolders(settings[key]);
+               }
++              if (key === 'noAutoReadFolders' || key === 'allMailExcludedFolders') {
++                if (!isPlainRecord(settings[key])) return;
++                settings[key] = sanitizeFolderToggles(settings[key]);
++              }
+               if (key === 'signatureDetails') {
+                 put(key, { signatureDetails: sanitizeSignatureDetails(settings[key]) });
+                 return;
+@@ -2792,6 +2806,8 @@ export const useSettingsStore = create<SettingsState>()(
+               state.sharedMailAccountOrder = {};
+             }
+             state.favoriteFolders = sanitizeFavoriteFolders(state.favoriteFolders);
++            state.noAutoReadFolders = sanitizeFolderToggles(state.noAutoReadFolders);
++            state.allMailExcludedFolders = sanitizeFolderToggles(state.allMailExcludedFolders);
+             state.calendarVisibility = sanitizeVisibilityChoices(state.calendarVisibility);
+             state.savedSearches = sanitizeSavedSearches(state.savedSearches);
+             if (!isPlainRecord(state.unifiedExcludedSharedAccounts)) {

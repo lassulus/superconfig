@@ -22,6 +22,13 @@ buildNpmPackage (finalAttrs: {
 
   npmDepsHash = "sha256-OEHTXSzaydDlZ0A6BzIa7wg9QS6QsI59+3e3gsF91QM=";
 
+  # Two switches in the folder menu, each covering the subfolders too:
+  # "Don't mark as read when opened" (no automatic $seen there, also not on
+  # reply/forward) and "Leave out of All mail" (out of the All mail, Unread
+  # and Starred views and their counts). Kept per login in the synced
+  # settings. Made against 1.22.2; fails to apply once upstream moves.
+  patches = [ ./folder-toggles.patch ];
+
   nativeBuildInputs = [ makeWrapper ];
 
   env = {
