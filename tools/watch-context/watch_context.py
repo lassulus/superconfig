@@ -439,15 +439,18 @@ class Context:
     def get(self):
         with self.lock:
             now = self.clock()
-            travel = self.trip and self.trip.travel(now)
-            if travel:
-                return {**travel, "ts": int(now)}
             errors = set()
             config = self.config
             person = self.person.get(now, errors) or {}
+            # travel carries the plain data too: the face falls back to it
+            # once the last leg has arrived by the watch's clock, also
+            # without a new fetch
+            travel = self.trip and self.trip.travel(now)
             mode = config["zones"].get(person.get("state"))
             context = {"mode": "plain"}
-            if mode == "hoelle":
+            if travel:
+                context = travel
+            elif mode == "hoelle":
                 vorlauf = self.vorlauf.get(now, errors)
                 if vorlauf is not None and vorlauf >= config["boiler"]["threshold"]:
                     context = {"mode": "hoelle", "vorlauf": round(vorlauf, 1)}
@@ -455,7 +458,7 @@ class Context:
                 context = {"mode": "cbase", "events": self.events(now, errors)}
             elif mode == "gg23":
                 context = {"mode": "gg23", "lights": self.lights(now, errors)}
-            if context["mode"] == "plain":
+            if context["mode"] in ("plain", "travel"):
                 attributes = person.get("attributes", {})
                 self.position = (attributes.get("latitude"), attributes.get("longitude"))
                 if None not in self.position:

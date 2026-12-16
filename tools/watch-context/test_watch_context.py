@@ -438,11 +438,41 @@ class TripTest(unittest.TestCase):
                     [epoch(19, 20), epoch(19, 52), 0, 0, "bus", "588", "Reetzerhütten", "stop C", ""],
                     [epoch(19, 52), epoch(20, 15), 0, 0, "walk", "", "Alte Hölle", "", ""],
                 ],
+                # the plain data, for after the last arrival (no own events
+                # on 2026-12-16 in the fixture)
+                "temp": TEMP,
+                "events": [],
                 "ts": epoch(18, 40),
             },
         )
         # the RE7 arrived (live): the 588 is next
         self.assertEqual([leg[5] for leg in self.get(19, 8)["legs"]], ["588", ""])
+
+    def test_plain_data(self):
+        # one leg on 2026-12-15, the day of the fixture's own events
+        leg = {"mode": "train", "line": "RE7", "to": "Wiesenburg", "dep": "2026-12-15T11:00+01:00", "arr": "2026-12-15T11:30+01:00"}
+        self.trip.put({"dest": "Wiesenburg", "legs": [leg]})
+        upstreams = Upstreams("not_home")
+        ctx = context(upstreams, at(2026, 12, 15, 11, 24), trip=self.trip)
+        reply = ctx.get()
+        self.assertEqual((reply["mode"], reply["temp"], reply["events"]), ("travel", TEMP, OWN_EVENTS))
+        self.assertNotIn("err", reply)
+        # cached: no upstream calls for the next fetch
+        calls = len(upstreams.calls)
+        ctx.clock.now += 30
+        self.assertEqual(ctx.get()["events"], OWN_EVENTS)
+        self.assertEqual(len(upstreams.calls), calls)
+
+    def test_plain_data_down(self):
+        # as in plain mode: what failed is left out and named in err
+        upstreams = Upstreams("not_home")
+        upstreams.down = {"weather.test", "cal.test"}
+        reply = context(upstreams, at(2026, 12, 16, 18, 40), trip=self.trip).get()
+        self.assertEqual(reply["mode"], "travel")
+        self.assertEqual(len(reply["legs"]), 3)
+        self.assertNotIn("temp", reply)
+        self.assertEqual(reply["events"], [])
+        self.assertEqual(reply["err"], "caldav,weather")
 
     def test_at_most_four_legs(self):
         leg = json.loads((FIXTURES / "trip.json").read_text())["legs"][2]

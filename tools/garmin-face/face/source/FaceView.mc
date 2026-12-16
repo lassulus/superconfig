@@ -71,8 +71,15 @@ class FaceView extends WatchUi.WatchFace {
         var app = Application.getApp() as FaceApp;
         var ctx = app.ctx;
         var code = app.code;
+        var mode = ctx == null ? "" : ctx["mode"] as String;
+        // the trip is over by the watch's clock (all legs arrived, maybe
+        // without a fetch since): the plain face from the plain data the
+        // travel context carries
+        if (mode.equals("travel") && !onTrip(ctx as Dictionary)) {
+            mode = "plain";
+        }
         // travel has its own centre
-        if (ctx == null || !"travel".equals(ctx["mode"] as String)) {
+        if (!mode.equals("travel")) {
             var info = Gregorian.info(Time.now(), Time.FORMAT_MEDIUM);
             var battery = System.getSystemStats().battery.format("%d") + "%";
             text(dc, cy + h * 17 / 100, Graphics.FONT_SMALL, GREY, info.day_of_week + " " + info.day + "  " + battery);
@@ -93,7 +100,6 @@ class FaceView extends WatchUi.WatchFace {
         } else if (ctx["err"] != null) {
             status = "! " + (ctx["err"] as String);
         }
-        var mode = ctx["mode"] as String;
         // plain has its temperature and steps line there
         var statusY = cy + h * (mode.equals("plain") || mode.equals("travel") ? 37 : 30) / 100;
         text(dc, statusY, Graphics.FONT_XTINY, stale ? GREY : Graphics.COLOR_RED, status);
@@ -153,13 +159,24 @@ class FaceView extends WatchUi.WatchFace {
         return timeFont;
     }
 
+    // whether a leg of the travel context has not arrived yet
+    function onTrip(ctx as Dictionary) as Boolean {
+        var legs = ctx["legs"] as Array<Array>?;
+        if (legs == null || legs.size() == 0) {
+            return false;
+        }
+        var now = Time.now().value();
+        return (legs[legs.size() - 1][1] as Number) > now;
+    }
+
     // lass's trip (watch-context's travel mode): legs are [dep, arr (epochs,
     // live), dep delay, arr delay (minutes), mode, line, to, at, note]. The
     // current leg is the first not arrived, from the watch's clock, so ended
-    // legs drop out between fetches. On a leg the ring fills from departure
-    // to arrival; before a departure it empties toward it, like a timer
-    // running out (from the previous arrival, or 30 minutes before the first
-    // departure). Centre: the final arrival small, the time, what to do next
+    // legs drop out between fetches; drawn only while one is left (onTrip).
+    // On a leg the ring fills from departure to arrival; before a departure
+    // it empties toward it, like a timer running out (from the previous
+    // arrival, or 30 minutes before the first departure). Centre: the final
+    // arrival small, the time, what to do next
     // large (where to get off, or the line and where to board) with its
     // planned time and the delay, the leg's note small.
     function drawTravel(dc as Graphics.Dc, ctx as Dictionary, stale as Boolean) as Graphics.FontType {
@@ -175,13 +192,8 @@ class FaceView extends WatchUi.WatchFace {
         dc.setColor(DIM, Graphics.COLOR_TRANSPARENT);
         dc.drawCircle(cx, cy, r);
         var inner = r - pen / 2 - 6;
-        if (legs.size() > 0) {
-            var arrival = " " + hhmm(legs[legs.size() - 1][1] as Number);
-            textIn(dc, cy - h * 29 / 100, Graphics.FONT_TINY, GREY, ctx["dest"] as String, arrival, inner);
-        }
-        if (i == legs.size()) {
-            return Graphics.FONT_NUMBER_MEDIUM;
-        }
+        var arrival = " " + hhmm(legs[legs.size() - 1][1] as Number);
+        textIn(dc, cy - h * 29 / 100, Graphics.FONT_TINY, GREY, ctx["dest"] as String, arrival, inner);
         var leg = legs[i];
         var dep = leg[0] as Number;
         var arr = leg[1] as Number;
