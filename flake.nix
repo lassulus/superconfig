@@ -97,6 +97,11 @@
     nix-grpc-store.inputs.nixpkgs.follows = "nixpkgs";
     nix-grpc-store.inputs.niks3.follows = "niks3";
 
+    # CI for git.lassul.us (configs/services/nixbot), successor of
+    # buildbot-nix
+    nixbot.url = "github:Mic92/nixbot";
+    nixbot.inputs.nixpkgs.follows = "nixpkgs";
+
     byoidc.url = "github:lassulus/byoidc";
     byoidc.inputs.nixpkgs.follows = "nixpkgs";
     byoidc.inputs.treefmt-nix.follows = "treefmt-nix";
