@@ -23,6 +23,7 @@ let
       hass = 60;
       grafana = 60;
       calendar = 3600;
+      weather = 900;
     };
     hass = {
       url = "http://acheron.r:8123";
@@ -44,6 +45,13 @@ let
       threshold = 30;
     };
     calendars = [ "https://c-base.org/calendar/exported/c-base-events.ics" ];
+    # anywhere else ("plain"): lass's own events of today and the
+    # temperature at person.lass's latitude/longitude
+    caldav = {
+      url = "https://cal.lassul.us/dav/cal/lass%40lassul.us/calendar/";
+      user = "lass@lassul.us";
+    };
+    weather.url = "https://api.open-meteo.com/v1/forecast";
     # The gg23 lights of the face, the lights app (tools/garmin-face/lights)
     # and GarminHomeAssistant's menu. `entities` switches several as one
     # light: on if any is on, a toggle turns all off or all on.
@@ -96,10 +104,13 @@ in
         "%d/token"
         "--hass-token-file"
         "%d/hass-token"
+        "--caldav-password-file"
+        "%d/caldav-password"
       ];
       LoadCredential = [
         "token:${config.secrets.store.watch-context.files.token.path}"
         "hass-token:${config.secrets.store.watch-context-hass.files.token.path}"
+        "caldav-password:${config.secrets.store.watch-context-caldav.files.password.path}"
       ];
       DynamicUser = true;
       Restart = "on-failure";
@@ -161,6 +172,24 @@ in
           excludeShellChecks = [ "SC2154" ];
           text = ''
             tr -d '\n' < "$prompts/token" > "$out/token"
+          '';
+        }
+      );
+  };
+
+  # Read access to lass's calendar on Stalwart (configs/stalwart).
+  secrets.store.watch-context-caldav = {
+    prompts.password.description = "calendar-only app password of lass's Stalwart account for watch-context";
+    files.password = { };
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "watch-context-caldav";
+          runtimeInputs = [ pkgs.coreutils ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            tr -d '\n' < "$prompts/password" > "$out/password"
           '';
         }
       );

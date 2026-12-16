@@ -1,7 +1,9 @@
 """Serve the context of lass's Garmin watch face (tools/garmin-face) as one small JSON.
 
 GET /context: where lass is (Home Assistant's person state, mapped to a mode by
-the config) and what the face's ring shows there. GET /lights: the gg23 lights,
+the config) and what the face shows there; anywhere else ("plain") lass's own
+calendar of today (CalDAV) and the temperature at his position (Open-Meteo).
+GET /lights: the gg23 lights,
 POST /toggle (`{"light": <index>}` or `?light=<index>`): switch one of them, for
 the lights app (tools/garmin-face/lights). GET /menu: the GarminHomeAssistant
 menu of the configured lights. All need the watch token, as
@@ -10,6 +12,7 @@ menu of the configured lights. All need the watch token, as
 """
 
 import argparse
+import base64
 import datetime
 import hmac
 import json
@@ -19,6 +22,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 import zoneinfo
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -30,8 +34,8 @@ import recurring_ical_events
 TITLE_CHARS = 24
 
 
-def http_fetch(url, headers=None, body=None):
-    request = urllib.request.Request(url, data=body, headers=headers or {})
+def http_fetch(url, headers=None, body=None, method=None):
+    request = urllib.request.Request(url, data=body, headers=headers or {}, method=method)
     with urllib.request.urlopen(request, timeout=10) as response:
         return response.read()
 
@@ -71,8 +75,23 @@ class HassError(Exception):
     pass
 
 
+# The calendar resources with a VEVENT on the day, unexpanded: the server's
+# <C:expand> turns all-day DATE values into UTC datetimes (Stalwart does),
+# so recurrences are expanded here, like the c-base calendar.
+CALDAV_QUERY = """<?xml version="1.0" encoding="utf-8"?>
+<C:calendar-query xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
+  <D:prop><C:calendar-data/></D:prop>
+  <C:filter>
+    <C:comp-filter name="VCALENDAR">
+      <C:comp-filter name="VEVENT"><C:time-range start="{start}" end="{end}"/></C:comp-filter>
+    </C:comp-filter>
+  </C:filter>
+</C:calendar-query>
+"""
+
+
 class Context:
-    def __init__(self, config, hass_token, fetch=http_fetch, clock=time.time):
+    def __init__(self, config, hass_token, caldav_password, fetch=http_fetch, clock=time.time):
         self.config, self.fetch, self.clock = config, fetch, clock
         self.tz = zoneinfo.ZoneInfo(config["timezone"])
         ttl = config["cache_seconds"]
@@ -84,8 +103,24 @@ class Context:
             url = f"{hass['url']}/api/states/{entity}"
             return lambda: json.loads(fetch(url, headers))["state"]
 
-        entities = [hass["person"]] + [e for light in config["lights"] for e in light_entities(light)]
+        person = f"{hass['url']}/api/states/{hass['person']}"
+        # state (zone) and attributes (latitude, longitude)
+        self.person = Upstream("hass", ttl["hass"], lambda: json.loads(fetch(person, headers)))
+        entities = [e for light in config["lights"] for e in light_entities(light)]
         self.states = {e: Upstream("hass", ttl["hass"], state(e)) for e in entities}
+        # where the temperature is for, set before each get
+        self.position = None
+        self.weather = Upstream("weather", ttl["weather"], self.load_weather)
+        caldav = config["caldav"]
+        credentials = base64.b64encode(f"{caldav['user']}:{caldav_password}".encode()).decode()
+        self.caldav_headers = {
+            "Authorization": f"Basic {credentials}",
+            "Content-Type": "application/xml; charset=utf-8",
+            "Depth": "1",
+        }
+        # the day the cached events of lass's calendar are of
+        self.caldav_day = None
+        self.caldav = Upstream("caldav", ttl["calendar"], self.load_caldav, keep_stale=True)
         self.vorlauf = Upstream("grafana", ttl["grafana"], self.load_vorlauf)
         self.calendars = [
             Upstream(
@@ -114,6 +149,39 @@ class Context:
         # [[ms timestamps], [°C]]; nothing in the query's range: no sensor data
         return values[1][-1] if len(values) == 2 and values[1] else None
 
+    def load_weather(self):
+        latitude, longitude = self.position
+        query = urllib.parse.urlencode(
+            {"latitude": latitude, "longitude": longitude, "current": "temperature_2m"}
+        )
+        return json.loads(self.fetch(f"{self.config['weather']['url']}?{query}"))["current"]["temperature_2m"]
+
+    def load_caldav(self):
+        day = self.caldav_day
+        midnight = datetime.datetime.combine(day, datetime.time(), self.tz)
+        start, end = (
+            (midnight + datetime.timedelta(days=d)).astimezone(datetime.UTC).strftime("%Y%m%dT%H%M%SZ")
+            for d in (0, 1)
+        )
+        response = self.fetch(
+            self.config["caldav"]["url"],
+            self.caldav_headers,
+            CALDAV_QUERY.format(start=start, end=end).encode(),
+            "REPORT",
+        )
+        calendars = [
+            icalendar.Calendar.from_ical(data.text)
+            for data in ET.fromstring(response).iter("{urn:ietf:params:xml:ns:caldav}calendar-data")
+        ]
+        return self.expand(day, calendars)
+
+    def own_events(self, now, errors):
+        """Today's events of lass's calendar."""
+        day = datetime.datetime.fromtimestamp(now, self.tz).date()
+        if day != self.caldav_day:
+            self.caldav_day, self.caldav.value, self.caldav.loaded = day, None, None
+        return self.caldav.get(now, errors) or []
+
     def events(self, now, errors):
         day = datetime.datetime.fromtimestamp(now, self.tz).date()
         calendars = [c.get(now, errors) for c in self.calendars]
@@ -123,6 +191,9 @@ class Context:
         return self.events_value
 
     def expand(self, day, calendars):
+        """[start, end, title] of the calendars' events on the day, in minutes
+        since its midnight, cut to the day, sorted; all-day events left out."""
+
         def minute(dt):
             dt = dt.astimezone(self.tz) if dt.tzinfo else dt.replace(tzinfo=self.tz)
             if dt.date() < day:
@@ -139,8 +210,10 @@ class Context:
                 # all-day events would cover the whole ring
                 if not isinstance(event.start, datetime.datetime):
                     continue
-                title = str(event.get("SUMMARY", ""))[:TITLE_CHARS]
-                events.add((minute(event.start), minute(event.end), title))
+                start, end = minute(event.start), minute(event.end)
+                # nothing of it on this day (or no length) to draw
+                if start < end:
+                    events.add((start, end, str(event.get("SUMMARY", ""))[:TITLE_CHARS]))
         return [list(e) for e in sorted(events)]
 
     def get(self):
@@ -148,8 +221,8 @@ class Context:
             now = self.clock()
             errors = set()
             config = self.config
-            place = self.states[config["hass"]["person"]].get(now, errors)
-            mode = config["zones"].get(place)
+            person = self.person.get(now, errors) or {}
+            mode = config["zones"].get(person.get("state"))
             context = {"mode": "plain"}
             if mode == "hoelle":
                 vorlauf = self.vorlauf.get(now, errors)
@@ -159,6 +232,14 @@ class Context:
                 context = {"mode": "cbase", "events": self.events(now, errors)}
             elif mode == "gg23":
                 context = {"mode": "gg23", "lights": self.lights(now, errors)}
+            if context["mode"] == "plain":
+                attributes = person.get("attributes", {})
+                self.position = (attributes.get("latitude"), attributes.get("longitude"))
+                if None not in self.position:
+                    temp = self.weather.get(now, errors)
+                    if temp is not None:
+                        context["temp"] = round(temp, 1)
+                context["events"] = self.own_events(now, errors)
             context["ts"] = int(now)
             if errors:
                 context["err"] = ",".join(sorted(errors))
@@ -302,6 +383,7 @@ def main():
     parser.add_argument("--config", required=True, help="JSON config")
     parser.add_argument("--token-file", required=True, help="the watch token")
     parser.add_argument("--hass-token-file", required=True, help="Home Assistant long-lived access token")
+    parser.add_argument("--caldav-password-file", required=True, help="password of lass's calendar")
     args = parser.parse_args()
     with open(args.config) as f:
         config = json.load(f)
@@ -312,7 +394,9 @@ def main():
         sys.exit(f"{args.token_file} is empty")
     with open(args.hass_token_file) as f:
         hass_token = f.read().strip()
-    server(config, Context(config, hass_token), token).serve_forever()
+    with open(args.caldav_password_file) as f:
+        caldav_password = f.read().strip()
+    server(config, Context(config, hass_token, caldav_password), token).serve_forever()
 
 
 if __name__ == "__main__":

@@ -10,3 +10,6 @@ flag "--token-file" help="File with the watch token the face and GarminHomeAssis
 flag "--hass-token-file" help="File with the Home Assistant long-lived access token" required=#true {
   arg "<file>"
 }
+flag "--caldav-password-file" help="File with the password of lass's calendar (CalDAV)" required=#true {
+  arg "<file>"
+}

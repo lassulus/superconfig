@@ -1,5 +1,6 @@
 """Tests of watch_context against recorded upstream responses (fixtures/)."""
 
+import base64
 import copy
 import datetime
 import json
@@ -7,6 +8,7 @@ import pathlib
 import threading
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 import zoneinfo
 
@@ -17,15 +19,19 @@ BERLIN = zoneinfo.ZoneInfo("Europe/Berlin")
 ICS_URL = "https://c-base.org/calendar/exported/c-base-events.ics"
 HASS = "http://hass.test:8123"
 GRAFANA = "http://grafana.test"
+WEATHER = "https://weather.test/v1/forecast"
+CALDAV = "https://cal.test/dav/cal/lass%40test/calendar/"
 
 CONFIG = {
     "listen": {"host": "127.0.0.1", "port": 0},
     "timezone": "Europe/Berlin",
-    "cache_seconds": {"hass": 60, "grafana": 60, "calendar": 3600},
+    "cache_seconds": {"hass": 60, "grafana": 60, "calendar": 3600, "weather": 900},
     "hass": {"url": HASS, "person": "person.lass"},
     "zones": {"home": "gg23", "c-base": "cbase", "Alte Hölle": "hoelle"},
     "boiler": {"grafana": GRAFANA, "datasource": "JMFvYRcnk", "query": "from(bucket: ...)", "threshold": 30},
     "calendars": [ICS_URL],
+    "weather": {"url": WEATHER},
+    "caldav": {"url": CALDAV, "user": "lass@test"},
     "lights": [
         {"entity": "light.l_essen", "name": "Küche"},
         {"entity": "light.l_wohn", "name": "Wohnzimmer"},
@@ -48,6 +54,15 @@ LIGHTS = [
 ]
 
 
+# lass's own events of fixtures/caldav-report.xml on 2026-12-15: UTC, TZID
+# local (overlapping), a weekly event's moved occurrence; the all-day one
+# over three days is left out
+OWN_EVENTS = [[540, 630, "Standup"], [600, 660, "Review"], [1200, 1260, "Weekly sync (moved)"]]
+# fixtures/open-meteo.json
+TEMP = 27.6
+PLAIN = {"mode": "plain", "temp": TEMP, "events": OWN_EVENTS}
+
+
 def at(*args):
     return datetime.datetime(*args, tzinfo=BERLIN).timestamp()
 
@@ -58,14 +73,18 @@ class Upstreams:
     def __init__(self, place="home", vorlauf_response=None):
         self.states = {s["entity_id"]: s for s in json.loads((FIXTURES / "hass-states.json").read_text())}
         self.states["person.lass"]["state"] = place
+        self.states["person.lass"]["attributes"].update(latitude=1.5, longitude=2.5)
         self.grafana = vorlauf_response or (FIXTURES / "grafana-vorlauf.json").read_bytes()
         self.ics = (FIXTURES / "c-base-events.ics").read_bytes()
+        self.report = (FIXTURES / "caldav-report.xml").read_bytes()
+        self.weather = (FIXTURES / "open-meteo.json").read_bytes()
+        self.queries = []
         self.down = set()
         self.services = []
         self.late = set()
         self.calls = []
 
-    def fetch(self, url, headers=None, body=None):
+    def fetch(self, url, headers=None, body=None, method=None):
         self.calls.append(url)
         host = url.split("/")[2]
         if host in self.down:
@@ -95,6 +114,15 @@ class Upstreams:
             return json.dumps(changed).encode()
         if url == ICS_URL:
             return self.ics
+        if url.startswith(f"{WEATHER}?"):
+            self.queries.append(urllib.parse.parse_qs(url.split("?", 1)[1]))
+            return self.weather
+        if url == CALDAV:
+            assert method == "REPORT"
+            assert headers["Authorization"] == "Basic " + base64.b64encode(b"lass@test:caldav-password").decode()
+            assert headers["Depth"] == "1"
+            self.queries.append(body.decode())
+            return self.report
         raise AssertionError(url)
 
 
@@ -113,7 +141,7 @@ class Clock:
 
 
 def context(upstreams, now, config=CONFIG):
-    return watch_context.Context(config, "hass-token", fetch=upstreams.fetch, clock=Clock(now))
+    return watch_context.Context(config, "hass-token", "caldav-password", fetch=upstreams.fetch, clock=Clock(now))
 
 
 class ModeTest(unittest.TestCase):
@@ -139,7 +167,7 @@ class ModeTest(unittest.TestCase):
     def test_hoelle_boiler_threshold(self):
         now = at(2026, 12, 15, 20, 0)
         cold = Upstreams("Alte Hölle", grafana([[1797353261830], [29.9]]))
-        self.assertEqual(context(cold, now).get(), {"mode": "plain", "ts": int(now)})
+        self.assertEqual(context(cold, now).get(), {**PLAIN, "ts": int(now)})
         warm = Upstreams("Alte Hölle", grafana([[1797353261830], [30.0]]))
         self.assertEqual(context(warm, now).get()["vorlauf"], 30.0)
         config = copy.deepcopy(CONFIG)
@@ -149,7 +177,7 @@ class ModeTest(unittest.TestCase):
     def test_hoelle_no_recent_sample(self):
         # what Grafana answers when the query's range has no sample
         now = at(2026, 12, 15, 20, 0)
-        self.assertEqual(context(Upstreams("Alte Hölle", grafana([])), now).get(), {"mode": "plain", "ts": int(now)})
+        self.assertEqual(context(Upstreams("Alte Hölle", grafana([])), now).get(), {**PLAIN, "ts": int(now)})
 
     def test_cbase_events_with_rrule(self):
         # Kotlin Meetup (single event) and NixOS-Stammtisch (weekly RRULE,
@@ -175,11 +203,11 @@ class ModeTest(unittest.TestCase):
 
     def test_not_home(self):
         now = at(2026, 12, 15, 20, 0)
-        self.assertEqual(context(Upstreams("not_home"), now).get(), {"mode": "plain", "ts": int(now)})
+        self.assertEqual(context(Upstreams("not_home"), now).get(), {**PLAIN, "ts": int(now)})
 
     def test_unmapped_zone(self):
         now = at(2026, 12, 15, 20, 0)
-        self.assertEqual(context(Upstreams("Arbeit"), now).get(), {"mode": "plain", "ts": int(now)})
+        self.assertEqual(context(Upstreams("Arbeit"), now).get(), {**PLAIN, "ts": int(now)})
 
 
 class UpstreamTest(unittest.TestCase):
@@ -187,7 +215,10 @@ class UpstreamTest(unittest.TestCase):
         upstreams = Upstreams("home")
         upstreams.down.add("hass.test:8123")
         now = at(2026, 12, 15, 20, 0)
-        self.assertEqual(context(upstreams, now).get(), {"mode": "plain", "ts": int(now), "err": "hass"})
+        # no position either: no temperature
+        self.assertEqual(
+            context(upstreams, now).get(), {"mode": "plain", "events": OWN_EVENTS, "ts": int(now), "err": "hass"}
+        )
 
     def test_hass_cached_then_down(self):
         upstreams = Upstreams("home")
@@ -201,7 +232,7 @@ class UpstreamTest(unittest.TestCase):
         self.assertEqual(len(upstreams.calls), calls)
         # after the TTL a failing Home Assistant is not taken as still home
         ctx.clock.now += 60
-        self.assertEqual(ctx.get(), {"mode": "plain", "ts": int(ctx.clock.now), "err": "hass"})
+        self.assertEqual(ctx.get(), {"mode": "plain", "events": OWN_EVENTS, "ts": int(ctx.clock.now), "err": "hass"})
         upstreams.down.clear()
         ctx.clock.now += 1
         self.assertNotIn("err", ctx.get())
@@ -210,7 +241,7 @@ class UpstreamTest(unittest.TestCase):
         upstreams = Upstreams("Alte Hölle")
         upstreams.down.add("grafana.test")
         now = at(2026, 12, 15, 20, 0)
-        self.assertEqual(context(upstreams, now).get(), {"mode": "plain", "ts": int(now), "err": "grafana"})
+        self.assertEqual(context(upstreams, now).get(), {**PLAIN, "ts": int(now), "err": "grafana"})
 
     def test_calendar_stale(self):
         # the last good calendar is kept and flagged while c-base.org fails
@@ -238,6 +269,72 @@ class UpstreamTest(unittest.TestCase):
         self.assertEqual(upstreams.calls.count(ICS_URL), 1)
         ctx.get()
         self.assertEqual(upstreams.calls.count(ICS_URL), 2)
+
+
+class PlainTest(unittest.TestCase):
+    def test_query(self):
+        upstreams = Upstreams("not_home")
+        context(upstreams, at(2026, 12, 15, 20, 0)).get()
+        weather, report = upstreams.queries
+        self.assertEqual(weather, {"latitude": ["1.5"], "longitude": ["2.5"], "current": ["temperature_2m"]})
+        # the Berlin day in UTC, unexpanded: the server's expand turns
+        # all-day events into UTC datetimes
+        self.assertNotIn("expand", report)
+        self.assertIn('<C:time-range start="20261214T230000Z" end="20261215T230000Z"/>', report)
+
+    def test_weather_down(self):
+        upstreams = Upstreams("not_home")
+        upstreams.down.add("weather.test")
+        now = at(2026, 12, 15, 20, 0)
+        self.assertEqual(
+            context(upstreams, now).get(), {"mode": "plain", "events": OWN_EVENTS, "ts": int(now), "err": "weather"}
+        )
+
+    def test_calendar_down(self):
+        upstreams = Upstreams("not_home")
+        upstreams.down.add("cal.test")
+        now = at(2026, 12, 15, 20, 0)
+        self.assertEqual(context(upstreams, now).get(), {**PLAIN, "events": [], "ts": int(now), "err": "caldav"})
+
+    def test_no_position(self):
+        upstreams = Upstreams("not_home")
+        del upstreams.states["person.lass"]["attributes"]["latitude"]
+        now = at(2026, 12, 15, 20, 0)
+        self.assertEqual(context(upstreams, now).get(), {"mode": "plain", "events": OWN_EVENTS, "ts": int(now)})
+        self.assertFalse(any(url.startswith(WEATHER) for url in upstreams.calls))
+
+    def test_cached(self):
+        upstreams = Upstreams("not_home")
+        ctx = context(upstreams, at(2026, 12, 15, 20, 0))
+        ctx.get()
+        ctx.clock.now += 600
+        ctx.get()
+        self.assertEqual(len(upstreams.queries), 2)
+        # weather after 15 minutes, the calendar again on the next day
+        ctx.clock.now += 300
+        ctx.get()
+        self.assertEqual(len(upstreams.queries), 3)
+        ctx.clock.now = at(2026, 12, 16, 0, 5)
+        upstreams.down.add("cal.test")
+        # yesterday's events are not today's
+        self.assertEqual(ctx.get()["events"], [])
+        self.assertEqual(upstreams.calls[-1], CALDAV)
+
+    def test_recurrence_expanded_here(self):
+        # the weekly event's master on the next Tuesday, none on its EXDATE
+        self.assertEqual(
+            context(Upstreams("not_home"), at(2026, 12, 22, 12, 0)).get()["events"], [[1080, 1140, "Weekly sync"]]
+        )
+        self.assertEqual(context(Upstreams("not_home"), at(2026, 12, 8, 12, 0)).get()["events"], [])
+
+    def test_events_of_other_days_dropped(self):
+        # the fixture's events are of 2026-12-15, the server answered them anyway
+        self.assertEqual(context(Upstreams("not_home"), at(2026, 12, 16, 12, 0)).get()["events"], [])
+
+    def test_gg23_has_no_plain_data(self):
+        upstreams = Upstreams("home")
+        self.assertNotIn("events", context(upstreams, at(2026, 12, 15, 20, 0)).get())
+        self.assertEqual(upstreams.queries, [])
 
 
 class ToggleTest(unittest.TestCase):
