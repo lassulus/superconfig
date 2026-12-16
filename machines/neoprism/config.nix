@@ -134,6 +134,9 @@
     # ATProto PDS (pds.lassul.us)
     ../../configs/services/git
 
+    # Gitea (git.lassul.us)
+    ../../configs/services/gitea
+
     # radicle public seed (radicle.lassul.us)
     ../../configs/radicle.lassul.us.nix
     # radicle identity + node for this machine (/var/lib/rad)
@@ -190,6 +193,12 @@
   # nofail keeps a missing dataset from failing local-fs.target -> emergency
   # mode (which has no network and bricks the box).
   fileSystems."/var/lib/radicle".options = [ "nofail" ];
+
+  # tank/gitea, the same way:
+  #   zfs create -o mountpoint=/var/lib/gitea -o canmount=noauto tank/gitea
+  # Without the dataset Gitea stays down instead of writing to zroot.
+  fileSystems."/var/lib/gitea".options = [ "nofail" ];
+  systemd.services.gitea.unitConfig.RequiresMountsFor = [ "/var/lib/gitea" ];
 
   # Fleet-wide safety net: this box is headless (Hetzner, console only via
   # KVM), so a failed critical target must never strand us at the emergency

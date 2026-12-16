@@ -71,10 +71,10 @@ in
   };
 
   # Tangled knot 2 (knot-rs): git hosting, with tangled.org as the web UI
-  # (git.lassul.us redirects there) until upstream supports self-hosting its
-  # new frontend. Issues and PRs live on the knot too. Following
-  # tangled's nix/modules/knot-rs.nix without its flake (the module files are
-  # in a fetched source, importing them would be IFD): plain HTTP behind
+  # until upstream supports self-hosting its new frontend. Issues and PRs
+  # live on the knot too. Following tangled's nix/modules/knot-rs.nix
+  # without its flake (the module files are in a fetched source, importing
+  # them would be IFD): plain HTTP behind
   # nginx, unprivileged ports, keys in stateDir. The Go knot's unit and user
   # are both named knot, which the DNS server already uses.
   # Knot 2 serves ssh itself on [::]:2222 (it binds a single address, and

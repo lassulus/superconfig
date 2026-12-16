@@ -137,6 +137,15 @@
               quota = "80G";
             };
           };
+          # Gitea (configs/services/gitea). Create on an existing host with:
+          #   zfs create -o mountpoint=/var/lib/gitea -o canmount=noauto tank/gitea
+          gitea = {
+            type = "zfs_fs";
+            mountpoint = "/var/lib/gitea";
+            options = {
+              canmount = "noauto";
+            };
+          };
           # encrypted = {
           #   type = "zfs_fs";
           #   options = {

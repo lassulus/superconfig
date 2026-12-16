@@ -60,6 +60,7 @@ in
       (https "grafana" "https://grafana.lassul.us/api/health")
       (https "browser-sessions" "https://browser.lassul.us/")
       (https "helios" "https://vote.lassul.us/")
+      (https "gitea" "https://git.lassul.us/api/healthz")
       {
         name = "health-dav";
         group = "https";
