@@ -1,0 +1,125 @@
+{
+  "meta": {
+    "slug": "heizhaus"
+  },
+  "dashboard": {
+    "uid": "lSU6Xy57z",
+    "title": "Heizhaus",
+    "panels": [
+      {
+        "id": 6,
+        "type": "gauge",
+        "title": "Temperatur Vorlauf",
+        "datasource": {
+          "type": "influxdb",
+          "uid": "JMFvYRcnk"
+        },
+        "fieldConfig": {
+          "defaults": {
+            "color": {
+              "mode": "thresholds"
+            },
+            "min": 0,
+            "max": 110,
+            "unit": "celsius",
+            "thresholds": {
+              "mode": "absolute",
+              "steps": [
+                {
+                  "color": "dark-blue",
+                  "value": 0
+                },
+                {
+                  "color": "semi-dark-yellow",
+                  "value": 40
+                },
+                {
+                  "color": "dark-green",
+                  "value": 69
+                },
+                {
+                  "color": "orange",
+                  "value": 84
+                },
+                {
+                  "color": "red",
+                  "value": 94
+                },
+                {
+                  "color": "dark-purple",
+                  "value": 100
+                }
+              ]
+            }
+          }
+        },
+        "options": {
+          "reduceOptions": {
+            "calcs": [
+              "lastNotNull"
+            ],
+            "fields": "",
+            "values": false
+          }
+        },
+        "targets": [
+          {
+            "query": "from(bucket: \"hoelle-monitor\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"HeizhausSensors\")\n  |> filter(fn: (r) => r[\"Device\"] == \"HeizhausSensorBox\")\n  |> filter(fn: (r) => r[\"_field\"] == \"pipeTemperature_back\")\n  |> aggregateWindow(every: v.windowPeriod, fn: last, createEmpty: false)\n  |> yield(name: \"last\")",
+            "refId": "A"
+          }
+        ]
+      },
+      {
+        "id": 10,
+        "type": "gauge",
+        "title": "Heizungsvorlauf  ΔT / Δt  [K/min]",
+        "datasource": {
+          "type": "influxdb",
+          "uid": "JMFvYRcnk"
+        },
+        "fieldConfig": {
+          "defaults": {
+            "color": {
+              "mode": "thresholds"
+            },
+            "min": -2,
+            "max": 2,
+            "unit": "Flori",
+            "thresholds": {
+              "mode": "absolute",
+              "steps": [
+                {
+                  "color": "light-red",
+                  "value": 0
+                },
+                {
+                  "color": "green",
+                  "value": 0
+                }
+              ]
+            }
+          }
+        },
+        "options": {
+          "reduceOptions": {
+            "calcs": [
+              "lastNotNull"
+            ],
+            "fields": "/^pipeTemperature_back HeizhausSensorBox$/",
+            "values": false
+          }
+        },
+        "targets": [
+          {
+            "datasource": {
+              "type": "influxdb",
+              "uid": "JMFvYRcnk"
+            },
+            "query": "from(bucket: \"hoelle-monitor\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"HeizhausSensors\")\n  |> filter(fn: (r) => r[\"Device\"] == \"HeizhausSensorBox\")\n  |> filter(fn: (r) => r[\"_field\"] == \"pipeTemperature_back\")\n  |> aggregateWindow(every: 2m, period: 1m, fn: mean, createEmpty: false)\n  |> derivative(unit: 60s, nonNegative: false)\n  |> yield(name: \"last\")",
+            "refId": "A"
+          }
+        ]
+      }
+    ]
+  }
+}

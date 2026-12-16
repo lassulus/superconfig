@@ -22,6 +22,7 @@ let
     cache_seconds = {
       hass = 60;
       grafana = 60;
+      dashboard = 3600;
       calendar = 3600;
       weather = 900;
     };
@@ -36,12 +37,16 @@ let
       "c-base" = "cbase";
       "Alte Hölle" = "hoelle";
     };
-    # Vorlauf of the wood boiler in the Alte Hölle; above threshold (°C) the
-    # boiler counts as running. Grafana labels pipeTemperature_back "Vorlauf".
+    # Vorlauf of the wood boiler in the Alte Hölle and its change in K/min
+    # ("Flori"), from the panels of these titles on the Heizhaus dashboard:
+    # their own queries, threshold colours, min/max and unit, so changes in
+    # the dashboard reach the watch. Above threshold (°C) the boiler counts
+    # as running.
     boiler = {
       grafana = "http://dashboard.sexy";
-      datasource = "JMFvYRcnk";
-      query = ''from(bucket: "hoelle-monitor") |> range(start: -30m) |> filter(fn: (r) => r._measurement == "HeizhausSensors" and r._field == "pipeTemperature_back") |> last()'';
+      dashboard = "lSU6Xy57z";
+      vorlauf = "Temperatur Vorlauf";
+      flori = "Heizungsvorlauf  ΔT / Δt  [K/min]";
       threshold = 30;
     };
     calendars = [ "https://c-base.org/calendar/exported/c-base-events.ics" ];

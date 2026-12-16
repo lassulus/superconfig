@@ -11,7 +11,7 @@ import Toybox.WatchUi;
 
 // A context older than this is drawn grey, with its age.
 const STALE_SECONDS = 20 * 60;
-// Vorlauf range of the ring, °C
+// Vorlauf range of the ring without the Grafana panel's min/max, °C
 const VORLAUF_MIN = 20.0;
 const VORLAUF_MAX = 90.0;
 
@@ -107,7 +107,7 @@ class FaceView extends WatchUi.WatchFace {
         var timeFont = Graphics.FONT_NUMBER_HOT as Graphics.FontType;
         timeY = cy;
         if (mode.equals("hoelle")) {
-            drawVorlauf(dc, (ctx["vorlauf"] as Numeric).toFloat(), stale);
+            drawVorlauf(dc, ctx, stale);
         } else if (mode.equals("cbase")) {
             // the current half of the dial: 00:00-12:00 or 12:00-24:00
             var now = clock.hour * 60 + clock.min;
@@ -122,15 +122,35 @@ class FaceView extends WatchUi.WatchFace {
         text(dc, timeY, timeFont, Graphics.COLOR_WHITE, time);
     }
 
-    function drawVorlauf(dc as Graphics.Dc, vorlauf as Float, stale as Boolean) as Void {
-        var fraction = (vorlauf - VORLAUF_MIN) / (VORLAUF_MAX - VORLAUF_MIN);
+    // Alte Hölle with the boiler running: the Vorlauf as ring and number in
+    // the colour of the Grafana panel's thresholds (FIRE without), the ring
+    // over the panel's min/max (else VORLAUF_MIN-VORLAUF_MAX); below the
+    // number the Flori (Vorlauf change, K/min) in its panel's colour.
+    function drawVorlauf(dc as Graphics.Dc, ctx as Dictionary, stale as Boolean) as Void {
+        var h = dc.getHeight();
+        var vorlauf = (ctx["vorlauf"] as Numeric).toFloat();
+        var scale = ctx["scale"] as Array<Numeric>?;
+        var min = scale == null ? VORLAUF_MIN : scale[0].toFloat();
+        var max = scale == null ? VORLAUF_MAX : scale[1].toFloat();
+        var fraction = max > min ? (vorlauf - min) / (max - min) : 1.0;
         fraction = fraction < 0.0 ? 0.0 : (fraction > 1.0 ? 1.0 : fraction);
+        var color = stale ? GREY : (ctx["color"] == null ? FIRE : ctx["color"] as Number);
         dc.setPenWidth(pen);
         dc.setColor(DIM, Graphics.COLOR_TRANSPARENT);
         dc.drawCircle(cx, cy, r);
-        dc.setColor(stale ? GREY : FIRE, Graphics.COLOR_TRANSPARENT);
+        dc.setColor(color, Graphics.COLOR_TRANSPARENT);
         arc(dc, r, 0, (fraction * 360).toNumber());
-        text(dc, cy - dc.getHeight() * 22 / 100, Graphics.FONT_MEDIUM, stale ? GREY : FIRE, vorlauf.format("%.0f") + "°");
+        var flori = ctx["flori"] as Numeric?;
+        if (flori == null) {
+            text(dc, cy - h * 22 / 100, Graphics.FONT_MEDIUM, color, vorlauf.format("%.0f") + "°");
+            return;
+        }
+        text(dc, cy - h * 27 / 100, Graphics.FONT_MEDIUM, color, vorlauf.format("%.0f") + "°");
+        var f = flori.toFloat();
+        var unit = ctx["flori_unit"] as String?;
+        var floriColor = stale ? GREY : (ctx["flori_color"] == null ? Graphics.COLOR_WHITE : ctx["flori_color"] as Number);
+        text(dc, cy - h * 17 / 100, Graphics.FONT_TINY, floriColor, (f >= 0 ? "+" : "") + f.format("%.1f") + (unit == null ? "" : " " + unit));
+        timeY = cy + h * 2 / 100;
     }
 
     // Anywhere else: lass's own events of today on a 24 h dial (midnight

@@ -28,10 +28,16 @@ CALDAV = "https://cal.test/dav/cal/lass%40test/calendar/"
 CONFIG = {
     "listen": {"host": "127.0.0.1", "port": 0},
     "timezone": "Europe/Berlin",
-    "cache_seconds": {"hass": 60, "grafana": 60, "calendar": 3600, "weather": 900},
+    "cache_seconds": {"hass": 60, "grafana": 60, "dashboard": 3600, "calendar": 3600, "weather": 900},
     "hass": {"url": HASS, "person": "person.lass"},
     "zones": {"home": "gg23", "c-base": "cbase", "Alte Hölle": "hoelle"},
-    "boiler": {"grafana": GRAFANA, "datasource": "JMFvYRcnk", "query": "from(bucket: ...)", "threshold": 30},
+    "boiler": {
+        "grafana": GRAFANA,
+        "dashboard": "lSU6Xy57z",
+        "vorlauf": "Temperatur Vorlauf",
+        "flori": "Heizungsvorlauf  ΔT / Δt  [K/min]",
+        "threshold": 30,
+    },
     "calendars": [ICS_URL],
     "weather": {"url": WEATHER},
     "caldav": {"url": CALDAV, "user": "lass@test"},
@@ -73,11 +79,14 @@ def at(*args):
 class Upstreams:
     """Fake upstreams answering with the fixtures; `down` lists failing hosts."""
 
-    def __init__(self, place="home", vorlauf_response=None):
+    def __init__(self, place="home", vorlauf_response=None, flori_response=None):
         self.states = {s["entity_id"]: s for s in json.loads((FIXTURES / "hass-states.json").read_text())}
         self.states["person.lass"]["state"] = place
         self.states["person.lass"]["attributes"].update(latitude=1.5, longitude=2.5)
         self.grafana = vorlauf_response or (FIXTURES / "grafana-vorlauf.json").read_bytes()
+        self.flori = flori_response or (FIXTURES / "grafana-flori.json").read_bytes()
+        # the Heizhaus dashboard (its two panels); None: that request fails
+        self.dashboard = json.loads((FIXTURES / "grafana-dashboard.json").read_text())
         self.ics = (FIXTURES / "c-base-events.ics").read_bytes()
         self.report = (FIXTURES / "caldav-report.xml").read_bytes()
         self.weather = (FIXTURES / "open-meteo.json").read_bytes()
@@ -95,10 +104,19 @@ class Upstreams:
         if url.startswith(f"{HASS}/api/states/"):
             assert headers == {"Authorization": "Bearer hass-token"}
             return json.dumps(self.states[url.rsplit("/", 1)[1]]).encode()
+        if url == f"{GRAFANA}/api/dashboards/uid/lSU6Xy57z":
+            if self.dashboard is None:
+                raise urllib.error.URLError("connection refused")
+            return json.dumps(self.dashboard).encode()
         if url == f"{GRAFANA}/api/ds/query":
-            query = json.loads(body)["queries"][0]
+            # the panel's own query, its datasource from the panel; Grafana
+            # resolves v.timeRangeStart from the range
+            request = json.loads(body)
+            assert (request["from"], request["to"]) == ("now-30m", "now")
+            query = request["queries"][0]
             assert query["datasource"]["uid"] == "JMFvYRcnk"
-            return self.grafana
+            assert "v.timeRangeStart" in query["query"]
+            return self.flori if "derivative(" in query["query"] else self.grafana
         if url.startswith(f"{HASS}/api/services/light/"):
             # HA switches and answers the states that changed; a bulb in
             # `late` reports after the answer
@@ -129,10 +147,19 @@ class Upstreams:
         raise AssertionError(url)
 
 
-def grafana(values):
-    response = json.loads((FIXTURES / "grafana-vorlauf.json").read_text())
+def grafana(values, fixture="grafana-vorlauf.json"):
+    response = json.loads((FIXTURES / fixture).read_text())
     response["results"]["A"]["frames"][0]["data"]["values"] = values
     return json.dumps(response).encode()
+
+
+def hoelle(vorlauf, flori):
+    return Upstreams("Alte Hölle", grafana([[1], [vorlauf]]), grafana([[1], [flori]], "grafana-flori.json"))
+
+
+# Grafana's colours of the Heizhaus dashboard's thresholds
+DARK_BLUE, SEMI_DARK_YELLOW, DARK_GREEN = 0x1F60C4, 0xF2CC0C, 0x37872D
+ORANGE, RED, DARK_PURPLE, LIGHT_RED, GREEN = 0xFF9830, 0xF2495C, 0x8F3BB8, 0xFF7383, 0x73BF69
 
 
 class Clock:
@@ -178,11 +205,104 @@ class ModeTest(unittest.TestCase):
         )
 
     def test_hoelle_boiler_running(self):
+        # the recorded answers: 74.2 °C, falling by 0.18 K/min
         now = at(2026, 12, 15, 20, 0)
         self.assertEqual(
             context(Upstreams("Alte Hölle"), now).get(),
-            {"mode": "hoelle", "vorlauf": 73.5, "ts": int(now)},
+            {
+                "mode": "hoelle",
+                "vorlauf": 74.2,
+                "color": DARK_GREEN,
+                "scale": [0, 110],
+                "flori": -0.2,
+                "flori_color": LIGHT_RED,
+                "flori_unit": "Flori",
+                "ts": int(now),
+            },
         )
+
+    def test_hoelle_colors(self):
+        # the panel's steps: 0 dark-blue, 40 semi-dark-yellow, 69 dark-green,
+        # 84 orange, 94 red, 100 dark-purple
+        now = at(2026, 12, 15, 20, 0)
+        for vorlauf, color in [
+            (35, DARK_BLUE),
+            (40, SEMI_DARK_YELLOW),
+            (55, SEMI_DARK_YELLOW),
+            (68.9, SEMI_DARK_YELLOW),
+            (69, DARK_GREEN),
+            (78, DARK_GREEN),
+            (88, ORANGE),
+            (94, RED),
+            (100, DARK_PURPLE),
+            (120, DARK_PURPLE),
+        ]:
+            with self.subTest(vorlauf=vorlauf):
+                self.assertEqual(context(hoelle(vorlauf, 0.8), now).get()["color"], color)
+
+    def test_flori_colors(self):
+        # below 0 light-red (the base step), from 0 green
+        now = at(2026, 12, 15, 20, 0)
+        for flori, color in [(0.8, GREEN), (0.0, GREEN), (-0.04, LIGHT_RED), (-0.4, LIGHT_RED)]:
+            with self.subTest(flori=flori):
+                reply = context(hoelle(78, flori), now).get()
+                self.assertEqual((reply["flori"], reply["flori_color"]), (round(flori, 1), color))
+
+    def test_hoelle_no_flori_data(self):
+        now = at(2026, 12, 15, 20, 0)
+        upstreams = Upstreams("Alte Hölle", flori_response=grafana([], "grafana-flori.json"))
+        self.assertNotIn("flori", context(upstreams, now).get())
+
+    def test_hoelle_flori_panel_missing(self):
+        now = at(2026, 12, 15, 20, 0)
+        upstreams = Upstreams("Alte Hölle")
+        upstreams.dashboard["dashboard"]["panels"] = upstreams.dashboard["dashboard"]["panels"][:1]
+        reply = context(upstreams, now).get()
+        self.assertEqual(reply["vorlauf"], 74.2)
+        self.assertFalse({"flori", "flori_color", "flori_unit", "err"} & reply.keys())
+
+    def test_hoelle_vorlauf_panel_missing(self):
+        now = at(2026, 12, 15, 20, 0)
+        upstreams = Upstreams("Alte Hölle")
+        upstreams.dashboard["dashboard"]["panels"] = upstreams.dashboard["dashboard"]["panels"][1:]
+        self.assertEqual(context(upstreams, now).get(), {**PLAIN, "ts": int(now), "err": "grafana"})
+
+    def test_hoelle_panel_in_collapsed_row(self):
+        now = at(2026, 12, 15, 20, 0)
+        upstreams = Upstreams("Alte Hölle")
+        panels = upstreams.dashboard["dashboard"]["panels"]
+        upstreams.dashboard["dashboard"]["panels"] = [{"type": "row", "title": "Heizhaus", "panels": panels}]
+        self.assertEqual(context(upstreams, now).get()["color"], DARK_GREEN)
+
+    def test_hoelle_without_colors(self):
+        # unknown colour names, no min/max: the face's own colour and scale
+        now = at(2026, 12, 15, 20, 0)
+        upstreams = Upstreams("Alte Hölle")
+        defaults = upstreams.dashboard["dashboard"]["panels"][0]["fieldConfig"]["defaults"]
+        del defaults["min"], defaults["max"]
+        for step in defaults["thresholds"]["steps"]:
+            step["color"] = "rgba(1, 2, 3, 0.5)"
+        reply = context(upstreams, now).get()
+        self.assertEqual((reply["vorlauf"], reply["flori_color"]), (74.2, LIGHT_RED))
+        self.assertFalse({"color", "scale"} & reply.keys())
+        # #rrggbb is taken as is
+        defaults["thresholds"]["steps"][2]["color"] = "#12aB3c"
+        self.assertEqual(context(upstreams, now).get()["color"], 0x12AB3C)
+
+    def test_dashboard_cached_and_stale(self):
+        upstreams = Upstreams("Alte Hölle")
+        ctx = context(upstreams, at(2026, 12, 15, 20, 0))
+        dashboard = f"{GRAFANA}/api/dashboards/uid/lSU6Xy57z"
+        ctx.get()
+        ctx.clock.now += 61
+        ctx.get()
+        self.assertEqual(upstreams.calls.count(dashboard), 1)
+        # an hour later the dashboard fails: its panels are kept, flagged
+        upstreams.dashboard = None
+        ctx.clock.now += 3600
+        reply = ctx.get()
+        self.assertEqual((reply["color"], reply["err"]), (DARK_GREEN, "grafana"))
+        self.assertEqual(upstreams.calls.count(dashboard), 2)
 
     def test_hoelle_boiler_threshold(self):
         now = at(2026, 12, 15, 20, 0)

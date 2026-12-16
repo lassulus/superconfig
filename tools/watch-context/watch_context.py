@@ -38,6 +38,43 @@ import recurring_ical_events
 TITLE_CHARS = 24
 
 
+# Grafana's named colours (dark theme, getDarkHues of
+# packages/grafana-data/src/themes/createVisualizationColors.ts)
+GRAFANA_COLORS = {
+    f"{shade}{hue}": color
+    for hue, colors in {
+        "red": ["#FFA6B0", "#FF7383", "#F2495C", "#E02F44", "#C4162A"],
+        "orange": ["#FFCB7D", "#FFB357", "#FF9830", "#FF780A", "#FA6400"],
+        "yellow": ["#FFF899", "#FFEE52", "#FADE2A", "#F2CC0C", "#E0B400"],
+        "green": ["#C8F2C2", "#96D98D", "#73BF69", "#56A64B", "#37872D"],
+        "blue": ["#C0D8FF", "#8AB8FF", "#5794F2", "#3274D9", "#1F60C4"],
+        "purple": ["#DEB6F2", "#CA95E5", "#B877D9", "#A352CC", "#8F3BB8"],
+    }.items()
+    for shade, color in zip(["super-light-", "light-", "", "semi-dark-", "dark-"], colors)
+}
+
+
+def grafana_color(name):
+    """A Grafana colour (named or #rrggbb) as 0xRRGGBB, None if unknown."""
+    color = GRAFANA_COLORS.get(name, name)
+    if isinstance(color, str) and len(color) == 7 and color[0] == "#":
+        try:
+            return int(color[1:], 16)
+        except ValueError:
+            pass
+    return None
+
+
+def threshold_color(steps, value):
+    """The colour of Grafana's absolute thresholds at value: the first step
+    is the base (from -Infinity), each further one from its value on."""
+    color = None
+    for i, step in enumerate(steps):
+        if i == 0 or (step.get("value") is not None and value >= step["value"]):
+            color = step.get("color")
+    return grafana_color(color)
+
+
 def http_fetch(url, headers=None, body=None, method=None):
     request = urllib.request.Request(url, data=body, headers=headers or {}, method=method)
     with urllib.request.urlopen(request, timeout=10) as response:
@@ -341,7 +378,10 @@ class Context:
         # the day the cached events of lass's calendar are of
         self.caldav_day = None
         self.caldav = Upstream("caldav", ttl["calendar"], self.load_caldav, keep_stale=True)
-        self.vorlauf = Upstream("grafana", ttl["grafana"], self.load_vorlauf)
+        # the panels of the boiler's dashboard: queries, thresholds, min/max
+        self.dashboard = Upstream("grafana", ttl["dashboard"], self.load_dashboard, keep_stale=True)
+        self.vorlauf = Upstream("grafana", ttl["grafana"], lambda: self.panel_value("vorlauf"))
+        self.flori = Upstream("grafana", ttl["grafana"], lambda: self.panel_value("flori"))
         self.calendars = [
             Upstream(
                 "calendar",
@@ -356,18 +396,63 @@ class Context:
         self.events_key, self.events_value = None, None
         self.lock = threading.Lock()
 
-    def load_vorlauf(self):
+    def load_dashboard(self):
+        """The Vorlauf and Flori panels of the boiler's dashboard, by title
+        (the Flori one may be missing: no Flori then)."""
         boiler = self.config["boiler"]
-        query = {"refId": "A", "datasource": {"uid": boiler["datasource"]}, "query": boiler["query"]}
+        response = self.fetch(f"{boiler['grafana']}/api/dashboards/uid/{boiler['dashboard']}")
+        by_title = {}
+
+        def walk(panels):
+            # rows keep their collapsed panels inside
+            for panel in panels:
+                by_title.setdefault(panel.get("title"), panel)
+                walk(panel.get("panels", []))
+
+        walk(json.loads(response)["dashboard"].get("panels", []))
+        panels = {key: by_title.get(boiler[key]) for key in ("vorlauf", "flori")}
+        for key, panel in panels.items():
+            if panel is None:
+                print(f"grafana: no panel {boiler[key]!r} in dashboard {boiler['dashboard']}", file=sys.stderr)
+        if panels["vorlauf"] is None:
+            raise ValueError("no Vorlauf panel")
+        return panels
+
+    def panel_value(self, key):
+        """The last value of the panel's own queries over the last 30
+        minutes, like its lastNotNull; None without data in that range.
+        Grafana resolves v.timeRangeStart and v.windowPeriod."""
+        panel = self.dashboard.value[key]
+        queries = [
+            {**target, "datasource": target.get("datasource") or panel["datasource"], "intervalMs": 60000, "maxDataPoints": 30}
+            for target in panel.get("targets", [])
+            if not target.get("hide")
+        ]
         response = self.fetch(
-            f"{boiler['grafana']}/api/ds/query",
+            f"{self.config['boiler']['grafana']}/api/ds/query",
             {"Content-Type": "application/json"},
-            json.dumps({"queries": [query]}).encode(),
+            json.dumps({"from": "now-30m", "to": "now", "queries": queries}).encode(),
         )
-        frames = json.loads(response)["results"]["A"].get("frames") or [{}]
-        values = frames[0].get("data", {}).get("values") or []
-        # [[ms timestamps], [°C]]; nothing in the query's range: no sensor data
-        return values[1][-1] if len(values) == 2 and values[1] else None
+        values = [
+            value
+            for result in json.loads(response)["results"].values()
+            for frame in result.get("frames", [])
+            for field, column in zip(frame["schema"]["fields"], frame["data"]["values"])
+            if field.get("type") == "number"
+            for value in column
+            if value is not None
+        ]
+        return values[-1] if values else None
+
+    def gauge(self, key, value):
+        """Colour of the panel's thresholds at value, its min/max and unit,
+        as far as the panel has them."""
+        defaults = self.dashboard.value[key].get("fieldConfig", {}).get("defaults", {})
+        gauge = {"color": threshold_color(defaults.get("thresholds", {}).get("steps", []), value)}
+        if isinstance(defaults.get("min"), (int, float)) and isinstance(defaults.get("max"), (int, float)):
+            gauge["scale"] = [defaults["min"], defaults["max"]]
+        gauge["unit"] = defaults.get("unit")
+        return {k: v for k, v in gauge.items() if v is not None}
 
     def load_weather(self):
         latitude, longitude = self.position
@@ -450,10 +535,10 @@ class Context:
             context = {"mode": "plain"}
             if travel:
                 context = travel
-            elif mode == "hoelle":
+            elif mode == "hoelle" and self.dashboard.get(now, errors):
                 vorlauf = self.vorlauf.get(now, errors)
                 if vorlauf is not None and vorlauf >= config["boiler"]["threshold"]:
-                    context = {"mode": "hoelle", "vorlauf": round(vorlauf, 1)}
+                    context = self.hoelle(now, vorlauf, errors)
             elif mode == "cbase":
                 context = {"mode": "cbase", "events": self.events(now, errors)}
             elif mode == "gg23":
@@ -471,6 +556,20 @@ class Context:
                 context["err"] = ",".join(sorted(errors))
             return context
 
+
+    def hoelle(self, now, vorlauf, errors):
+        """The Vorlauf and the Flori (its change in K/min) with the colours,
+        scale and unit of their panels."""
+        gauge = self.gauge("vorlauf", vorlauf)
+        context = {"mode": "hoelle", "vorlauf": round(vorlauf, 1)}
+        context.update({k: gauge[k] for k in ("color", "scale") if k in gauge})
+        flori = self.flori.get(now, errors) if self.dashboard.value["flori"] else None
+        if flori is not None:
+            gauge = self.gauge("flori", flori)
+            # + 0.0: no -0.0, the face writes the sign
+            context["flori"] = round(flori, 1) + 0.0
+            context.update({f"flori_{k}": gauge[k] for k in ("color", "unit") if k in gauge})
+        return context
 
     def lights(self, now, errors):
         """[name, 1 on / 0 off / None unknown]: on if any of its entities is
