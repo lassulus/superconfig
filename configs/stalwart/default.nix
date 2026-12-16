@@ -25,10 +25,11 @@ let
   # root-only; the files of the clients elsewhere are copied by hand
   tokenDir = "/var/lib/stalwart-tokens";
   # The house project's mailboxes at its provider (mail.fnord.wtf, the MX of
-  # its domains), which others read there too: lass sends as them through
-  # the provider. One login per mailbox for IMAP and SMTP; its address (the
-  # user) and password are the answers to the prompts of the secret
-  # outside-<key>, not in the repo.
+  # its domains), which others read there too: synced with lass's
+  # <domain without its TLD>/<local>/ (./outside-mailboxes.nix),
+  # lass sends as them through the provider. One login per mailbox for IMAP
+  # and SMTP; its address (the user) and password are the answers to the
+  # prompts of the secret outside-<key>, not in the repo.
   outsideMailboxes = {
     account = "lass@${domain}";
     mailboxes = lib.genAttrs [ "buero" "kreislauf" ] (key: {
@@ -201,7 +202,33 @@ in
             "davCalDelete"
           ];
         }
+        {
+          # ./outside-mailboxes.nix: what mbsync does over IMAP, nothing
+          # else (no JMAP, no SMTP, no deleting or renaming folders)
+          account = outsideMailboxes.account;
+          client = "mbsync";
+          restart = [ "outside-mailboxes.service" ];
+          permissions = [
+            "authenticate"
+            "imapAuthenticate"
+            "imapCapability"
+            "imapEnable"
+            "imapNamespace"
+            "imapList"
+            "imapSelect"
+            "imapFetch"
+            "imapStore"
+            "imapAppend"
+            "imapExpunge"
+            "imapCreate"
+          ];
+        }
       ];
+    })
+    (import ./outside-mailboxes.nix {
+      inherit outsideMailboxes;
+      tokenFile = "${tokenDir}/${outsideMailboxes.account}-mbsync";
+      certFile = "${certDir}/fullchain.pem";
     })
     (import ./webmail.nix {
       package = packages.bulwark;
@@ -292,17 +319,23 @@ in
   users.groups.lasscert.members = [ "nginx" ];
 
   # Stalwart's store (RocksDB, mail included) is copied while the server is
-  # stopped, the live files would not make a consistent backup.
+  # stopped, the live files would not make a consistent backup. mbsync's
+  # state (./outside-mailboxes.nix) with it, while mbsync is not running: a
+  # store and a state of different times make mbsync expunge or copy again.
   lass.backup.state.stalwart = {
     folders = [
       "/var/dkim"
       tokenDir
     ];
     preBackup = ''
-      rm -rf /var/backup/stalwart
-      systemctl stop stalwart.service
-      trap 'systemctl start stalwart.service' EXIT
+      rm -rf /var/backup/stalwart /var/backup/outside-mailboxes
+      systemctl stop outside-mailboxes.timer outside-mailboxes.service stalwart.service
+      trap 'systemctl start stalwart.service outside-mailboxes.timer' EXIT
       cp -a /var/lib/stalwart /var/backup/stalwart
+      # there after mbsync's first run
+      if [ -d /var/lib/private/outside-mailboxes ]; then
+        cp -a /var/lib/private/outside-mailboxes /var/backup/outside-mailboxes
+      fi
     '';
   };
 

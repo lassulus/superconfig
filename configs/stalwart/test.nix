@@ -5,8 +5,9 @@
 # from localhost, catch-all, copies, a list with an outside member (envelope
 # sender rewritten), DKIM signing, the mailbox and calendar shares,
 # Bulwark serving its login page with Stalwart reachable, and the outside
-# mailboxes against a provider (Postfix and Dovecot): sending as them
-# through the provider, mail to them through its MX.
+# mailboxes (./outside-mailboxes.nix) against a provider (Postfix and
+# Dovecot): two-way sync, sending as them through the provider, mail to
+# them through its MX.
 {
   pkgs,
   stalwart,
@@ -20,7 +21,8 @@ let
   outsideDomain = "provider.example.net";
   providerHost = "mx.${outsideDomain}";
   # the addresses only in the files, as the answers to the prompts on
-  # neoprism
+  # neoprism; <local>@provider.example.net is the tree
+  # provider.example/<local>/ (the domain without its TLD)
   boxes = {
     mailbox1 = "box1@${outsideDomain}";
     mailbox2 = "box2@${outsideDomain}";
@@ -35,6 +37,20 @@ let
       passwordFile = "${secrets}/${key}-password";
     }) boxes;
   };
+  mbsyncPermissions = [
+    "authenticate"
+    "imapAuthenticate"
+    "imapCapability"
+    "imapEnable"
+    "imapNamespace"
+    "imapList"
+    "imapSelect"
+    "imapFetch"
+    "imapStore"
+    "imapAppend"
+    "imapExpunge"
+    "imapCreate"
+  ];
   inherit (pkgs) lib;
   secrets =
     pkgs.runCommand "stalwart-test-secrets"
@@ -50,7 +66,9 @@ let
         printf 'STALWART_RECOVERY_ADMIN=admin:%s\n' "$(printf adminpw | mkpasswd -sm bcrypt)" > $out/admin.env
         echo "team@${domain} out@example.net" > $out/team
         printf 'OAUTH_CLIENT_ID=client\nOAUTH_CLIENT_SECRET=secret\n' > $out/oidc.env
+        # not a CA: mbsync trusts it as it is (./outside-mailboxes.nix)
         openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj /CN=mail.${domain} \
+          -addext basicConstraints=critical,CA:FALSE \
           -keyout $out/tls-key -out $out/tls-cert
         openssl genrsa -out $out/dkim 2048
         # the provider's certificate, from a CA the Stalwart host trusts
@@ -320,7 +338,17 @@ pkgs.testers.runNixOSTest {
               envVar = "SMTP_PASSWORD";
               restart = [ "token-consumer.service" ];
             }
+            {
+              account = outsideMailboxes.account;
+              client = "mbsync";
+              permissions = mbsyncPermissions;
+            }
           ];
+        })
+        (import ./outside-mailboxes.nix {
+          inherit outsideMailboxes;
+          tokenFile = "${tokenDir}/${outsideMailboxes.account}-mbsync";
+          certFile = "${secrets}/tls-cert";
         })
         (import ./webmail.nix {
           package = bulwark;
@@ -333,7 +361,7 @@ pkgs.testers.runNixOSTest {
       ];
       virtualisation.memorySize = 3072;
       virtualisation.cores = 2;
-      # the provider's certificate
+      # the provider's certificate, for mbsync and Stalwart
       security.pki.certificateFiles = [ "${secrets}/ca-cert" ];
       # DNS of the outside domain (MX and the provider's name) instead of
       # the resolver of ./server.nix
@@ -348,6 +376,8 @@ pkgs.testers.runNixOSTest {
           ];
         };
       };
+      # the test syncs when it wants to
+      systemd.timers.outside-mailboxes.enable = false;
       environment.systemPackages = [
         pkgs.curl
         pkgs.python3
@@ -574,13 +604,21 @@ pkgs.testers.runNixOSTest {
       box_pw = {box1: "mailbox1-pw", box2: "mailbox2-pw"}
 
       def at_provider(box, code):
-          # from the Stalwart host: the provider's name, its certificate verified
+          # from the Stalwart host, as mbsync: the provider's name, its certificate verified
           return py(f"""
       import imaplib, ssl
       m = imaplib.IMAP4_SSL("${providerHost}", 993, ssl_context=ssl.create_default_context())
       m.login({box!r}, {box_pw[box]!r})
       {code}
       """)
+
+      def deliver_at_provider(rcpt, subject):
+          provider.succeed(f"""python3 - <<'EOF'
+      import smtplib
+      with smtplib.SMTP("127.0.0.1", 25) as s:
+          s.sendmail("someone@example.net", [{rcpt!r}],
+              "From: someone@example.net\\r\\nTo: {rcpt}\\r\\nSubject: {subject}\\r\\n\\r\\nhello\\r\\n")
+      EOF""")
 
       # FLAGS of the message with this subject in the mailbox, "" if there is none
       def flags_code(mailbox, subject):
@@ -590,8 +628,22 @@ pkgs.testers.runNixOSTest {
       print(m.fetch(ids[0], "(FLAGS)")[1][0].decode() if ids else "")
       """
 
+      def set_flags_code(mailbox, subject, op, flags, expunge=False):
+          return f"""
+      m.select({mailbox!r})
+      ids = m.search(None, "SUBJECT", {json.dumps(subject)!r})[1][0].split()
+      assert len(ids) == 1, ids
+      assert m.store(ids[0], {op!r}, {flags!r})[0] == "OK"
+      if {expunge!r}:
+          assert m.expunge()[0] == "OK"
+      """
+
       def outside_count(box, mailbox="INBOX"):
           return int(at_provider(box, f"print(m.select({mailbox!r}, readonly=True)[1][0].decode())"))
+
+      def sync():
+          machine.succeed("systemctl start outside-mailboxes.service || "
+              "{ journalctl -u outside-mailboxes --no-pager | tail -n 60; false; }")
 
       def jmap(user, password, calls):
           return json.loads(py(f"""
@@ -608,6 +660,51 @@ pkgs.testers.runNixOSTest {
       provider.wait_for_unit("dovecot.service")
       provider.wait_for_open_port(465)
       provider.wait_for_open_port(993)
+
+      with subtest("outside: the provider's mail and folders in alice's <domain without TLD>/<local>/"):
+          for subject in ["mail 1", "mail 2", "mail 3"]:
+              deliver_at_provider(box1, subject)
+          retry(lambda _: outside_count(box1) == 3)
+          sync()
+          assert count("alice@${domain}", alice, "provider.example/box1/INBOX") == 3
+          names = imap("alice@${domain}", alice, "print(m.list()[1])")
+          for name in ["provider.example/box1/Sent", "provider.example/box1/Trash", "provider.example/box2/INBOX"]:
+              assert name in names, (name, names)
+          # a new folder in Stalwart reaches the provider
+          imap("alice@${domain}", alice, """
+      assert m.create("provider.example/box1/Projekt")[0] == "OK"
+      assert m.append("provider.example/box1/Projekt", None, None,
+          b"From: alice@${domain}\\r\\nSubject: projekt\\r\\n\\r\\nhello\\r\\n")[0] == "OK"
+      """)
+          sync()
+          assert outside_count(box1, "Projekt") == 1
+          # a second run changes nothing
+          sync()
+          assert count("alice@${domain}", alice, "provider.example/box1/INBOX") == 3
+          assert outside_count(box1) == 3
+
+      with subtest("outside: flags both ways"):
+          imap("alice@${domain}", alice, set_flags_code("provider.example/box1/INBOX", "mail 1", "+FLAGS", "(\\Seen \\Flagged)"))
+          at_provider(box1, set_flags_code("INBOX", "mail 2", "+FLAGS", "(\\Seen \\Answered)"))
+          sync()
+          there = at_provider(box1, flags_code("INBOX", "mail 1"))
+          assert "\\Seen" in there and "\\Flagged" in there, there
+          here = imap("alice@${domain}", alice, flags_code("provider.example/box1/INBOX", "mail 2"))
+          assert "\\Seen" in here and "\\Answered" in here, here
+          # and taken away again
+          at_provider(box1, set_flags_code("INBOX", "mail 1", "-FLAGS", "(\\Flagged)"))
+          sync()
+          here = imap("alice@${domain}", alice, flags_code("provider.example/box1/INBOX", "mail 1"))
+          assert "\\Seen" in here and "\\Flagged" not in here, here
+
+      with subtest("outside: delete and expunge both ways"):
+          imap("alice@${domain}", alice, set_flags_code("provider.example/box1/INBOX", "mail 1", "+FLAGS", "(\\Deleted)", expunge=True))
+          at_provider(box1, set_flags_code("INBOX", "mail 2", "+FLAGS", "(\\Deleted)", expunge=True))
+          sync()
+          assert at_provider(box1, flags_code("INBOX", "mail 1")) == ""
+          assert imap("alice@${domain}", alice, flags_code("provider.example/box1/INBOX", "mail 2")) == ""
+          assert outside_count(box1) == 1
+          assert count("alice@${domain}", alice, "provider.example/box1/INBOX") == 1
 
       with subtest("outside: alice sends as box1 (as Bulwark does) through the provider, logged in as box1"):
           session = json.loads(machine.succeed(f"curl -fsS -u alice@${domain}:{alice} ${http}/jmap/session"))
@@ -632,9 +729,19 @@ pkgs.testers.runNixOSTest {
           logins = provider.succeed("journalctl --no-pager | grep sasl_username")
           print(logins)
           assert f"sasl_username={box1}" in logins, logins
+          # box2 at the provider has it, and so has alice's copy of box2
+          sync()
+          assert imap("alice@${domain}", alice, flags_code("provider.example/box2/INBOX", "from box1")) != ""
           # Bulwark's sent copy is in alice's Sent (the account's one mailbox
-          # with role sent)
-          assert imap("alice@${domain}", alice, flags_code("Sent", "from box1")) != ""
+          # with role sent); moved into box1's Sent, it reaches the provider's
+          imap("alice@${domain}", alice, """
+      m.select("Sent")
+      ids = m.search(None, "SUBJECT", '"from box1"')[1][0].split()
+      assert len(ids) == 1, ids
+      assert m.copy(ids[0], "provider.example/box1/Sent")[0] == "OK"
+      """)
+          sync()
+          assert outside_count(box1, "Sent") == 1
 
       with subtest("outside: alice's mail to box1 goes to the provider's MX, not into her mailbox"):
           # another address of the domain, unknown to Stalwart: taken, and to the MX too
@@ -645,17 +752,52 @@ pkgs.testers.runNixOSTest {
           assert "from=<alice@${domain}>" in provider.succeed("journalctl --no-pager | grep 'postfix/qmgr'")
           assert imap("alice@${domain}", alice, flags_code("INBOX", "to box1")) == ""
 
+      with subtest("outside: mbsync's token does IMAP sync only"):
+          mbsync = token("alice@${domain}", "mbsync")
+          assert "provider.example/box1/Projekt" in imap("alice@${domain}", mbsync, "print(m.list()[1])")
+          # Stalwart hangs up on a command the token may not do
+          for command in ['m.delete("provider.example/box1/Projekt")', 'm.rename("provider.example/box1/Projekt", "elsewhere")',
+                          'm.select("INBOX"); m.copy("1", "Trash")']:
+              imap("alice@${domain}", mbsync, f"""
+      try:
+          res = {command}
+      except imaplib.IMAP4.abort:
+          pass
+      else:
+          raise SystemExit(f"done with the mbsync token: {{res}}")
+      """)
+          assert count("alice@${domain}", alice, "provider.example/box1/Projekt") == 1
+          out = machine.succeed(f"curl -sS -u alice@${domain}:{mbsync} -H 'Content-Type: application/json' "
+              "-d '{\"using\":[\"urn:ietf:params:jmap:core\",\"urn:ietf:params:jmap:mail\"],"
+              "\"methodCalls\":[[\"Mailbox/get\",{},\"0\"]]}' ${http}/jmap/")
+          print(out)
+          assert '"list"' not in out, out
+          py(f"""
+      import smtplib, ssl
+      s = smtplib.SMTP_SSL("127.0.0.1", 465, context=ssl._create_unverified_context())
+      try:
+          s.login("alice@${domain}", {mbsync!r})
+      except smtplib.SMTPAuthenticationError:
+          pass
+      else:
+          raise SystemExit("SMTP login with the mbsync token worked")
+      """)
+
       with subtest("outside: addresses only in the credential files, said once"):
           # the units, the plan and the scripts that use them
           paths = machine.succeed(
-              "nix-store -qR /etc/systemd/system/stalwart.service"
-              " | grep -E 'stalwart-plan|stalwart-apply|unit-' | grep -v test-secrets"
+              "nix-store -qR /etc/systemd/system/stalwart.service /etc/systemd/system/outside-mailboxes.service"
+              " | grep -E 'stalwart-plan|stalwart-apply|outside-mailboxes|unit-' | grep -v test-secrets"
           ).split()
-          assert any("stalwart-plan" in p for p in paths), paths
+          assert any("stalwart-plan" in p for p in paths) and any(p.endswith("-outside-mailboxes") for p in paths), paths
           machine.fail(f"grep -rl box1@ {' '.join(paths)}")
-          # Stalwart was restarted: it says the mailboxes once
+          # Stalwart was restarted, mbsync ran many times: each says
+          # the mailboxes once
           said = machine.succeed("journalctl -u stalwart --no-pager | grep -c 'outside mailboxes now:'").strip()
           assert said == "1", said
           machine.succeed("journalctl -u stalwart --no-pager | grep -q 'mailbox1: box1@${outsideDomain}'")
+          said = machine.succeed("journalctl -u outside-mailboxes --no-pager | grep -c 'new mbsync config:'").strip()
+          assert said == "1", said
+          machine.succeed("journalctl -u outside-mailboxes --no-pager | grep -q 'Near :stalwart:provider.example/box1/INBOX'")
     '';
 }
