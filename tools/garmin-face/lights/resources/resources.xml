@@ -1,6 +1,6 @@
 <resources>
   <strings>
-    <string id="AppName" scope="glance">Licht</string>
+    <string id="AppName" scope="glance">Lights</string>
   </strings>
   <drawables>
     <bitmap id="LauncherIcon" filename="launcher.svg"/>

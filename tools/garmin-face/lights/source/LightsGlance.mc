@@ -2,7 +2,7 @@ import Toybox.Graphics;
 import Toybox.Lang;
 import Toybox.WatchUi;
 
-// "Licht" and the names of the lights that are on
+// "Lights" and the names of the lights that are on
 (:glance)
 class LightsGlance extends WatchUi.GlanceView {
     var lights as Lights;
@@ -15,7 +15,7 @@ class LightsGlance extends WatchUi.GlanceView {
     function onUpdate(dc as Graphics.Dc) as Void {
         var h = dc.getHeight();
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(0, h / 4, Graphics.FONT_GLANCE, "Licht", Graphics.TEXT_JUSTIFY_LEFT | Graphics.TEXT_JUSTIFY_VCENTER);
+        dc.drawText(0, h / 4, Graphics.FONT_GLANCE, "Lights", Graphics.TEXT_JUSTIFY_LEFT | Graphics.TEXT_JUSTIFY_VCENTER);
         var list = lights.lights;
         var on = "";
         var color = LIGHT;
@@ -29,7 +29,7 @@ class LightsGlance extends WatchUi.GlanceView {
                 }
             }
             if (on.length() == 0) {
-                on = "alle aus";
+                on = "all off";
                 color = GREY;
             }
         }

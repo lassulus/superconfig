@@ -27,10 +27,10 @@ class LightsView extends WatchUi.View {
         var font = Graphics.FONT_SMALL;
         rowHeight = dc.getFontHeight(font) * 11 / 10;
         dc.setColor(GREY, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(cx, h / 10, Graphics.FONT_XTINY, "Licht", Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
+        dc.drawText(cx, h / 10, Graphics.FONT_XTINY, "Lights", Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
 
         var list = lights.lights;
-        var status = lights.busy ? "..." : (lights.code != null ? "Fehler " + lights.code : "");
+        var status = lights.busy ? "..." : (lights.code != null ? "Error " + lights.code : "");
         dc.drawText(cx, h * 9 / 10, Graphics.FONT_XTINY, status, Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
         if (list == null) {
             return;
