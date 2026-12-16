@@ -61,6 +61,7 @@ in
       (https "browser-sessions" "https://browser.lassul.us/")
       (https "helios" "https://vote.lassul.us/")
       (https "gitea" "https://git.lassul.us/api/healthz")
+      (https "nixbot" "https://ci.lassul.us/health")
       {
         name = "health-dav";
         group = "https";
