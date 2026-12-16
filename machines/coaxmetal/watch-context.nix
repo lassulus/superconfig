@@ -106,13 +106,21 @@ in
         "%d/hass-token"
         "--caldav-password-file"
         "%d/caldav-password"
+        "--agent-token-file"
+        "%d/agent-token"
+        "--trip-file"
+        "%S/watch-context/trip.json"
       ];
       LoadCredential = [
         "token:${config.secrets.store.watch-context.files.token.path}"
         "hass-token:${config.secrets.store.watch-context-hass.files.token.path}"
         "caldav-password:${config.secrets.store.watch-context-caldav.files.password.path}"
+        "agent-token:${config.secrets.store.watch-context-agent.files.token.path}"
       ];
       DynamicUser = true;
+      # the trip agents put (tools/watch-context/README.md); short-lived, so
+      # not in the backup
+      StateDirectory = "watch-context";
       Restart = "on-failure";
       CapabilityBoundingSet = "";
       NoNewPrivileges = true;
@@ -190,6 +198,28 @@ in
           excludeShellChecks = [ "SC2154" ];
           text = ''
             tr -d '\n' < "$prompts/password" > "$out/password"
+          '';
+        }
+      );
+  };
+
+  # The token agents (Hermes, ...) write lass's trip with (PUT /trip,
+  # tools/watch-context/README.md). Separate from the watch token: the watch
+  # only reads, agents only write the trip.
+  secrets.store.watch-context-agent = {
+    files.token = { };
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "watch-context-agent";
+          runtimeInputs = [
+            pkgs.coreutils
+            pkgs.openssl
+          ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            openssl rand -hex 32 | tr -d '\n' > "$out/token"
           '';
         }
       );

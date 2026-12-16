@@ -13,3 +13,9 @@ flag "--hass-token-file" help="File with the Home Assistant long-lived access to
 flag "--caldav-password-file" help="File with the password of lass's calendar (CalDAV)" required=#true {
   arg "<file>"
 }
+flag "--agent-token-file" help="File with the token agents write the trip with (README.md)" required=#true {
+  arg "<file>"
+}
+flag "--trip-file" help="File the trip is kept in over restarts" required=#true {
+  arg "<file>"
+}

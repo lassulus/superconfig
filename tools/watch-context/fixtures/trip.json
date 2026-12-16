@@ -1,0 +1,32 @@
+{
+  "dest": "Alte Hölle",
+  "legs": [
+    {
+      "mode": "train",
+      "line": "RE7",
+      "from": "Berlin Hbf",
+      "to": "Bad Belzig",
+      "dep": "2026-12-16T18:12+01:00",
+      "arr": "2026-12-16T19:05+01:00",
+      "arr_delay": 3,
+      "at": "platform 2",
+      "note": "front carriage"
+    },
+    {
+      "mode": "bus",
+      "line": "588",
+      "from": "Bad Belzig",
+      "to": "Reetzerhütten",
+      "dep": "2026-12-16T19:20+01:00",
+      "arr": "2026-12-16T19:52+01:00",
+      "at": "stop C"
+    },
+    {
+      "mode": "walk",
+      "from": "Reetzerhütten",
+      "to": "Alte Hölle",
+      "dep": "2026-12-16T19:52+01:00",
+      "arr": "2026-12-16T20:15+01:00"
+    }
+  ]
+}

@@ -4,7 +4,9 @@ import base64
 import copy
 import datetime
 import json
+import os
 import pathlib
+import tempfile
 import threading
 import unittest
 import urllib.error
@@ -140,8 +142,25 @@ class Clock:
         return self.now
 
 
-def context(upstreams, now, config=CONFIG):
-    return watch_context.Context(config, "hass-token", "caldav-password", fetch=upstreams.fetch, clock=Clock(now))
+def context(upstreams, now, config=CONFIG, trip=None):
+    return watch_context.Context(
+        config, "hass-token", "caldav-password", trip, fetch=upstreams.fetch, clock=Clock(now)
+    )
+
+
+def trip_file(test, trip=None):
+    """A trip file in a temporary directory, with the fixture trip (or none)."""
+    directory = tempfile.TemporaryDirectory()
+    test.addCleanup(directory.cleanup)
+    path = os.path.join(directory.name, "trip.json")
+    if trip is not False:
+        with open(path, "w") as f:
+            json.dump(trip or json.loads((FIXTURES / "trip.json").read_text()), f)
+    return path
+
+
+def epoch(hour, minute):
+    return int(at(2026, 12, 16, hour, minute))
 
 
 class ModeTest(unittest.TestCase):
@@ -389,11 +408,112 @@ class ToggleTest(unittest.TestCase):
         self.assertEqual(upstreams.services, [])
 
 
+class TripTest(unittest.TestCase):
+    def setUp(self):
+        self.path = trip_file(self)
+        self.trip = watch_context.Trip(self.path)
+
+    def get(self, hour, minute, place="home"):
+        return context(Upstreams(place), at(2026, 12, 16, hour, minute), trip=self.trip).get()
+
+    def test_window_start(self):
+        # 30 minutes before the RE7 at 18:12
+        self.assertEqual(self.get(17, 41)["mode"], "gg23")
+        self.assertEqual(self.get(17, 42)["mode"], "travel")
+
+    def test_travel_beats_every_mode(self):
+        for place in ["home", "c-base", "Alte Hölle", "not_home"]:
+            self.assertEqual(self.get(18, 40, place)["mode"], "travel")
+
+    def test_legs(self):
+        self.assertEqual(
+            self.get(18, 40),
+            {
+                "mode": "travel",
+                "dest": "Alte Hölle",
+                "legs": [
+                    # live times: the RE7 arrives 3 minutes late
+                    [epoch(18, 12), epoch(19, 8), 0, 3, "train", "RE7", "Bad Belzig", "platform 2", "front carriage"],
+                    [epoch(19, 20), epoch(19, 52), 0, 0, "bus", "588", "Reetzerhütten", "stop C", ""],
+                    [epoch(19, 52), epoch(20, 15), 0, 0, "walk", "", "Alte Hölle", "", ""],
+                ],
+                "ts": epoch(18, 40),
+            },
+        )
+        # the RE7 arrived (live): the 588 is next
+        self.assertEqual([leg[5] for leg in self.get(19, 8)["legs"]], ["588", ""])
+
+    def test_at_most_four_legs(self):
+        leg = json.loads((FIXTURES / "trip.json").read_text())["legs"][2]
+        self.trip.put({"dest": "far", "legs": [leg] * 6})
+        self.assertEqual(len(self.get(20, 0)["legs"]), 4)
+
+    def test_window_end(self):
+        self.assertEqual(self.get(20, 14)["mode"], "travel")
+        # arrived: the trip is dropped, gg23 again
+        self.assertEqual(self.get(20, 15)["mode"], "gg23")
+        self.assertIsNone(self.trip.get())
+        self.assertFalse(os.path.exists(self.path))
+
+    def test_window_end_live(self):
+        trip = self.trip.get()
+        trip["legs"][2]["arr_delay"] = 10
+        self.trip.put(trip)
+        self.assertEqual(self.get(20, 24)["mode"], "travel")
+        self.assertEqual(self.get(20, 25)["mode"], "gg23")
+
+    def test_persistence(self):
+        trip = self.trip.get()
+        trip["dest"] = "elsewhere"
+        self.trip.put(trip)
+        self.assertEqual(watch_context.Trip(self.path).get()["dest"], "elsewhere")
+        self.trip.delete()
+        self.assertIsNone(watch_context.Trip(self.path).get())
+
+    def test_broken_file_ignored(self):
+        with open(self.path, "w") as f:
+            f.write('{"dest": 1}')
+        self.assertIsNone(watch_context.Trip(self.path).get())
+
+    def test_validation(self):
+        trip = json.loads((FIXTURES / "trip.json").read_text())
+
+        def leg(**change):
+            changed = copy.deepcopy(trip)
+            changed["legs"][0].update(change)
+            return changed
+
+        for bad in [
+            [],
+            {"dest": "x"},
+            {"dest": "x", "legs": []},
+            {"dest": "x", "legs": "train"},
+            {**trip, "extra": 1},
+            {**trip, "dest": ""},
+            {**trip, "dest": "x" * 49},
+            leg(mode="car"),
+            leg(dep="18:12"),
+            leg(dep="2026-12-16T18:12"),
+            leg(arr="2026-12-16T18:00+01:00"),
+            leg(arr_delay="3"),
+            leg(arr_delay=True),
+            leg(platform="2"),
+            leg(note=7),
+            {"dest": "x", "legs": [trip["legs"][1], trip["legs"][0]]},
+            {"dest": "x", "legs": [trip["legs"][2]] * 13},
+        ]:
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    self.trip.put(bad)
+        self.assertEqual(self.trip.get(), trip)
+
+
 class HttpTest(unittest.TestCase):
     def setUp(self):
         self.upstreams = Upstreams("home")
-        ctx = context(self.upstreams, at(2026, 12, 15, 20, 0))
-        self.server = watch_context.server(CONFIG, ctx, "watch-token")
+        self.trip = watch_context.Trip(trip_file(self, False))
+        ctx = context(self.upstreams, at(2026, 12, 15, 20, 0), trip=self.trip)
+        self.server = watch_context.server(CONFIG, ctx, "watch-token", "agent-token")
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
 
@@ -401,8 +521,8 @@ class HttpTest(unittest.TestCase):
         self.server.shutdown()
         self.server.server_close()
 
-    def get(self, path, headers, body=None):
-        request = urllib.request.Request(self.base + path, data=body, headers=headers)
+    def get(self, path, headers, body=None, method=None):
+        request = urllib.request.Request(self.base + path, data=body, headers=headers, method=method)
         try:
             with urllib.request.urlopen(request) as response:
                 return response.status, json.loads(response.read())
@@ -465,6 +585,39 @@ class HttpTest(unittest.TestCase):
         self.upstreams.down.add("hass.test:8123")
         status, body = self.get("/toggle", {"Authorization": "Bearer watch-token"}, b'{"light": 0}')
         self.assertEqual((status, body), (502, {"error": "hass"}))
+
+    def test_trip(self):
+        agent = {"Authorization": "Bearer agent-token"}
+        trip = (FIXTURES / "trip.json").read_bytes()
+        self.assertEqual(self.get("/trip", agent), (404, {"error": "no trip"}))
+        self.assertEqual(self.get("/trip", agent, trip, "PUT"), (200, json.loads(trip)))
+        self.assertEqual(self.get("/trip", agent), (200, json.loads(trip)))
+        self.assertEqual(self.get("/trip", agent, None, "DELETE"), (200, {}))
+        self.assertEqual(self.get("/trip", agent)[0], 404)
+
+    def test_trip_auth(self):
+        trip = (FIXTURES / "trip.json").read_bytes()
+        watch = {"Authorization": "Bearer watch-token"}
+        for method, body in [("PUT", trip), ("GET", None), ("DELETE", None)]:
+            with self.subTest(method=method):
+                self.assertEqual(self.get("/trip", watch, body, method), (403, {"error": "agents only"}))
+                self.assertEqual(self.get("/trip", {}, body, method)[0], 401)
+                self.assertEqual(self.get("/trip", {"Authorization": "Bearer x"}, body, method)[0], 401)
+        self.assertIsNone(self.trip.get())
+        # the agent token is only for /trip
+        agent = {"Authorization": "Bearer agent-token"}
+        for path in ["/context", "/lights", "/menu"]:
+            self.assertEqual(self.get(path, agent)[0], 401)
+        self.assertEqual(self.get("/toggle", agent, b'{"light": 0}')[0], 401)
+
+    def test_trip_bad(self):
+        agent = {"Authorization": "Bearer agent-token"}
+        self.assertEqual(self.get("/trip", agent, b"{", "PUT")[0], 400)
+        status, body = self.get("/trip", agent, b'{"dest": "x", "legs": [{"mode": "car"}]}', "PUT")
+        self.assertEqual(status, 400)
+        self.assertIn("legs[0]", body["error"])
+        self.assertEqual(self.get("/trip", agent, b" " * 9000, "PUT")[0], 413)
+        self.assertIsNone(self.trip.get())
 
     def test_unknown_path(self):
         self.assertEqual(self.get("/", {"Authorization": "Bearer watch-token"})[0], 404)

@@ -3,7 +3,9 @@
 GET /context: where lass is (Home Assistant's person state, mapped to a mode by
 the config) and what the face shows there; anywhere else ("plain") lass's own
 calendar of today (CalDAV) and the temperature at his position (Open-Meteo).
-GET /lights: the gg23 lights,
+PUT/GET/DELETE /trip (agent token, README.md): lass's
+current trip, which beats every other mode while it is on. GET /lights: the
+gg23 lights,
 POST /toggle (`{"light": <index>}` or `?light=<index>`): switch one of them, for
 the lights app (tools/garmin-face/lights). GET /menu: the GarminHomeAssistant
 menu of the configured lights. All need the watch token, as
@@ -16,6 +18,7 @@ import base64
 import datetime
 import hmac
 import json
+import os
 import socket
 import sys
 import threading
@@ -90,9 +93,132 @@ CALDAV_QUERY = """<?xml version="1.0" encoding="utf-8"?>
 """
 
 
+TRIP_MODES = {"train", "bus", "tram", "subway", "ferry", "plane", "walk"}
+# keys of a leg: required, then optional text and optional delays (minutes)
+LEG_TEXT = {"mode", "to", "dep", "arr"}, {"line", "from", "at", "note"}
+LEG_DELAYS = {"dep_delay", "arr_delay"}
+# the watch has little memory: short texts, few legs
+TRIP_TEXT_CHARS = 48
+TRIP_LEGS = 12
+# legs in /context
+TRAVEL_LEGS = 4
+# a trip is on from this long before its first departure
+TRIP_LEAD_SECONDS = 30 * 60
+
+
+def validate_trip(trip):
+    """The trip as stored, or ValueError with a short reason."""
+
+    def text(value, key):
+        if not isinstance(value, str) or not value or len(value) > TRIP_TEXT_CHARS:
+            raise ValueError(f"{key}: text of 1-{TRIP_TEXT_CHARS} characters")
+        return value
+
+    if not isinstance(trip, dict) or set(trip) != {"dest", "legs"}:
+        raise ValueError("expected an object with dest and legs")
+    text(trip["dest"], "dest")
+    legs = trip["legs"]
+    if not isinstance(legs, list) or not 0 < len(legs) <= TRIP_LEGS:
+        raise ValueError(f"legs: 1-{TRIP_LEGS} legs")
+    for i, leg in enumerate(legs):
+        required, optional = LEG_TEXT
+        if not isinstance(leg, dict):
+            raise ValueError(f"legs[{i}]: expected an object")
+        if not required <= set(leg) <= required | optional | LEG_DELAYS:
+            raise ValueError(f"legs[{i}]: needs {', '.join(sorted(required))}, may have "
+                             f"{', '.join(sorted(optional | LEG_DELAYS))}")
+        for key in required | optional:
+            if key in leg:
+                text(leg[key], f"legs[{i}].{key}")
+        if leg["mode"] not in TRIP_MODES:
+            raise ValueError(f"legs[{i}].mode: one of {', '.join(sorted(TRIP_MODES))}")
+        for key in LEG_DELAYS:
+            delay = leg.get(key, 0)
+            if not isinstance(delay, int) or isinstance(delay, bool) or not -60 <= delay <= 1440:
+                raise ValueError(f"legs[{i}].{key}: minutes, -60 to 1440")
+        try:
+            dep, arr = (datetime.datetime.fromisoformat(leg[key]) for key in ("dep", "arr"))
+        except ValueError:
+            raise ValueError(f"legs[{i}]: dep and arr are ISO 8601 times") from None
+        if dep.tzinfo is None or arr.tzinfo is None:
+            raise ValueError(f"legs[{i}]: dep and arr need an offset (+01:00)")
+        if arr < dep:
+            raise ValueError(f"legs[{i}]: arr before dep")
+        if i and dep < datetime.datetime.fromisoformat(legs[i - 1]["dep"]):
+            raise ValueError(f"legs[{i}]: departs before legs[{i - 1}]")
+    return trip
+
+
+def live(leg, key):
+    """Epoch of the leg's dep or arr with its delay."""
+    planned = datetime.datetime.fromisoformat(leg[key]).timestamp()
+    return int(planned) + 60 * leg.get(f"{key}_delay", 0)
+
+
+class Trip:
+    """lass's current trip as an agent put it, kept in a file over restarts.
+    Agents update it; this only stores it and says when it is on."""
+
+    def __init__(self, path):
+        self.path, self.trip, self.lock = path, None, threading.Lock()
+        try:
+            with open(path) as f:
+                self.trip = validate_trip(json.load(f))
+        except FileNotFoundError:
+            pass
+        except ValueError as e:
+            print(f"trip: ignoring {path}: {e}", file=sys.stderr)
+
+    def put(self, trip):
+        trip = validate_trip(trip)
+        with self.lock:
+            with open(f"{self.path}.tmp", "w") as f:
+                json.dump(trip, f, ensure_ascii=False)
+            os.replace(f"{self.path}.tmp", self.path)
+            self.trip = trip
+
+    def get(self):
+        return self.trip
+
+    def delete(self):
+        with self.lock:
+            self.trip = None
+            try:
+                os.remove(self.path)
+            except FileNotFoundError:
+                pass
+
+    def travel(self, now):
+        """The travel context while the trip is on (from TRIP_LEAD_SECONDS
+        before the first departure to the last arrival, live times), else
+        None; an ended trip is dropped."""
+        trip = self.trip
+        if trip is None or now < live(trip["legs"][0], "dep") - TRIP_LEAD_SECONDS:
+            return None
+        if now >= live(trip["legs"][-1], "arr"):
+            self.delete()
+            return None
+        legs = [
+            [
+                live(leg, "dep"),
+                live(leg, "arr"),
+                leg.get("dep_delay", 0),
+                leg.get("arr_delay", 0),
+                leg["mode"],
+                leg.get("line", ""),
+                leg["to"],
+                leg.get("at", ""),
+                leg.get("note", ""),
+            ]
+            for leg in trip["legs"]
+            if live(leg, "arr") > now
+        ]
+        return {"mode": "travel", "dest": trip["dest"], "legs": legs[:TRAVEL_LEGS]}
+
+
 class Context:
-    def __init__(self, config, hass_token, caldav_password, fetch=http_fetch, clock=time.time):
-        self.config, self.fetch, self.clock = config, fetch, clock
+    def __init__(self, config, hass_token, caldav_password, trip=None, fetch=http_fetch, clock=time.time):
+        self.config, self.fetch, self.clock, self.trip = config, fetch, clock, trip
         self.tz = zoneinfo.ZoneInfo(config["timezone"])
         ttl = config["cache_seconds"]
         hass = config["hass"]
@@ -219,6 +345,9 @@ class Context:
     def get(self):
         with self.lock:
             now = self.clock()
+            travel = self.trip and self.trip.travel(now)
+            if travel:
+                return {**travel, "ts": int(now)}
             errors = set()
             config = self.config
             person = self.person.get(now, errors) or {}
@@ -320,17 +449,56 @@ def menu(config):
     return {"items": items}
 
 
-def handler(context, menu, token):
+# largest PUT /trip body
+TRIP_BYTES = 8192
+
+
+def handler(context, menu, token, agent_token):
     class Handler(BaseHTTPRequestHandler):
-        def authorized(self):
+        def sent(self):
             scheme, _, bearer = self.headers.get("Authorization", "").partition(" ")
-            sent = self.headers.get("X-Watch-Token") or (bearer if scheme == "Bearer" else "")
-            return hmac.compare_digest(sent.encode(), token.encode())
+            return (self.headers.get("X-Watch-Token") or (bearer if scheme == "Bearer" else "")).encode()
+
+        def authorized(self):
+            return hmac.compare_digest(self.sent(), token.encode())
+
+        def trip(self, method):
+            """/trip, for agents only: the watch token may only read /context."""
+            if not hmac.compare_digest(self.sent(), agent_token.encode()):
+                if self.authorized():
+                    return self.reply(403, {"error": "agents only"})
+                return self.reply(401, {"error": "unauthorized"})
+            if method == "GET":
+                trip = context.trip.get()
+                return self.reply(200, trip) if trip else self.reply(404, {"error": "no trip"})
+            if method == "DELETE":
+                context.trip.delete()
+                return self.reply(200, {})
+            length = int(self.headers.get("Content-Length") or 0)
+            if length > TRIP_BYTES:
+                return self.reply(413, {"error": f"more than {TRIP_BYTES} bytes"})
+            try:
+                context.trip.put(json.loads(self.rfile.read(length)))
+            except ValueError as e:
+                return self.reply(400, {"error": str(e)})
+            return self.reply(200, context.trip.get())
+
+        def do_PUT(self):
+            if urllib.parse.urlsplit(self.path).path != "/trip":
+                return self.reply(404, {"error": "not found"})
+            return self.trip("PUT")
+
+        def do_DELETE(self):
+            if urllib.parse.urlsplit(self.path).path != "/trip":
+                return self.reply(404, {"error": "not found"})
+            return self.trip("DELETE")
 
         def do_GET(self):
+            path = urllib.parse.urlsplit(self.path).path
+            if path == "/trip":
+                return self.trip("GET")
             if not self.authorized():
                 return self.reply(401, {"error": "unauthorized"})
-            path = urllib.parse.urlsplit(self.path).path
             if path == "/context":
                 return self.reply(200, context.get())
             if path == "/lights":
@@ -370,12 +538,12 @@ def handler(context, menu, token):
     return Handler
 
 
-def server(config, context, token):
+def server(config, context, token, agent_token):
     class Server(ThreadingHTTPServer):
         address_family = socket.AF_INET6 if ":" in config["listen"]["host"] else socket.AF_INET
 
     address = (config["listen"]["host"], config["listen"]["port"])
-    return Server(address, handler(context, menu(config), token))
+    return Server(address, handler(context, menu(config), token, agent_token))
 
 
 def main():
@@ -384,19 +552,27 @@ def main():
     parser.add_argument("--token-file", required=True, help="the watch token")
     parser.add_argument("--hass-token-file", required=True, help="Home Assistant long-lived access token")
     parser.add_argument("--caldav-password-file", required=True, help="password of lass's calendar")
+    parser.add_argument("--agent-token-file", required=True, help="the token agents write the trip with")
+    parser.add_argument("--trip-file", required=True, help="where the trip is kept over restarts")
     args = parser.parse_args()
     with open(args.config) as f:
         config = json.load(f)
-    with open(args.token_file) as f:
-        token = f.read().strip()
-    # an empty token would let everyone in
-    if not token:
-        sys.exit(f"{args.token_file} is empty")
+    tokens = []
+    for path in (args.token_file, args.agent_token_file):
+        with open(path) as f:
+            tokens.append(f.read().strip())
+        # an empty token would let everyone in
+        if not tokens[-1]:
+            sys.exit(f"{path} is empty")
+    token, agent_token = tokens
+    if token == agent_token:
+        sys.exit("the watch and the agent token are the same")
     with open(args.hass_token_file) as f:
         hass_token = f.read().strip()
     with open(args.caldav_password_file) as f:
         caldav_password = f.read().strip()
-    server(config, Context(config, hass_token, caldav_password), token).serve_forever()
+    context = Context(config, hass_token, caldav_password, Trip(args.trip_file))
+    server(config, context, token, agent_token).serve_forever()
 
 
 if __name__ == "__main__":
