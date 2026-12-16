@@ -52,3 +52,19 @@ it back.
   ("front carriage"), `dep_delay` and `arr_delay` (minutes, the watch shows
   "+3").
 - Texts are 1-48 characters; no other keys.
+
+## Alarms
+
+The watch vibrates 2 minutes before lass has to board and 2 minutes before he
+has to get off: watch-context pushes a notification to lass's ntfy topic,
+which Gadgetbridge forwards to the watch. For every leg that is not a walk:
+
+- "Board: RE7 platform 2", body "18:12": before the live departure (`dep` +
+  `dep_delay`).
+- "Get off: Bad Belzig", body "19:08": before the live arrival (`arr` +
+  `arr_delay`).
+
+Agents only need to keep the times and delays of the trip right; the alarms
+follow. A delay that moves a time gives a new alarm at the new time; putting
+the trip again with the same times does not. Alarms whose moment is more than
+a minute past are not sent, so a trip put late does not set off old ones.

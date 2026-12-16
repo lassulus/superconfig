@@ -19,3 +19,6 @@ flag "--agent-token-file" help="File with the token agents write the trip with (
 flag "--trip-file" help="File the trip is kept in over restarts" required=#true {
   arg "<file>"
 }
+flag "--ntfy-url-file" help="File with the ntfy URL (with topic) the trip's alarms are pushed to; without it no alarms" {
+  arg "<file>"
+}

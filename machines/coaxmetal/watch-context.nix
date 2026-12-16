@@ -52,6 +52,12 @@ let
       user = "lass@lassul.us";
     };
     weather.url = "https://api.open-meteo.com/v1/forecast";
+    # vibration alarm of the trip: a push this long before every boarding
+    # and getting off, checked every tick_seconds (README.md)
+    alarm = {
+      lead_seconds = 120;
+      tick_seconds = 20;
+    };
     # The gg23 lights of the face, the lights app (tools/garmin-face/lights)
     # and GarminHomeAssistant's menu. `entities` switches several as one
     # light: on if any is on, a toggle turns all off or all on.
@@ -110,16 +116,19 @@ in
         "%d/agent-token"
         "--trip-file"
         "%S/watch-context/trip.json"
+        "--ntfy-url-file"
+        "%d/ntfy-url"
       ];
       LoadCredential = [
         "token:${config.secrets.store.watch-context.files.token.path}"
         "hass-token:${config.secrets.store.watch-context-hass.files.token.path}"
         "caldav-password:${config.secrets.store.watch-context-caldav.files.password.path}"
         "agent-token:${config.secrets.store.watch-context-agent.files.token.path}"
+        "ntfy-url:${config.secrets.store.watch-context-ntfy.files.url.path}"
       ];
       DynamicUser = true;
-      # the trip agents put (tools/watch-context/README.md); short-lived, so
-      # not in the backup
+      # the trip agents put (tools/watch-context/README.md) and the alarms
+      # sent for it; short-lived, so not in the backup
       StateDirectory = "watch-context";
       Restart = "on-failure";
       CapabilityBoundingSet = "";
@@ -198,6 +207,25 @@ in
           excludeShellChecks = [ "SC2154" ];
           text = ''
             tr -d '\n' < "$prompts/password" > "$out/password"
+          '';
+        }
+      );
+  };
+
+  # Where the trip's alarms go: ntfy, which Gadgetbridge forwards to the
+  # watch. The topic is private, so the whole URL is a secret.
+  secrets.store.watch-context-ntfy = {
+    prompts.url.description = "ntfy URL with lass's private topic for travel alarms, e.g. https://ntfy.lassul.us/<topic>";
+    files.url = { };
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "watch-context-ntfy";
+          runtimeInputs = [ pkgs.coreutils ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            tr -d '\n' < "$prompts/url" > "$out/url"
           '';
         }
       );

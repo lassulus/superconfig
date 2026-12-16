@@ -4,7 +4,8 @@ GET /context: where lass is (Home Assistant's person state, mapped to a mode by
 the config) and what the face shows there; anywhere else ("plain") lass's own
 calendar of today (CalDAV) and the temperature at his position (Open-Meteo).
 PUT/GET/DELETE /trip (agent token, README.md): lass's
-current trip, which beats every other mode while it is on. GET /lights: the
+current trip, which beats every other mode while it is on; with an ntfy URL a
+push before every boarding and getting off (vibration alarm). GET /lights: the
 gg23 lights,
 POST /toggle (`{"light": <index>}` or `?light=<index>`): switch one of them, for
 the lights app (tools/garmin-face/lights). GET /menu: the GarminHomeAssistant
@@ -214,6 +215,99 @@ class Trip:
             if live(leg, "arr") > now
         ]
         return {"mode": "travel", "dest": trip["dest"], "legs": legs[:TRAVEL_LEGS]}
+
+
+# an alarm whose moment is longer ago than this is not sent (any more)
+ALARM_LATE_SECONDS = 60
+
+
+def header_text(text):
+    """A header value: non-ASCII as RFC 2047 encoded word, which ntfy decodes."""
+    if text.isascii():
+        return text
+    return "=?UTF-8?B?" + base64.b64encode(text.encode()).decode() + "?="
+
+
+class Alarms:
+    """Vibration alarms of the trip: `lead` seconds before every live
+    departure (board) and arrival (get off) of a non-walk leg, a push to ntfy
+    that Gadgetbridge forwards to the watch. What was sent is kept in
+    `sent_path` over restarts; a key holds the live time, so a delay that
+    moves the time gives a new alarm."""
+
+    def __init__(self, trip, url, lead, tz, sent_path, send=http_fetch, clock=time.time):
+        self.trip, self.url, self.lead, self.tz = trip, url, lead, tz
+        self.sent_path, self.send, self.clock = sent_path, send, clock
+        self.sent = set()
+        try:
+            with open(sent_path) as f:
+                self.sent = {tuple(key) for key in json.load(f)}
+        except FileNotFoundError:
+            pass
+        except (ValueError, TypeError) as e:
+            print(f"alarms: ignoring {sent_path}: {e}", file=sys.stderr)
+
+    def moments(self, trip):
+        """(key, epoch, title) of every alarm of the trip."""
+        for i, leg in enumerate(trip["legs"]):
+            if leg["mode"] == "walk":
+                continue
+            board = " ".join(filter(None, [leg.get("line"), leg.get("at")])) or leg["mode"]
+            for kind, key, title in [("board", "dep", f"Board: {board}"), ("off", "arr", f"Get off: {leg['to']}")]:
+                when = live(leg, key)
+                yield (kind, i, when), when, title
+
+    def tick(self):
+        trip, now = self.trip.get(), self.clock()
+        due = []
+        if trip is not None:
+            for key, when, title in self.moments(trip):
+                moment = when - self.lead
+                if key not in self.sent and moment <= now <= moment + ALARM_LATE_SECONDS:
+                    due.append((key, when, title))
+        for key, when, title in due:
+            body = datetime.datetime.fromtimestamp(when, self.tz).strftime("%H:%M")
+            try:
+                self.send(self.url, {"Title": header_text(title), "Priority": "4"}, body.encode(), "POST")
+            except Exception as e:
+                # sent again on the next tick, until it is too late
+                print(f"alarms: {title}: {e}", file=sys.stderr)
+                continue
+            self.sent.add(key)
+        # keys that cannot be due any more are dropped
+        old = {key for key in self.sent if key[2] - self.lead + ALARM_LATE_SECONDS < now}
+        if due or old:
+            self.sent -= old
+            with open(f"{self.sent_path}.tmp", "w") as f:
+                json.dump(sorted(self.sent), f)
+            os.replace(f"{self.sent_path}.tmp", self.sent_path)
+
+
+def alarm_loop(config, trip, trip_file, ntfy_url_file):
+    """The alarms of the trip in a background thread, every
+    alarm.tick_seconds; None without an ntfy URL."""
+    if ntfy_url_file is None:
+        return None
+    with open(ntfy_url_file) as f:
+        url = f.read().strip()
+    if not url:
+        sys.exit(f"{ntfy_url_file} is empty")
+    alarm = config["alarm"]
+    sent_path = os.path.join(os.path.dirname(os.path.abspath(trip_file)), "alarms-sent.json")
+    alarms = Alarms(trip, url, alarm["lead_seconds"], zoneinfo.ZoneInfo(config["timezone"]), sent_path)
+
+    def loop():
+        while True:
+            try:
+                alarms.tick()
+            except Exception as e:
+                # the alarms are best effort; the service and the loop go on
+                print(f"alarms: {e}", file=sys.stderr)
+            time.sleep(alarm["tick_seconds"])
+
+    thread = threading.Thread(target=loop, name="alarms", daemon=True)
+    thread.start()
+    return thread
 
 
 class Context:
@@ -554,6 +648,7 @@ def main():
     parser.add_argument("--caldav-password-file", required=True, help="password of lass's calendar")
     parser.add_argument("--agent-token-file", required=True, help="the token agents write the trip with")
     parser.add_argument("--trip-file", required=True, help="where the trip is kept over restarts")
+    parser.add_argument("--ntfy-url-file", help="ntfy URL (with topic) for the alarms of the trip; none: no alarms")
     args = parser.parse_args()
     with open(args.config) as f:
         config = json.load(f)
@@ -571,7 +666,9 @@ def main():
         hass_token = f.read().strip()
     with open(args.caldav_password_file) as f:
         caldav_password = f.read().strip()
-    context = Context(config, hass_token, caldav_password, Trip(args.trip_file))
+    trip = Trip(args.trip_file)
+    alarm_loop(config, trip, args.trip_file, args.ntfy_url_file)
+    context = Context(config, hass_token, caldav_password, trip)
     server(config, context, token, agent_token).serve_forever()
 
 

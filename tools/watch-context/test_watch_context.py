@@ -3,6 +3,7 @@
 import base64
 import copy
 import datetime
+import http.server
 import json
 import os
 import pathlib
@@ -506,6 +507,143 @@ class TripTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.trip.put(bad)
         self.assertEqual(self.trip.get(), trip)
+
+
+class Ntfy:
+    """A fake ntfy server: records the pushes, fails the next `failing`."""
+
+    def __init__(self, test):
+        self.pushes, self.failing = [], 0
+        ntfy = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers["Content-Length"])).decode()
+                if ntfy.failing:
+                    ntfy.failing -= 1
+                    self.send_response(500)
+                else:
+                    ntfy.pushes.append((self.path, self.headers["Title"], self.headers["Priority"], body))
+                    self.send_response(200)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        test.addCleanup(self.server.server_close)
+        test.addCleanup(self.server.shutdown)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}/lass-topic"
+
+
+def seconds(hour, minute, second=0):
+    return epoch(hour, minute) + second
+
+
+def encoded(text):
+    return "=?UTF-8?B?" + base64.b64encode(text.encode()).decode() + "?="
+
+
+# the alarms of fixtures/trip.json (lead 120 s): moment, title, live time;
+# none for the walk
+TRIP_ALARMS = [
+    (seconds(18, 10), "Board: RE7 platform 2", "18:12"),
+    (seconds(19, 6), "Get off: Bad Belzig", "19:08"),
+    (seconds(19, 18), "Board: 588 stop C", "19:20"),
+    (seconds(19, 50), encoded("Get off: Reetzerhütten"), "19:52"),
+]
+
+
+class AlarmTest(unittest.TestCase):
+    def setUp(self):
+        self.ntfy = Ntfy(self)
+        self.path = trip_file(self)
+        self.trip = watch_context.Trip(self.path)
+        self.clock = Clock(seconds(17, 0))
+        self.alarms = self.make()
+
+    def make(self):
+        sent = os.path.join(os.path.dirname(self.path), "alarms-sent.json")
+        return watch_context.Alarms(self.trip, self.ntfy.url, 120, BERLIN, sent, clock=self.clock)
+
+    def tick(self, *at, alarms=None):
+        self.clock.now = seconds(*at)
+        (alarms or self.alarms).tick()
+
+    def pushes(self):
+        return [(title, body) for _, title, _, body in self.ntfy.pushes]
+
+    def test_evening(self):
+        # every 20 s from 18:00 to 20:20: each alarm once, at its moment
+        for t in range(seconds(18, 0), seconds(20, 20), 20):
+            self.clock.now = t
+            before = len(self.ntfy.pushes)
+            self.alarms.tick()
+            for moment, title, body in TRIP_ALARMS:
+                if t == moment:
+                    self.assertEqual(self.pushes()[before:], [(title, body)])
+        self.assertEqual(self.pushes(), [(title, body) for _, title, body in TRIP_ALARMS])
+        self.assertEqual({(path, priority) for path, _, priority, _ in self.ntfy.pushes}, {("/lass-topic", "4")})
+
+    def test_not_before_lead(self):
+        self.tick(18, 9, 59)
+        self.assertEqual(self.ntfy.pushes, [])
+        self.tick(18, 10)
+        self.assertEqual(self.pushes(), [("Board: RE7 platform 2", "18:12")])
+
+    def test_delay_moves_alarm(self):
+        self.tick(18, 10)
+        trip = self.trip.get()
+        trip["legs"][0]["dep_delay"] = 5
+        self.trip.put(trip)
+        self.tick(18, 10, 20)
+        self.tick(18, 14, 59)
+        self.assertEqual(len(self.ntfy.pushes), 1)
+        self.tick(18, 15)
+        self.assertEqual(self.pushes()[1:], [("Board: RE7 platform 2", "18:17")])
+
+    def test_same_put_does_not_refire(self):
+        self.tick(18, 10)
+        self.trip.put(json.loads((FIXTURES / "trip.json").read_text()))
+        self.tick(18, 10, 20)
+        self.assertEqual(len(self.ntfy.pushes), 1)
+
+    def test_old_moments(self):
+        # PUT late: alarms more than 60 s ago are not sent
+        self.tick(18, 11, 1)
+        self.assertEqual(self.ntfy.pushes, [])
+        self.tick(19, 7)
+        self.assertEqual(self.pushes(), [("Get off: Bad Belzig", "19:08")])
+
+    def test_restart(self):
+        self.tick(18, 10)
+        self.tick(18, 10, 20, alarms=self.make())
+        self.assertEqual(len(self.ntfy.pushes), 1)
+
+    def test_send_failure_retried(self):
+        self.ntfy.failing = 2
+        self.tick(18, 10)
+        self.tick(18, 10, 20)
+        self.assertEqual(self.ntfy.pushes, [])
+        self.tick(18, 10, 40)
+        self.assertEqual(self.pushes(), [("Board: RE7 platform 2", "18:12")])
+
+    def test_send_failure_until_too_late(self):
+        self.ntfy.failing = 4
+        for second in (0, 20, 40, 60):
+            self.tick(18, 10, second)
+        self.tick(18, 11, 20)
+        self.assertEqual(self.ntfy.pushes, [])
+
+    def test_no_trip(self):
+        self.trip.delete()
+        self.tick(18, 10)
+        self.assertEqual(self.ntfy.pushes, [])
+
+    def test_no_url_no_alarms(self):
+        self.assertIsNone(watch_context.alarm_loop({}, self.trip, self.path, None))
 
 
 class HttpTest(unittest.TestCase):
