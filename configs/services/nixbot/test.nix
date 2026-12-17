@@ -47,6 +47,8 @@ pkgs.testers.runNixOSTest {
       ];
       # modules/backup.nix needs modules/secrets; only the state is used here
       options.lass.backup.state = lib.mkOption { type = lib.types.attrsOf lib.types.anything; };
+      # niks3's API token (./default.nix), unused without the push
+      options.secrets.store = lib.mkOption { type = lib.types.attrsOf lib.types.anything; };
       config = {
         networking.hosts."127.0.0.1" = [
           "git.lassul.us"
@@ -60,8 +62,10 @@ pkgs.testers.runNixOSTest {
         # ci.lassul.us is a public address on neoprism, loopback here
         services.gitea.settings.security.ALLOWED_HOST_LIST = "loopback";
 
-        # no farm: build in the local store
+        # no eve: build in the local store, no push to cache.lassul.us
         services.nixbot.buildStore.url = lib.mkForce null;
+        services.nixbot.postBuildSteps = lib.mkForce [ ];
+        secrets.store.niks3.files."api-token".path = "/dev/null";
         programs.nix-grpc-store.enable = lib.mkForce false;
 
         nix.settings = {

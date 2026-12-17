@@ -8,19 +8,23 @@
 #
 # This machine only evaluates (into its own store, as nixbot's nix-eval-jobs
 # runs with --eval-store daemon). Every build, also of aarch64-linux and
-# darwin derivations, runs in the build farm's store (configs/nix-farm) with
-# an ID token nixbot mints per build (audience https://farm.lassul.us, role
-# write on the farm, configs/nix-farm/node.nix); the farm's builders push the
-# outputs to cache.lassul.us and nothing is copied back here.
+# darwin derivations, runs in Mic92's nix-grpc-store on eve, which hands them
+# to his tribuchet hub (atlas and hephaestus are workers there,
+# configs/nix-farm/tribuchet-worker.nix), with an ID token nixbot mints per
+# build (audience https://eve.thalheim.io, role write; Mic92/dotfiles
+# machines/eve/modules/nix-grpc-store.nix). A post-build step copies each
+# attribute's output back from eve's harmonia (cache.thalheim.io, signed
+# with its key, which this machine trusts) and pushes it to cache.lassul.us
+# through niks3, which runs here (configs/nix-cache.nix).
 {
   config,
+  lib,
   pkgs,
   self,
   ...
 }:
 let
   domain = "ci.lassul.us";
-  common = import ../../nix-farm/common.nix;
   gitea = config.services.gitea;
   # Gitea makes up a client id for a new OAuth2 app, nixbot takes it only as
   # a Nix string: nixbot-gitea pins the app's client id to this.
@@ -36,6 +40,11 @@ in
 
   programs.nix-grpc-store.enable = true;
 
+  # the copies of the outputs from eve's harmonia (postBuildSteps)
+  nix.settings.extra-trusted-public-keys = [
+    "cache.thalheim.io-1:R7msbosLEZKrxk/lKxf9BTjOOH7Ax3H0Qj0/6wiHOgc="
+  ];
+
   services.nixbot = {
     enable = true;
     inherit domain;
@@ -50,10 +59,43 @@ in
       topic = "build-with-buildbot";
     };
     buildStore = {
-      url = "grpc://${common.domain}:${toString common.port}";
-      oidcAudience = "https://${common.domain}";
+      # grpc:// is TLS unless ?insecure=true
+      url = "grpc://eve.thalheim.io:50051";
+      oidcAudience = "https://eve.thalheim.io";
     };
-    buildSystems = common.systems;
+    # what eve's nix-grpc-daemon offers (its system and extraSystems)
+    buildSystems = [
+      "x86_64-linux"
+      "aarch64-linux"
+      "aarch64-darwin"
+    ];
+    # the output stays on eve; a failed push only warns
+    postBuildSteps = [
+      {
+        name = "cache.lassul.us";
+        warnOnly = true;
+        environment = {
+          OUT_PATH = self.inputs.nixbot.lib.interpolate "%(prop:out_path)s";
+          NIKS3_SERVER_URL = "https://niks3.lassul.us";
+          NIKS3_AUTH_TOKEN_FILE = "/run/credentials/nixbot.service/niks3-auth-token";
+        };
+        command = [
+          (lib.getExe (
+            pkgs.writeShellApplication {
+              name = "push-to-cache-lassul-us";
+              runtimeInputs = [
+                config.nix.package
+                self.inputs.niks3.packages.${pkgs.stdenv.hostPlatform.system}.niks3
+              ];
+              text = ''
+                nix --extra-experimental-features nix-command copy --from https://cache.thalheim.io "$OUT_PATH"
+                niks3 push "$OUT_PATH"
+              '';
+            }
+          ))
+        ];
+      }
+    ];
     # Matrix, mail, Gitea and the farm scheduler run here too
     evalWorkerCount = 2;
     evalMaxMemorySize = 4096;
@@ -65,6 +107,8 @@ in
     # the whole service with its evaluations; the kernel kills in here
     # before it touches the rest of the machine
     serviceConfig = {
+      # for the push to cache.lassul.us (postBuildSteps)
+      LoadCredential = [ "niks3-auth-token:${config.secrets.store.niks3.files."api-token".path}" ];
       MemoryHigh = "10G";
       MemoryMax = "12G";
       CPUWeight = 20;
