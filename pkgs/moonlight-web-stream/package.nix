@@ -46,16 +46,16 @@ let
 in
 rustPlatform.buildRustPackage (finalAttrs: {
   pname = "moonlight-web-stream";
-  version = "3.0.2";
+  version = "3.1.0";
 
   src = fetchFromGitHub {
     owner = "MrCreativ3001";
     repo = "moonlight-web-stream";
     tag = "v${finalAttrs.version}";
-    hash = "sha256-w3JihrdWsTW7IaElFR5cU695UZZYpdy7ywjLJwvtgi4=";
+    hash = "sha256-RXfmtKBdCAQZkxPuCYnn5VPYYGq3nohB+sHam0YszyA=";
   };
 
-  cargoHash = "sha256-zIY/rG/ZJHXloH9e9ebCYFQpFNMsB0ho/qWaMS0ITk0=";
+  cargoHash = "sha256-HJdVjP+h5ZmVpPAxbZliiRoTDPkjBcBtrH4YWTQ1Kvw=";
 
   npmDeps = fetchNpmDeps {
     inherit (finalAttrs) src;
