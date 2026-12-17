@@ -7,6 +7,7 @@
 }:
 {
   imports = [
+    ./download.nix
     ./sso.nix
     ./audiobookshelf-sso.nix
     ./seerr-sso.nix
@@ -274,29 +275,6 @@
   security.acme.acceptTerms = true;
   services.nginx = {
     enable = true;
-    package = pkgs.nginx.override {
-      modules = with pkgs.nginxModules; [
-        fancyindex
-      ];
-    };
-    virtualHosts."yellow.r" = {
-      serverAliases = [ "flix.r" ];
-      default = true;
-      locations."/" = {
-        root = "/var/download";
-        extraConfig = ''
-          fancyindex on;
-          include ${pkgs.nginx}/conf/mime.types;
-          include ${pkgs.writeText "extrMime" ''
-            types {
-              video/webm mkv;
-            }
-          ''};
-          create_full_put_path on;
-        '';
-      };
-
-    };
     virtualHosts."jelly.r" = {
       locations."/".extraConfig = ''
         proxy_pass http://localhost:${toString config.lass.servicePorts.jellyfin}/;
