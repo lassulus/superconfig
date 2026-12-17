@@ -87,6 +87,9 @@
     # paste + cyberlocker
     ../../configs/paste
 
+    # go links (go.r/wiki -> wiki.r)
+    ../../configs/go.nix
+
     # document signing
     ../../configs/docuseal.nix
 
