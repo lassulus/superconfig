@@ -157,7 +157,7 @@ in
             settings = worker // {
               max-jobs = 2;
               key = "${config.services.tribuchet-worker.stateDir}/worker.key";
-              # Seatbelt profile like nix.settings.sandbox (hephaestus)
+              # Seatbelt profile for the hub's builds
               sandbox = true;
             };
           };

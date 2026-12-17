@@ -61,24 +61,11 @@
     };
   };
 
-  # The farm builds PR rounds here and pushes every output to cache.lassul.us:
-  # the sandbox is the trust boundary. true, not relaxed: relaxed builds
-  # __noChroot derivations unsandboxed; true refuses them (and a drv's own
-  # sandboxProfile, a few nixpkgs packages), sandbox-fallback stays false
-  # (nix-darwin). Sandboxed darwin builds only see the impure host paths
-  # listed here, empty by default: what nixpkgs' darwin stdenv
-  # (commonImpureHostDeps, make-derivation.nix) and its packages
-  # (__propagatedImpureHostDeps) ask for.
-  nix.settings.sandbox = true;
-  nix.settings.allowed-impure-host-deps = [
-    "/bin/sh"
-    "/usr/lib/libSystem.B.dylib"
-    "/usr/lib/system/libunc.dylib"
-    "/usr/lib/libc.dylib"
-    "/dev/zero"
-    "/dev/random"
-    "/dev/urandom"
-  ];
+  # No build sandbox (Mic92's advice for tribuchet, whose tests run
+  # /usr/bin/perl, which the sandbox denies). Builds from the farm (PR rounds
+  # included, pushed to cache.lassul.us) and from Mic92's tribuchet hub run
+  # unconfined as the build users.
+  nix.settings.sandbox = false;
   # Only aarch64-darwin natively (the VM's aarch64-linux goes through
   # nix.buildMachines): Nix adds x86_64-darwin to its default
   # extra-platforms when Rosetta 2 is installed, and nix-grpc-daemon offers
