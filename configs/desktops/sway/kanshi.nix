@@ -13,9 +13,9 @@ let
       pkgs.gawk
       pkgs.gnused
       pkgs.jq
-      pkgs.kanshi
       pkgs.libnotify
       pkgs.sway
+      pkgs.systemd
     ];
     text = builtins.readFile ./kanshi-save-layout.sh;
   };
@@ -29,6 +29,8 @@ in
     partOf = [ "sway-session.target" ];
     wantedBy = [ "sway-session.target" ];
     after = [ "sway-session.target" ];
+    # kanshi exits at once without a config; the save button starts it.
+    unitConfig.ConditionPathExists = "%h/.config/kanshi/config";
     serviceConfig = {
       ExecStart = lib.getExe pkgs.kanshi;
       Restart = "always";

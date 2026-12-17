@@ -33,5 +33,5 @@ awk -v start="profile $name {" '
 printf 'profile %s {\n%s\n  ...output "Unknown Unknown Unknown"\n}\n' "$name" "$outputs" >>"$tmp"
 mv "$tmp" "$config"
 
-kanshictl reload
+systemctl --user restart kanshi.service
 notify-send "Screen layout saved" "$summary"
