@@ -157,8 +157,6 @@ in
             settings = worker // {
               max-jobs = 2;
               key = "${config.services.tribuchet-worker.stateDir}/worker.key";
-              # Seatbelt profile for the hub's builds
-              sandbox = true;
             };
           };
           # after the module's preActivation, which creates the state dir
