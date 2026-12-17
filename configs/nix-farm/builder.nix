@@ -25,7 +25,10 @@ let
   inherit (common) lowest;
 in
 {
-  imports = [ ./node.nix ];
+  imports = [
+    ./node.nix
+    ./pause.nix
+  ];
 
   config = lib.mkMerge [
     {

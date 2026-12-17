@@ -63,6 +63,8 @@
   };
   # Sunshine runs in the games session and reads its server key
   lass.sunshine.user = config.users.users.games.name;
+  # no farm or tribuchet builds while someone plays
+  lass.nix-farm.pauseWhileStreaming = true;
 
   # Autostart straight into sway: greetd logs the games user in on boot with no
   # prompt and execs sway (a login shell so the wrapped sway + session env from

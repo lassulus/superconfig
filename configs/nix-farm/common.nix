@@ -10,7 +10,8 @@
 #   every output to cache.lassul.us through niks3. Offers the scheduler its
 #   nix.settings.system-features: NixOS VM tests (kvm, nixos-test) go only to
 #   builders that list them, i.e. all but those with no-vm-tests.nix.
-#   builder-darwin.nix: the same on nix-darwin.
+#   builder-darwin.nix: the same on nix-darwin. pause.nix (option
+#   lass.nix-farm.pauseWhileStreaming): no builds while Sunshine streams.
 # - client.nix: the farm in nix.buildMachines, with a client certificate.
 # - ca.nix: the farm's private CA, node.nix: what scheduler and builders
 #   share.

@@ -1,7 +1,7 @@
 # NixOS test of the build farm (common.nix) with its real modules:
 # neoprism runs scheduler.nix next to a niks3 on a local S3 (upstream's test
-# node), atlas and styx run builder.nix (styx with no-vm-tests.nix, as the
-# machine does), coaxmetal runs client.nix. The nodes
+# node), atlas and styx run builder.nix (styx with no-vm-tests.nix, atlas
+# with pause.nix on, as the machines do), coaxmetal runs client.nix. The nodes
 # talk over an interface named retiolum with their kartei addresses, so the
 # modules' firewall rules and addresses apply as they are. What the test
 # replaces: secrets.store (its generators run at build time), the ACME
@@ -166,6 +166,17 @@ let
       args = [ "-c" "read -r stat < /proc/self/stat; set -- $stat; echo ''${tag} nice=\''${19} policy=\''${41} > $out" ];
     }
   '';
+  # A build that spins for a minute (no sleep in the sandbox's sh), marked
+  # for pgrep
+  long = pkgs.writeText "long.nix" ''
+    derivation {
+      name = "farm-long";
+      system = "x86_64-linux";
+      builder = "/bin/sh";
+      requiredSystemFeatures = [ "nixos-test" ];
+      args = [ "-c" ": farm-long-marker; read -r s _ < /proc/uptime; while read -r u _ < /proc/uptime; [ \''${u%.*} -lt $(( \''${s%.*} + 60 )) ]; do :; done; echo done > $out" ];
+    }
+  '';
   # /tmp/token: a token of the mock issuer as GitHub issues it to ci.yml of
   # the repository $1
   token = pkgs.writeShellScript "token" ''
@@ -247,7 +258,15 @@ pkgs.testers.runNixOSTest {
           8081
         ];
       };
-    atlas = builder;
+    atlas = {
+      imports = [ builder ];
+      # configs/sunray.nix, without Sunshine
+      options.lass.sunshine.user = lib.mkOption { default = "games"; };
+      config = {
+        lass.nix-farm.pauseWhileStreaming = true;
+        users.users.games.isNormalUser = true;
+      };
+    };
     styx = {
       imports = [
         builder
@@ -262,105 +281,132 @@ pkgs.testers.runNixOSTest {
     };
   };
 
-  testScript = ''
-    import re
+  testScript =
+    { nodes, ... }:
+    ''
+      import re
 
-    builders = {"${ip "atlas"}": atlas, "${ip "styx"}": styx}
-    port = "${toString common.nodePort}"
+      builders = {"${ip "atlas"}": atlas, "${ip "styx"}": styx}
+      port = "${toString common.nodePort}"
 
-    start_all()
-    neoprism.wait_for_unit("niks3.service")
-    neoprism.wait_for_unit("nginx.service")
-    neoprism.wait_for_unit("mock-oidc.service")
-    neoprism.wait_for_unit("nix-grpc-daemon.service")
-    neoprism.wait_for_unit("envoy.service")
+      start_all()
+      neoprism.wait_for_unit("niks3.service")
+      neoprism.wait_for_unit("nginx.service")
+      neoprism.wait_for_unit("mock-oidc.service")
+      neoprism.wait_for_unit("nix-grpc-daemon.service")
+      neoprism.wait_for_unit("envoy.service")
 
-    def wait_healthy(addrs):
-        for a in addrs:
-            neoprism.wait_until_succeeds(
-                f"curl -sf localhost:9901/clusters | grep -F 'x86_64-linux::{a}:{port}::health_flags::healthy'",
-                timeout=180,
-            )
+      def wait_healthy(addrs):
+          for a in addrs:
+              neoprism.wait_until_succeeds(
+                  f"curl -sf localhost:9901/clusters | grep -F 'x86_64-linux::{a}:{port}::health_flags::healthy'",
+                  timeout=180,
+              )
 
-    def build(tag, features="[]"):
-        """Builds the probe on coaxmetal through the build hook, returns its output path and content."""
-        out = coaxmetal.succeed(
-            f"nix-build --max-jobs 0 --no-out-link ${probe} --argstr tag {tag} --arg features '{features}'"
-        ).strip()
-        return out, coaxmetal.succeed(f"cat {out}").strip()
+      def build(tag, features="[]"):
+          """Builds the probe on coaxmetal through the build hook, returns its output path and content."""
+          out = coaxmetal.succeed(
+              f"nix-build --max-jobs 0 --no-out-link ${probe} --argstr tag {tag} --arg features '{features}'"
+          ).strip()
+          return out, coaxmetal.succeed(f"cat {out}").strip()
 
-    def builder_of(out):
-        """The builder the scheduler assigned the probe's derivation to."""
-        drv = coaxmetal.succeed(f"nix-store -q --deriver {out}").strip().removeprefix("/nix/store/")
-        line = neoprism.succeed(f"journalctl -u nix-grpc-daemon -o cat | grep -F 'event=assigned drv={drv} '")
-        m = re.search(r"addr=([0-9.]+):", line)
-        assert m, line
-        return m.group(1)
+      def builder_of(out):
+          """The builder the scheduler assigned the probe's derivation to."""
+          drv = coaxmetal.succeed(f"nix-store -q --deriver {out}").strip().removeprefix("/nix/store/")
+          line = neoprism.succeed(f"journalctl -u nix-grpc-daemon -o cat | grep -F 'event=assigned drv={drv} '")
+          m = re.search(r"addr=([0-9.]+):", line)
+          assert m, line
+          return m.group(1)
 
-    with subtest("the builders register with the scheduler over retiolum"):
-        wait_healthy(builders)
+      with subtest("the builders register with the scheduler over retiolum"):
+          wait_healthy(builders)
 
-    with subtest("remote builder: client certificate, built at the lowest priority, published to the cache"):
-        out, content = build("hook")
-        assert content == "hook nice=19 policy=5", content
-        assert builder_of(out) in builders
-        neoprism.fail(f"nix-store --check-validity {out}")
-        h = out.removeprefix("/nix/store/")[:32]
-        neoprism.wait_until_succeeds(f"curl -sf https://cache.lassul.us/{h}.narinfo", timeout=60)
+      with subtest("remote builder: client certificate, built at the lowest priority, published to the cache"):
+          out, content = build("hook")
+          assert content == "hook nice=19 policy=5", content
+          assert builder_of(out) in builders
+          neoprism.fail(f"nix-store --check-validity {out}")
+          h = out.removeprefix("/nix/store/")[:32]
+          neoprism.wait_until_succeeds(f"curl -sf https://cache.lassul.us/{h}.narinfo", timeout=60)
 
-    with subtest("the farm daemon and nix-daemon on the builders run at the lowest priority"):
-        for b in [atlas, styx]:
-            for unit in ["nix-grpc-daemon", "nix-daemon"]:
-                b.succeed(f"systemctl start {unit}")
-                pid = b.succeed(f"systemctl show -P MainPID {unit}").strip()
-                # nice, which ps shows as "-" for SCHED_IDLE
-                b.succeed(f"test $(cut -d' ' -f19 /proc/{pid}/stat) = 19")
-                b.succeed(f"chrt -p {pid} | grep -q SCHED_IDLE")
-                b.succeed(f"ionice -p {pid} | grep -qx idle")
+      with subtest("the farm daemon and nix-daemon on the builders run at the lowest priority"):
+          for b in [atlas, styx]:
+              for unit in ["nix-grpc-daemon", "nix-daemon"]:
+                  b.succeed(f"systemctl start {unit}")
+                  pid = b.succeed(f"systemctl show -P MainPID {unit}").strip()
+                  # nice, which ps shows as "-" for SCHED_IDLE
+                  b.succeed(f"test $(cut -d' ' -f19 /proc/{pid}/stat) = 19")
+                  b.succeed(f"chrt -p {pid} | grep -q SCHED_IDLE")
+                  b.succeed(f"ionice -p {pid} | grep -qx idle")
 
-    with subtest("CI: nix build --store with a GitHub OIDC token of the repository"):
-        coaxmetal.succeed("${token} lassulus/superconfig")
-        out = coaxmetal.succeed(
-            "nix build --store '${store}' --eval-store auto --print-out-paths -f ${probe} --argstr tag oidc"
-        ).strip()
-        h = out.removeprefix("/nix/store/")[:32]
-        neoprism.wait_until_succeeds(f"curl -sf https://cache.lassul.us/{h}.narinfo", timeout=60)
+      with subtest("CI: nix build --store with a GitHub OIDC token of the repository"):
+          coaxmetal.succeed("${token} lassulus/superconfig")
+          out = coaxmetal.succeed(
+              "nix build --store '${store}' --eval-store auto --print-out-paths -f ${probe} --argstr tag oidc"
+          ).strip()
+          h = out.removeprefix("/nix/store/")[:32]
+          neoprism.wait_until_succeeds(f"curl -sf https://cache.lassul.us/{h}.narinfo", timeout=60)
 
-    with subtest("a token of another repository gets nothing"):
-        coaxmetal.succeed("${token} mallory/superconfig")
-        coaxmetal.fail(
-            "timeout 200 nix build --store '${store}' --eval-store auto -f ${probe} --argstr tag mallory"
-        )
+      with subtest("a token of another repository gets nothing"):
+          coaxmetal.succeed("${token} mallory/superconfig")
+          coaxmetal.fail(
+              "timeout 200 nix build --store '${store}' --eval-store auto -f ${probe} --argstr tag mallory"
+          )
 
-    with subtest("a stopped builder gets no builds"):
-        atlas.systemctl("stop nix-grpc-daemon")
-        neoprism.wait_until_fails(
-            "curl -sf localhost:9901/clusters | grep -F 'x86_64-linux::${ip "atlas"}:'", timeout=120
-        )
-        out, content = build("styx-only")
-        assert builder_of(out) == "${ip "styx"}"
+      with subtest("a stopped builder gets no builds"):
+          atlas.systemctl("stop nix-grpc-daemon")
+          neoprism.wait_until_fails(
+              "curl -sf localhost:9901/clusters | grep -F 'x86_64-linux::${ip "atlas"}:'", timeout=120
+          )
+          out, content = build("styx-only")
+          assert builder_of(out) == "${ip "styx"}"
 
-    # A VM test needs kvm and nixos-test; the probes need nixos-test only,
-    # kvm would bind /dev/kvm into the sandbox, which the test VMs lack.
-    with subtest("a VM test does not go to a builder without nixos-test"):
-        # styx (no-vm-tests.nix) is connected, atlas is stopped
-        coaxmetal.succeed("${token} lassulus/superconfig")
-        err = coaxmetal.fail(
-            "timeout 300 nix build --store '${store}' --eval-store auto -f ${probe}"
-            " --argstr tag vm-test-unplaceable --arg features '[\"nixos-test\"]' 2>&1"
-        )
-        assert "offers features" in err, err
-        atlas.systemctl("start nix-grpc-daemon")
-        wait_healthy(builders)
+      # A VM test needs kvm and nixos-test; the probes need nixos-test only,
+      # kvm would bind /dev/kvm into the sandbox, which the test VMs lack.
+      with subtest("a VM test does not go to a builder without nixos-test"):
+          # styx (no-vm-tests.nix) is connected, atlas is stopped
+          coaxmetal.succeed("${token} lassulus/superconfig")
+          err = coaxmetal.fail(
+              "timeout 300 nix build --store '${store}' --eval-store auto -f ${probe}"
+              " --argstr tag vm-test-unplaceable --arg features '[\"nixos-test\"]' 2>&1"
+          )
+          assert "offers features" in err, err
+          atlas.systemctl("start nix-grpc-daemon")
+          wait_healthy(builders)
 
-    with subtest("VM tests go to the builders with nixos-test"):
-        for i in range(3):
-            out, content = build(f"vm-test-{i}", '["nixos-test"]')
-            assert builder_of(out) == "${ip "atlas"}", content
+      with subtest("VM tests go to the builders with nixos-test"):
+          for i in range(3):
+              out, content = build(f"vm-test-{i}", '["nixos-test"]')
+              assert builder_of(out) == "${ip "atlas"}", content
 
-    with subtest("builds go on after a scheduler restart"):
-        neoprism.systemctl("restart nix-grpc-daemon")
-        out, content = build("after-restart")
-        assert content == "after-restart nice=19 policy=5", content
-  '';
+      with subtest("streaming pauses the builders at once, a deploy does not resume them"):
+          import json
+          prep = json.loads(${builtins.toJSON nodes.atlas.services.sunshine.settings.global_prep_cmd})[0]
+          # the build runs on atlas, the only builder with nixos-test
+          coaxmetal.succeed(
+              "systemd-run --unit long-build -E PATH=$PATH sh -c"
+              " 'nix-build --max-jobs 0 --no-out-link ${long}; echo $? > /tmp/long.rc'"
+          )
+          atlas.wait_until_succeeds("pgrep -f 'farm-long-[m]arker'", timeout=120)
+          # Sunshine's do command, as the Sunshine user
+          atlas.succeed(f"su games -c '{prep['do']}'")
+          atlas.wait_until_fails("pgrep -f 'farm-long-[m]arker'", timeout=10)
+          atlas.fail("systemctl is-active nix-grpc-daemon")
+          # what a deploy (switch-to-configuration) starts
+          atlas.succeed("systemctl start multi-user.target nix-grpc-daemon")
+          atlas.fail("systemctl is-active nix-grpc-daemon")
+          # the Sunshine user may only pause
+          atlas.fail("su games -c 'systemctl start nix-grpc-daemon'")
+          atlas.succeed(f"su games -c '{prep['undo']}'")
+          atlas.wait_for_unit("nix-grpc-daemon.service")
+          wait_healthy(builders)
+          # the farm builds it again on atlas
+          coaxmetal.wait_until_succeeds("test -e /tmp/long.rc", timeout=180)
+          coaxmetal.succeed("test $(cat /tmp/long.rc) = 0")
+
+      with subtest("builds go on after a scheduler restart"):
+          neoprism.systemctl("restart nix-grpc-daemon")
+          out, content = build("after-restart")
+          assert content == "after-restart nice=19 policy=5", content
+    '';
 }
