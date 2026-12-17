@@ -35,6 +35,10 @@
       enableWelcomePage = true;
       requireDisplayName = true;
       analytics.disabled = true;
+      # Two-person calls run peer-to-peer and move to the bridge when a
+      # third person joins; after such a move one participant stopped
+      # hearing another until rejoining. Always use the bridge.
+      p2p.enabled = false;
     };
     interfaceConfig = {
       SHOW_JITSI_WATERMARK = false;
