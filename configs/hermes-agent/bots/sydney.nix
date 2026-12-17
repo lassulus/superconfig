@@ -15,7 +15,9 @@ let
   # Signal group IDs (base64, as signal-cli's listGroups prints them) the bot
   # answers in; every member of these groups may instruct it. Empty: the bot
   # answers nobody.
-  allowedGroups = [ ];
+  allowedGroups = [
+    "wMEByc7KMrP1QnlLHj7FdEBaHReat9EfSjOCGeSbTUw=" # "Sydney"
+  ];
 in
 {
   imports = [ ./.. ];
