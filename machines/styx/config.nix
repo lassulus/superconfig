@@ -37,6 +37,8 @@
     ../../configs/services/c3gsm-staging/host.nix
     # Hermes agent that controls the glotz.lassul.us channel
     ../../configs/hermes-agent/bots/glotz.nix
+    # Hermes agent for a Signal group
+    ../../configs/hermes-agent/bots/sydney.nix
     ./backup.nix
   ];
 
