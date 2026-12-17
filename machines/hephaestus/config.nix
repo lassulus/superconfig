@@ -14,6 +14,8 @@
     # build farm (configs/nix-farm): builds aarch64-darwin, and aarch64-linux
     # in nix.linux-builder
     ../../configs/nix-farm/builder-darwin.nix
+    # builds aarch64-darwin for Mic92's CI (tribuchet hub on eve)
+    ../../configs/nix-farm/tribuchet-worker.nix
   ];
 
   # Used for backwards compatibility, please read the changelog before changing.

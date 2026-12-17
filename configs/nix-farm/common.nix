@@ -38,6 +38,14 @@
   niks3Url = "https://niks3.lassul.us";
   cacheUrl = "https://cache.lassul.us";
 
+  # systemd priority of what the farm runs on the NixOS builders (desktops):
+  # builder.nix, tribuchet-worker.nix
+  lowest = {
+    Nice = 19;
+    CPUWeight = 1;
+    IOWeight = 1;
+  };
+
   # Script lines of a generator that depends on nix-farm-ca
   # (ca.nix): writes $out/<name>.key and $out/<name>.crt, a certificate for
   # the common name `cn` signed by the farm CA.

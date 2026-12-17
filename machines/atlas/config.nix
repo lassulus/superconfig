@@ -15,6 +15,8 @@
     ../../configs/retiolum.nix
     # build farm (configs/nix-farm): builds for it, uses it as remote builder
     ../../configs/nix-farm/builder.nix
+    # builds for Mic92's CI (tribuchet hub on eve)
+    ../../configs/nix-farm/tribuchet-worker.nix
     # shared browser sessions (browser.lassul.us through neoprism)
     ../../configs/services/browser-sessions/host.nix
     ../../configs/steam.nix

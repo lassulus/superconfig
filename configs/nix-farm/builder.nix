@@ -22,11 +22,7 @@
 let
   common = import ./common.nix;
   scheduler = self.inputs.kartei.hosts.${common.scheduler}.nets.retiolum.ip4.addr;
-  lowest = {
-    Nice = 19;
-    CPUWeight = 1;
-    IOWeight = 1;
-  };
+  inherit (common) lowest;
 in
 {
   imports = [ ./node.nix ];

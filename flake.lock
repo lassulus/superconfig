@@ -1,5 +1,21 @@
 {
   "nodes": {
+    "adios": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1772186395,
+        "narHash": "sha256-NshyMZYZwjKMLKEX0eDf9Fcekq8MFNFk02wW5knzlZU=",
+        "owner": "adisbladis",
+        "repo": "adios",
+        "rev": "6a54071689ec9ec784a16e4eec8ddb864eca2982",
+        "type": "github"
+      },
+      "original": {
+        "owner": "adisbladis",
+        "repo": "adios",
+        "type": "github"
+      }
+    },
     "agentd": {
       "inputs": {
         "nixpkgs": [
@@ -277,6 +293,27 @@
       "original": {
         "owner": "hercules-ci",
         "repo": "flake-parts",
+        "type": "github"
+      }
+    },
+    "flakelet": {
+      "inputs": {
+        "adios": "adios",
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1797195445,
+        "narHash": "sha256-GmoHeWucAFxn8mvRtN/I/XQToqQfaLcxBZaBvTD8S8g=",
+        "owner": "Mic92",
+        "repo": "flakelet",
+        "rev": "160984a6d02753ca48e850dfb987e2e14bbcda21",
+        "type": "github"
+      },
+      "original": {
+        "owner": "Mic92",
+        "repo": "flakelet",
         "type": "github"
       }
     },
@@ -721,6 +758,7 @@
         "clan-core": "clan-core",
         "disko": "disko",
         "droid-nix": "droid-nix",
+        "flakelet": "flakelet",
         "hermes-agent": "hermes-agent",
         "kartei": "kartei",
         "llm-agents": "llm-agents",
@@ -737,6 +775,7 @@
         "nixvim": "nixvim",
         "tincr": "tincr",
         "treefmt-nix": "treefmt-nix_3",
+        "tribuchet": "tribuchet",
         "wrappers": "wrappers"
       }
     },
@@ -922,6 +961,37 @@
       "original": {
         "owner": "numtide",
         "repo": "treefmt-nix",
+        "type": "github"
+      }
+    },
+    "tribuchet": {
+      "inputs": {
+        "crane": [
+          "tincr",
+          "crane"
+        ],
+        "nix-darwin": [
+          "clan-core",
+          "nix-darwin"
+        ],
+        "nixpkgs": [
+          "nixpkgs"
+        ],
+        "treefmt-nix": [
+          "treefmt-nix"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796939921,
+        "narHash": "sha256-OBvPzOoUuVkAh3mCLsfEO4QvBLkhl4gOfJTfrWwQ9z4=",
+        "owner": "Mic92",
+        "repo": "tribuchet",
+        "rev": "bec60936beecddf39bb9a77894e0a23a3abd8eaf",
+        "type": "github"
+      },
+      "original": {
+        "owner": "Mic92",
+        "repo": "tribuchet",
         "type": "github"
       }
     },

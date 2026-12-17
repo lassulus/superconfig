@@ -102,6 +102,18 @@
     nixbot.url = "github:Mic92/nixbot";
     nixbot.inputs.nixpkgs.follows = "nixpkgs";
 
+    # tribuchet workers for Mic92's build hub on eve
+    # (configs/nix-farm/tribuchet-worker.nix): NixOS runs them as flakelets,
+    # updated on the machine; tribuchet's own module is for nix-darwin, whose
+    # input is only used by tribuchet's checks
+    flakelet.url = "github:Mic92/flakelet";
+    flakelet.inputs.nixpkgs.follows = "nixpkgs";
+    tribuchet.url = "github:Mic92/tribuchet";
+    tribuchet.inputs.nixpkgs.follows = "nixpkgs";
+    tribuchet.inputs.crane.follows = "tincr/crane";
+    tribuchet.inputs.treefmt-nix.follows = "treefmt-nix";
+    tribuchet.inputs.nix-darwin.follows = "clan-core/nix-darwin";
+
     byoidc.url = "github:lassulus/byoidc";
     byoidc.inputs.nixpkgs.follows = "nixpkgs";
     byoidc.inputs.treefmt-nix.follows = "treefmt-nix";
