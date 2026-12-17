@@ -32,6 +32,22 @@ in
   };
 
   config = {
+    # noctalia's default end lane; a configured lane replaces the default as a
+    # whole, so it is set here and other modules append to it.
+    lass.noctalia.settings.bar.default.end = [
+      "media"
+      "tray"
+      "notifications"
+      "clipboard"
+      "network"
+      "bluetooth"
+      "volume"
+      "brightness"
+      "battery"
+      "control-center"
+      "session"
+    ];
+
     systemd.user.services.noctalia = {
       description = "Noctalia Shell - Wayland desktop shell";
       documentation = [ "https://docs.noctalia.dev/v5/" ];

@@ -219,6 +219,7 @@ in
     ../lib/wayland.nix
     ../../sunray.nix
     ./noctalia.nix
+    ./kanshi.nix
   ];
   programs.sway = {
     enable = true;
@@ -570,7 +571,6 @@ in
     # background programs
     exec ${pkgs.copyq}/bin/copyq --start-server
     exec ydotoold
-    exec_always pkill kanshi; exec ${pkgs.kanshi}/bin/kanshi
 
 
     # sway-session.target lives only as long as this sway: the subscription
