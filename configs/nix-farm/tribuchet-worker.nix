@@ -151,8 +151,8 @@ in
         }
       else
         {
-          # hephaestus (8 cores, 16 GB): half go to the linux-builder VM,
-          # the farm builds here too. One agent user per job.
+          # hephaestus (8 cores, 16 GB): the farm builds here too. One agent
+          # user per job.
           services.tribuchet-worker = {
             enable = true;
             settings = worker // {
