@@ -69,6 +69,8 @@ in
       StateDirectory = "bulwark";
       StateDirectoryMode = "0700";
       Restart = "on-failure";
+      # Next.js exits 143 after its graceful shutdown on SIGTERM
+      SuccessExitStatus = 143;
       NoNewPrivileges = true;
       PrivateTmp = true;
       PrivateDevices = true;
