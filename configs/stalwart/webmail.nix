@@ -56,6 +56,9 @@ in
       # settings, plugins and the admin dashboard's state; the session
       # secret is generated there on the first start
       ADMIN_DATA_DIR = "${state}/admin";
+      # settings (folder toggles too) follow the account to every browser,
+      # not kept in the one where they were set
+      SETTINGS_SYNC_ENABLED = "true";
       SETTINGS_DATA_DIR = "${state}/settings";
       PLUGIN_SECRETS_DIR = "${state}/plugin-secrets";
       TELEMETRY_DATA_DIR = "${state}/telemetry";
