@@ -97,6 +97,11 @@ in
             # the room search (Ctrl+K) covers all rooms instead of only the
             # selected space; not upstream
             ./web-search-all-rooms.patch
+            # space-bar unread counters are recounted when space edges
+            # change; without it a bridge portal whose messages arrive
+            # before its space edge leaves "outside of spaces" unread until
+            # a reload; not upstream yet
+            ./web-space-unreads.patch
           ];
         })
       );

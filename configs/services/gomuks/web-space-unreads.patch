@@ -1,0 +1,59 @@
+From 1c66c7a718a140e9442511303f731cd19cc26c2f Mon Sep 17 00:00:00 2001
+From: Hermes <hermes@lassul.us>
+Date: Thu, 17 Dec 2026 23:10:15 +0100
+Subject: [PATCH] web: recount space unread counters when space edges change
+
+---
+ web/src/api/statestore/main.ts | 29 +++++++++++++++++++++++++++++
+ 1 file changed, 29 insertions(+)
+
+diff --git a/web/src/api/statestore/main.ts b/web/src/api/statestore/main.ts
+index 6ca45f9..3f9e827 100644
+--- a/web/src/api/statestore/main.ts
++++ b/web/src/api/statestore/main.ts
+@@ -391,6 +391,32 @@ export class StateStore {
+ 		}
+ 	}
+ 
++	// Space membership changed, so the incremental counts may have been added
++	// to one space and subtracted from another: count them again.
++	#recountSpaceUnreads() {
++		const spaces = [this.spaceOrphans, ...this.spaceEdges.values()]
++		const totals = new Map(spaces.map(space => [space, {
++			unread_messages: 0,
++			unread_notifications: 0,
++			unread_highlights: 0,
++		}]))
++		for (const entry of this.roomListEntries.values()) {
++			for (const [space, counts] of totals) {
++				if (space.include(entry)) {
++					counts.unread_messages += entry.unread_messages
++					counts.unread_notifications += entry.unread_notifications
++					counts.unread_highlights += entry.unread_highlights
++					if (space === this.spaceOrphans) {
++						break
++					}
++				}
++			}
++		}
++		for (const [space, counts] of totals) {
++			space.applyUnreads(counts, space.counts.current)
++		}
++	}
++
+ 	get #sortFunc(): SortFunc {
+ 		let sortFunc: SortFunc = timestampSort
+ 		if (this.preferences.alphabetical_order) {
+@@ -531,6 +557,9 @@ export class StateStore {
+ 			this.spaceOrphans.children = sync.top_level_spaces.map(child_id => ({ child_id }))
+ 			this.stateCache?.setTopLevelSpaces(sync.top_level_spaces)
+ 		}
++		if (!resyncRoomList && (sync.space_edges || sync.top_level_spaces)) {
++			this.#recountSpaceUnreads()
++		}
+ 
+ 		const sortFunc = this.#sortFunc
+ 		let updatedRoomList: RoomListEntry[] | undefined
+-- 
+2.56.1
+
