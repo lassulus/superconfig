@@ -178,22 +178,19 @@ in
     };
 
     settings.custom_providers = [
-      # The local LLM on atlas (machines/atlas/llm.nix), llama-swap over
-      # retiolum without a key. The first request after an idle unload waits
-      # for the model to load, hence the long timeout.
+      # Qwen4 35B-A3B on jack's vLLM, over retiolum without a key.
       {
-        name = "atlas";
-        base_url = "http://atlas.r:8080/v1";
+        name = "jack";
+        base_url = "http://jack.r:8000/v1";
         api_mode = "chat_completions";
-        context_length = 131072;
-        request_timeout_seconds = 600;
+        context_length = 171904;
       }
     ];
-    # `/model local` switches the session to atlas' model.
-    settings.model_aliases.local = {
-      model = "bonsai-2.5-27b-uncensored";
-      provider = "custom:atlas";
-      base_url = "http://atlas.r:8080/v1";
+    # `/model qwen` switches the session to jack's model.
+    settings.model_aliases.qwen = {
+      model = "qwen";
+      provider = "custom:jack";
+      base_url = "http://jack.r:8000/v1";
     };
 
     # Live voice is GPT-Live in the Webapp (slopulus-webapp.nix): pressing the

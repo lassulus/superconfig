@@ -21,7 +21,6 @@
     ../../configs/services/browser-sessions/host.nix
     ../../configs/steam.nix
     ./cast.nix
-    ./llm.nix
     self.wrapperModules.workspace-manager
   ];
 
