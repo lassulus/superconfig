@@ -96,6 +96,10 @@ in
         ];
       }
     ];
+    # nixbot passes --max-silent-time (default 20 min) down to eve's
+    # workers; the stalwart check died there 20-26 min in, while compiling
+    # stalwart's main crate
+    buildMaxSilentTime = 60 * 60;
     # Matrix, mail, Gitea and the farm scheduler run here too
     evalWorkerCount = 2;
     evalMaxMemorySize = 4096;
