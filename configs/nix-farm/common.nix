@@ -15,7 +15,6 @@
 # - client.nix: the farm in nix.buildMachines, with a client certificate.
 # - ca.nix: the farm's private CA, node.nix: what scheduler and builders
 #   share.
-# - test.nix: NixOS test of these modules (checks.x86_64-linux.nix-farm).
 #
 # CI (.github/workflows/ci.yml) builds the machines and the checks with
 # `nix build --store grpc://farm.lassul.us:50051` and the job's GitHub OIDC

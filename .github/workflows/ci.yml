@@ -171,8 +171,7 @@ jobs:
         run: .github/fetch-pr.sh
       - uses: cachix/install-nix-action@v31
         with:
-          # trusted: the client copies the derivations to the farm as the
-          # VM test (checks.x86_64-linux.nix-farm) does, as root
+          # trusted: the client copies the derivations to the farm as root
           extra_nix_config: |
             trusted-users = root runner
             extra-substituters = https://cache.lassul.us
