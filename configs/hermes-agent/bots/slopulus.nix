@@ -201,7 +201,7 @@ in
     # beside it for now.
     settings.voice.voice_chat_mode = "gpt-live";
     settings.voice.gpt_live.voice = "marin";
-    settings.voice.gpt_live.model = "gpt-live-1.1";
+    settings.voice.gpt_live.model = "gpt-live-1.2";
     # Voice turns (GPT-Live delegations) on the main model (Opus). Set
     # explicitly: the activation merges settings into the existing
     # config.yaml, so dropping the old Sonnet pin left it in place.
