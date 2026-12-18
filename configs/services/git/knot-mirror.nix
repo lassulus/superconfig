@@ -8,8 +8,8 @@
 # the repo on the knot (tangled.org/lass.pds.lassul.us/superconfig) is a
 # read-only mirror of its master. Each change of master in Gitea's repo
 # (push or merge) starts this: it fetches master from the local Gitea and
-# pushes it to the knot as lass, with an SSH key lass
-# added to his tangled account (vars/per-machine/neoprism/knot-mirror,
+# pushes it to the knot as hermes.pds.lassul.us, a collaborator on the repo,
+# with an SSH key on that account (vars/per-machine/neoprism/knot-mirror,
 # key.pub). Fast-forward only: a push the knot would have to rewind fails.
 let
   gitea = config.services.gitea.settings.server;
@@ -18,7 +18,7 @@ in
 {
   secrets.store.knot-mirror = {
     files.key = { };
-    # added to lass's tangled.org account (Settings -> Keys)
+    # an org.tangled.key.sshKey record of hermes.pds.lassul.us
     files."key.pub".backend = "in_repo";
     generate =
       { pkgs, ... }:
