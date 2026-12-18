@@ -12,8 +12,12 @@
         let
           # pkgs.callPackage plus llm-agents, for packages that patch one of
           # its agents (pkgs.orca is the GNOME screen reader, not this one).
+          # buildGoModule: Go 1.27.5 for the Go servers (zitadel, timeful,
+          # jitsi-go-openid), overlays/security/cve-2026-97048.nix; drop
+          # with it.
           callPackage = pkgs.newScope {
             llm-agents = inputs'.llm-agents.packages;
+            buildGoModule = pkgs.buildGoModuleCVE202697048;
           };
 
           allPackages = lib.packagesFromDirectoryRecursive {
