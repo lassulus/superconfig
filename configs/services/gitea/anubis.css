@@ -1,0 +1,43 @@
+/* In place of Anubis's stylesheet, for all its pages. The progress bar's
+   colours come from a style element after it, hence `html`. Red is
+   krebs.svg's own. */
+html,
+body {
+  background: #000;
+  color: #e4002b;
+  font-family: monospace;
+  color-scheme: dark;
+}
+/* As wide as it gets, not as its text: the status changes every second. */
+main {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 50rem;
+  padding: 0 1rem;
+}
+a {
+  color: #e4002b;
+  text-decoration: underline;
+}
+a:hover {
+  color: #ff8c00;
+}
+/* Room for what comes later, so nothing moves: the mascot, by its
+   width and height, the status's second line, and the progress bar,
+   before the script shows it. */
+html #status {
+  min-height: 2lh;
+}
+html #image {
+  aspect-ratio: 640 / 520;
+}
+html #progress:not([style]) {
+  display: inline-block;
+  visibility: hidden;
+}
+html #progress {
+  outline-color: #e4002b;
+}
+html .bar-inner {
+  background-color: #e4002b;
+}
