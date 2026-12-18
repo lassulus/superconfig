@@ -1,7 +1,8 @@
 # ./download.nix: a folder of the listing as zip (nested folders, an empty
 # one, spaces and unicode in names; dot files and symlinks left out), the
 # link on folder pages but not the root, no way out of the download dir, and
-# plain downloads (also flaxget's /index) unchanged.
+# plain downloads unchanged; flaxget's /index rebuilt after imports into
+# movies/ and shows/ (also hardlinks, as Radarr/Sonarr import torrents).
 { pkgs }:
 pkgs.testers.runNixOSTest {
   name = "flax-zip";
@@ -23,6 +24,11 @@ pkgs.testers.runNixOSTest {
       machine.wait_for_open_port(80)
       machine.wait_for_open_port(${toString nodes.machine.lass.servicePorts.flax-zip})
 
+      # the watcher retries until both folders exist
+      machine.succeed("mkdir -p /var/download/movies /var/download/shows")
+      machine.wait_until_succeeds("pgrep -x inotifywait")
+      machine.sleep(2)  # its watches are set
+
       F = "/var/download/movies/A Film"
       machine.succeed(
           "echo secret > /root/secret",
@@ -35,7 +41,6 @@ pkgs.testers.runNixOSTest {
           f"ln -s /root/secret '{F}/escape'",
           f"ln -s /root '{F}/escape-dir'",
           "ln -s /root /var/download/link",
-          "echo ./movies/A\\ Film/film.mkv > /var/download/index",
           # the expected zip content: no dot files, no symlinks
           f"cp -r '{F}' /tmp/want",
           "rm -r /tmp/want/.hidden /tmp/want/.hidden-dir /tmp/want/escape /tmp/want/escape-dir",
@@ -97,9 +102,21 @@ pkgs.testers.runNixOSTest {
               assert code == "404", f"{path}: {code}"
 
       with subtest("plain downloads and flaxget's /index"):
+          machine.wait_until_succeeds(
+              "curl -sf http://localhost/index | grep -qx './movies/A Film/film.mkv'", timeout=120
+          )
           machine.succeed(
-              "curl -sf http://localhost/index | grep -qx './movies/A Film/film.mkv'",
               f"curl -sf -o /tmp/film.mkv 'http://localhost/movies/A%20Film/film.mkv' && cmp /tmp/film.mkv '{F}/film.mkv'",
+          )
+
+      with subtest("an import (hardlink) lands in /index"):
+          machine.succeed(
+              "mkdir -p '/var/download/shows/A Show/Season 01'",
+              f"ln '{F}/film.mkv' '/var/download/shows/A Show/Season 01/A Show - S01E01.mkv'",
+          )
+          machine.wait_until_succeeds(
+              "curl -sf http://localhost/index | grep -qx './shows/A Show/Season 01/A Show - S01E01.mkv'",
+              timeout=120,
           )
     '';
 }
