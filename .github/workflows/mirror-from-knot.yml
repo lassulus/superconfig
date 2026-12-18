@@ -1,13 +1,13 @@
 name: mirror-from-knot
 
-# superconfig lives on tangled.org (knot.lassul.us/lass.pds.lassul.us/superconfig);
-# GitHub is a read-only mirror. Every hour (and on demand) master is pulled
-# from the knot over public HTTPS and pushed here, fast-forward only: a
-# diverged GitHub master fails the run instead of being overwritten.
+# superconfig lives on git.lassul.us; the knot
+# (knot.lassul.us/lass.pds.lassul.us/superconfig) and GitHub are read-only
+# mirrors. Every hour (and on demand) master is pulled from the knot over
+# public HTTPS and pushed here, fast-forward only: a diverged GitHub master
+# fails the run instead of being overwritten.
 #
 # Pushes with UPDATE_PKGS_TOKEN (fine-grained PAT, workflows write): the
-# GITHUB_TOKEN may not push commits that touch .github/workflows, and a PAT
-# push also starts CI (build all machines, fill cache.lassul.us) on its own.
+# GITHUB_TOKEN may not push commits that touch .github/workflows.
 on:
   schedule:
     - cron: "17 * * * *"

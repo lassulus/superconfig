@@ -1,8 +1,8 @@
 # droid-nix (github:lassulus/droid-nix) configuration of the phone massulus,
 # flake output droidNixConfigurations.massulus. Not a clan machine: flake.nix
 # hides this directory from clan, which would otherwise make it a NixOS
-# machine. CI builds it on aarch64 and pushes it to cache.lassul.us
-# (.github/workflows/ci.yml). On the phone:
+# machine. nixbot builds it (checks droid-massulus) and pushes it to
+# cache.lassul.us. On the phone:
 #   droid-nix switch --flake github:lassulus/superconfig#massulus
 {
   pkgs,

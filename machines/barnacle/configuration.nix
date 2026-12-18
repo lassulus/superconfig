@@ -70,7 +70,7 @@
         "nix-command"
         "flakes"
       ];
-      # CI builds barnacle and pushes it there (.github/workflows/ci.yml),
+      # nixbot builds barnacle and pushes it there (checks darwin-barnacle),
       # the NixOS machines get the same in configs/default.nix
       extra-substituters = [ "https://cache.lassul.us" ];
       extra-trusted-public-keys = [
