@@ -5,7 +5,9 @@
     {
       # Gateway and backend of the shared browser sessions (module.nix,
       # configs/services/browser-sessions).
-      packages.browser-sessions = pkgs.buildGoModule {
+      # Go 1.27.5, overlays/security/cve-2026-97048.nix; back to
+      # pkgs.buildGoModule when that goes
+      packages.browser-sessions = pkgs.buildGoModuleCVE202697048 {
         pname = "browser-sessions";
         version = "0.1.0";
         src = lib.fileset.toSource {
