@@ -27,11 +27,10 @@
   nodePort = 50052;
   scheduler = "neoprism";
   # what the builders build for, a worker cluster each in envoy: the first is
-  # envoy's default for requests without a system; aarch64-darwin and
-  # aarch64-linux (its nix.linux-builder) come from hephaestus
+  # envoy's default for requests without a system; aarch64-darwin comes from
+  # hephaestus. No aarch64-linux: Mic92's tribuchet hub on eve has it.
   systems = [
     "x86_64-linux"
-    "aarch64-linux"
     "aarch64-darwin"
   ];
   # where the builders publish their outputs (configs/nix-cache.nix)
