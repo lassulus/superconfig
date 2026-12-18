@@ -25,8 +25,10 @@ let
     esac
   '';
 
-  # the public file clan generated before, as seen by the flake at eval time
-  repo = pkgs.writeTextDir "vars/per-machine/machine/existing/key.pub/value" "old-public";
+  # the public file clan generated before, as seen by the flake at eval time.
+  # A source path, not a derivation: reading a build output at eval time
+  # (IFD) fails on nixbot, eve's unsigned outputs can't be imported.
+  repo = ./test-repo;
 
   # generators bring their own strict mode and PATH, the CLI's sandbox
   # clears the environment
