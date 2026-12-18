@@ -116,30 +116,25 @@ A push happens only when the user runs it themselves or explicitly says
 "push" for that specific change in the current conversation. This includes
 all remotes (origin, HTTPS via gh credentials, pair) and all branches.
 
-Changes reach master through pull requests on tangled.org, not direct
-pushes. The repo lives on our knot
-(`knot.lassul.us/lass.pds.lassul.us/superconfig`); GitHub is a read-only
-mirror. When the user says "push", push the branch to your own fork on
-knot.lassul.us and open a PR with `tg` (tangled.org/aly.codes/tg):
+Changes reach master through pull requests on git.lassul.us (Gitea,
+`lass/superconfig`), not direct pushes. The knot
+(`knot.lassul.us/lass.pds.lassul.us/superconfig`) and GitHub are read-only
+mirrors: never open PRs on tangled.org or GitHub. When the user says
+"push", push the branch to your own fork on git.lassul.us and open a PR
+there:
 
 ```bash
-git fetch knot && git rebase knot/master
-git push fork HEAD:<branch>
-tg pr create -R lass.pds.lassul.us/superconfig \
-  --source-repo <your handle>/superconfig -H <branch> -B master -t "<subject>"
+git fetch gitea && git rebase gitea/master
+git push <your fork> HEAD:<branch>
+# then a PR with head <your user>:<branch>, base master (web UI or
+# POST /api/v1/repos/lass/superconfig/pulls)
 ```
 
-The user reviews and merges on tangled.org. Every hour (or on demand)
-`.github/workflows/mirror-from-knot.yml` fast-forwards GitHub master to the
-knot's master and then runs CI (`.github/workflows/ci.yml`): the checks
-(NixOS VM tests) and the NixOS machines on the build farm (`configs/nix-farm`,
-farm.lassul.us), whose builders push every output to cache.lassul.us
-(niks3), so deploys substitute the toplevels from there. Right after a push
-to a PR (configs/services/git/ci-trigger.nix, else within 15 minutes)
-`.github/workflows/tangled-prs.yml` runs the same CI on new rounds of open
-PRs (their builds reach the cache too) and comments the result on the PR;
-wait for "CI ✓" before asking for review. Never push or merge on
-GitHub: a diverged GitHub master stops the mirror.
+ci.lassul.us (nixbot, `configs/services/nixbot`) builds the flake's checks
+of every PR round and of master and reports them as commit statuses; wait
+for them to be green before asking for review. The user reviews and merges
+on git.lassul.us. Every change of master is pushed to the knot
+(`configs/services/git/knot-mirror.nix`), and GitHub mirrors the knot.
 
 ## Machine Facts and Secrets via secrets.store
 
