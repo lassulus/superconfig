@@ -252,12 +252,11 @@
         map (dir: ./tools + "/${dir}/flake-module.nix") toolDirs
       );
       flake.nixosConfigurations = clan.config.nixosConfigurations;
-      # The machine toplevels as plain derivations, for CI's machine jobs
-      # (.github/workflows/ci.yml) and tools/cve-scan.
+      # The machine toplevels as plain derivations, for tools/cve-scan.
       flake.ciToplevels = nixpkgs.lib.mapAttrs (
         _: c: c.config.system.build.toplevel
       ) clan.config.nixosConfigurations;
-      # The phone, CI builds it on aarch64 (.github/workflows/ci.yml). Its
+      # The phone, nixbot builds it (checks droid-massulus). Its
       # overlay only trims the phone's closure (*-phone packages), so it
       # stays machine-local, on top of the flake's nixpkgs instance.
       flake.droidNixConfigurations.massulus = inputs.droid-nix.lib.droidNixConfiguration {
@@ -313,12 +312,6 @@
                   a: if lib.hasPrefix "--unset " a then lib.splitString " " a else [ a ]
                 ) o.makeWrapperArgs;
               });
-          # CI pushes the builds of its GitHub runners to cache.lassul.us with
-          # it (.github/niks3-push.sh)
-          packages.niks3 = inputs.niks3.packages.${system}.niks3;
-          # CI builds the machines on the build farm with it
-          # (.github/farm-build.sh)
-          packages.nix-with-grpc = inputs.nix-grpc-store.lib.wrapNix pkgs pkgs.nixVersions.latest;
           # The input only has Linux packages: built from its package.nix,
           # without bubblewrap on darwin (deploy runs --no-sandbox there).
           packages.nixos-secrets =
@@ -387,12 +380,6 @@
               nixbot = import ./configs/services/nixbot/test.nix { inherit pkgs self; };
               initrd-unlock = import ./configs/initrd-unlock/test.nix { inherit pkgs; };
               flax-zip = import ./configs/services/flix/download-test.nix { inherit pkgs; };
-              # configs/services/git/ci-trigger.py against a fake knot
-              tangled-ci-trigger = pkgs.runCommand "tangled-ci-trigger-test" { } ''
-                ${lib.getExe pkgs.python3} ${./configs/services/git/ci-trigger-test.py} \
-                  ${./configs/services/git/ci-trigger.py}
-                touch $out
-              '';
               # VM tests of modules/secrets
               secrets-pass = import ./modules/secrets/test.nix { inherit self pkgs; };
               secrets-rollout = import ./modules/secrets/rollout-test.nix { inherit self pkgs; };
