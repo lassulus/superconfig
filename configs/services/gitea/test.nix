@@ -4,7 +4,8 @@
 # first start with the env file and updated on later ones, the login page
 # going straight to id.lassul.us, accounts created and found by `sub` only,
 # no local sign up or password login, and git over the built-in SSH server
-# (from another machine, through the firewall) and HTTPS.
+# (from another machine, through the firewall) and HTTPS, robots.txt and
+# Anubis in front of the web pages but not of git and the API.
 { pkgs }:
 let
   envFile = "/var/lib/zitadel-apps/gitea-web.env";
@@ -252,6 +253,29 @@ pkgs.testers.runNixOSTest {
           assert out.split() == ["two", "one"], out
           # stored on the data dir
           machine.succeed("test -d /var/lib/gitea/repositories/lass/test.git")
+
+      with subtest("crawlers: robots.txt, Anubis in front of the web pages, git and the API direct"):
+          browser = "-A 'Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0'"
+          machine.succeed(f"curl -fsS {browser} https://git.lassul.us/robots.txt | grep -x 'Disallow: /\\*/\\*/blame/'")
+          page = machine.succeed(f"curl -fsS {browser} https://git.lassul.us/lass/test")
+          assert "anubis_challenge" in page and "Access Denied" not in page, page
+          # the krebs look
+          assert "<title>hello! robot?" in page and "https://github.com/krebs" in page, page
+          machine.succeed("curl -fsS https://git.lassul.us/.within.website/x/xess/xess.min.css | cmp - ${./anubis.css}")
+          out = machine.succeed(
+              "curl -fsS -o /dev/null -w '%{content_type}' "
+              "https://git.lassul.us/.within.website/x/cmd/anubis/static/img/happy.webp"
+          )
+          assert out == "image/svg+xml", out
+          page = machine.succeed("curl -sS -A 'Mozilla/5.0 (compatible; GPTBot/1.2; +https://openai.com/gptbot)' https://git.lassul.us/lass/test")
+          assert "Access Denied" in page, page
+          # non-browser clients pass, and Gitea logs their address, not Anubis'
+          client.succeed("curl -fsS https://git.lassul.us/lass/test | grep 'data-repo-link=\"/lass/test\"'")
+          machine.succeed("journalctl -u gitea | grep 'completed GET /lass/test for ${nodes.client.networking.primaryIPAddress}:'")
+          # the API and git over HTTPS skip the challenge, whatever the user agent
+          machine.succeed(f"curl -fsS {browser} https://git.lassul.us/api/healthz")
+          client.succeed(f"git -c http.userAgent={browser.split(maxsplit=1)[1]} clone https://git.lassul.us/lass/test.git /tmp/clone")
+          assert client.succeed("git -C /tmp/clone log --format=%s").split() == ["two", "one"]
 
       with subtest("backup: the data dir and a database dump"):
           assert ${builtins.toJSON (builtins.toJSON backup.folders)} == '["/var/lib/gitea"]'

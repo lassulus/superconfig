@@ -18,6 +18,8 @@ let
   envFile = config.lass.zitadel.projects.gitea.apps.web.envFile.path;
 in
 {
+  imports = [ ./anubis.nix ];
+
   lass.ports = {
     "3010" = "gitea";
     "2223" = "gitea-ssh";
@@ -106,14 +108,32 @@ in
 
   networking.firewall.allowedTCPPorts = [ sshPort ];
 
+  # Crawlers walked every commit's src/blame/raw pages (~290k requests a
+  # day). robots.txt keeps the polite ones off the expensive pages; web
+  # pages go through Anubis (./anubis.nix; default rules: known AI crawlers
+  # are turned away, browsers solve a proof-of-work once, search engines and
+  # non-browser clients pass). git over HTTPS and the API bypass it.
+
   services.nginx.virtualHosts.${domain} = {
     enableACME = true;
     forceSSL = true;
-    locations."/" = {
-      proxyPass = "http://127.0.0.1:${toString httpPort}";
-      recommendedProxySettings = true;
-      # pushes over HTTPS
-      extraConfig = "client_max_body_size 1G;";
+    locations = {
+      "/" = {
+        proxyPass = "http://unix:${config.services.anubis.instances.gitea.settings.BIND}";
+        recommendedProxySettings = true;
+        extraConfig = "client_max_body_size 1G;";
+      };
+      "~ ^/[^/]+/[^/]+/(info/refs|git-upload-pack|git-receive-pack|info/lfs/)" = {
+        proxyPass = "http://127.0.0.1:${toString httpPort}";
+        recommendedProxySettings = true;
+        # pushes over HTTPS
+        extraConfig = "client_max_body_size 1G;";
+      };
+      "/api/" = {
+        proxyPass = "http://127.0.0.1:${toString httpPort}";
+        recommendedProxySettings = true;
+      };
+      "= /robots.txt".alias = ./robots.txt;
     };
   };
 

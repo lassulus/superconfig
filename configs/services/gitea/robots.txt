@@ -1,0 +1,17 @@
+# The current tree, issues and PRs are fine to crawl; per-commit pages,
+# history, blame and archives are endless and expensive.
+User-agent: *
+Disallow: /*/*/blame/
+Disallow: /*/*/commit/
+Disallow: /*/*/commits/
+Disallow: /*/*/compare/
+Disallow: /*/*/graph
+Disallow: /*/*/activity/
+Disallow: /*/*/archive/
+Disallow: /*/*/rss/
+Disallow: /*/*/atom/
+Disallow: /*/*/src/commit/
+Disallow: /*/*/raw/commit/
+Disallow: /*/*/media/commit/
+Disallow: /*/*/_
+Disallow: /user/
