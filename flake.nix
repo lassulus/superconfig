@@ -360,20 +360,18 @@
           legacyPackages.llm =
             inputs.llm-agents.packages.${system}
             // lib.optionalAttrs (self.packages.${system} ? orca) { inherit (self.packages.${system}) orca; };
-          # Check Darwin configurations can be evaluated (without building).
-          # CI builds the NixOS machines (ciToplevels) and barnacle
-          # (.github/workflows/ci.yml).
+          # The machines of this system, so CI (nixbot) builds them and
+          # deploys substitute them from cache.lassul.us.
           checks =
-            lib.mapAttrs' (
-              name: config:
-              lib.nameValuePair "darwin-${name}" (
-                pkgs.runCommand "eval-darwin-${name}" { } ''
-                  # Force evaluation of the system path without building
-                  echo "Evaluating ${name}: ${builtins.unsafeDiscardStringContext config.system.drvPath}"
-                  touch $out
-                ''
-              )
-            ) (lib.filterAttrs (_: config: config.pkgs.system == system) self.darwinConfigurations)
+            lib.mapAttrs' (name: c: lib.nameValuePair "machine-${name}" c.config.system.build.toplevel) (
+              lib.filterAttrs (_: c: c.pkgs.stdenv.hostPlatform.system == system) self.nixosConfigurations
+            )
+            // lib.mapAttrs' (name: c: lib.nameValuePair "darwin-${name}" c.system) (
+              lib.filterAttrs (_: c: c.pkgs.stdenv.hostPlatform.system == system) self.darwinConfigurations
+            )
+            // lib.mapAttrs' (name: c: lib.nameValuePair "droid-${name}" c.activationPackage) (
+              lib.filterAttrs (_: c: c.pkgs.stdenv.hostPlatform.system == system) self.droidNixConfigurations
+            )
             # NixOS tests of shared configs
             // lib.optionalAttrs pkgs.stdenv.hostPlatform.isx86_64 {
               nginx = import ./configs/nginx-test.nix { inherit pkgs; };
