@@ -2,7 +2,8 @@
 # flax.lassul.us (proxy.nix on neoprism). Every folder page links
 # <folder>/?zip (a relative "?zip" link points at the page's own folder):
 # flax-zip (./flax-zip.py) answers it with the file list, from which mod_zip
-# streams the folder as an uncompressed zip. Tested in ./download-test.nix.
+# streams the folder as an uncompressed zip. /index is the file list
+# flaxget fetches. Tested in ./download-test.nix.
 {
   config,
   lib,
@@ -83,6 +84,60 @@ in
       ];
       IPAddressDeny = "any";
       IPAddressAllow = "localhost";
+    };
+  };
+
+  # the file list flaxget fetches (/index): hourly, and after each import
+  # into movies/ or shows/ (flix-index-watch)
+  systemd.services.flix-index = {
+    wantedBy = [ "multi-user.target" ];
+    path = [
+      pkgs.coreutils
+      pkgs.findutils
+    ];
+    startAt = "hourly";
+    serviceConfig = {
+      Type = "oneshot";
+      ExecStart = pkgs.writers.writeDash "flix-index" ''
+        set -efu
+        index(){
+          # /var/download churns constantly (download temp files appearing and
+          # vanishing), so find can exit non-zero when an entry disappears
+          # mid-scan. Ignore that — the entries we did enumerate are still valid
+          # — but only replace the live index if we actually produced one.
+          find . -type f > "$DIR"/index.tmp || :
+          if [ -s "$DIR"/index.tmp ]; then
+            mv "$DIR"/index.tmp "$DIR"/index
+          fi
+        }
+
+        DIR=${dir}
+        cd "$DIR"
+        index
+      '';
+    };
+  };
+
+  systemd.services.flix-index-watch = {
+    description = "Rebuild ${dir}/index after imports into movies/ and shows/";
+    wantedBy = [ "multi-user.target" ];
+    path = [
+      pkgs.inotify-tools
+      config.systemd.package
+    ];
+    # waits for the first change, gives the rest of the import (subtitles,
+    # renames) 30 s, then rebuilds; a missing folder ends the loop and
+    # systemd retries
+    script = ''
+      while inotifywait -qq -r -e create,close_write,moved_to,moved_from,delete \
+          ${dir}/movies ${dir}/shows; do
+        sleep 30
+        systemctl start flix-index.service
+      done
+    '';
+    serviceConfig = {
+      Restart = "always";
+      RestartSec = 10;
     };
   };
 }
