@@ -76,7 +76,7 @@ let
     '';
 
     outputHashMode = "flat";
-    outputHash = "sha256-VBnaCJVk0pXbdb+0P8OFEHznFN8AgSKrP/1Lt0LJk7w=";
+    outputHash = "sha256-QzltOAD8mU7J1uh1S6DNUFP2ZliCao1Qm+rWe660NQg=";
   };
 
   generateProtobufCode =

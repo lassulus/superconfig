@@ -108,8 +108,9 @@ in
     (lib.mkIf (builtins.pathExists cert) (
       if nixos then
         {
-          # atlas (16 threads, 30 GiB): 2 builds of at most 8 GiB next to
-          # games and the farm; the worker runs at most one build per agent
+          # atlas (16 threads, 30 GiB): 1 build of at most 16 GiB next to
+          # games and the farm (8 GiB killed noctalia's C++ compile); the
+          # worker runs at most one build per agent
           services.flakelets = {
             enable = true;
             services.tribuchet-worker = {
@@ -118,9 +119,9 @@ in
               autoUpdate.enable = true;
               settings = {
                 keyFile = key;
-                agents = 2;
+                agents = 1;
                 worker = worker // {
-                  build-memory-max-bytes = 8 * 1024 * 1024 * 1024;
+                  build-memory-max-bytes = 16 * 1024 * 1024 * 1024;
                 };
               };
             };
