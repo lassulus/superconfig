@@ -49,7 +49,11 @@ in
     enable = true;
     inherit domain;
     nginx.enableACME = true;
-    admins = [ "gitea:lass" ];
+    # slopulus (Hermes) restarts builds that failed for transient reasons
+    admins = [
+      "gitea:lass"
+      "gitea:slopulus"
+    ];
     gitea = {
       enable = true;
       instanceUrl = "https://git.lassul.us";
