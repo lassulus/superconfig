@@ -1,0 +1,59 @@
+diff --git a/gateway/config.py b/gateway/config.py
+index 918107d7..b6814d69 100644
+--- a/gateway/config.py
++++ b/gateway/config.py
+@@ -460,7 +460,14 @@ class HomeChannel:
+ 
+ def persist_home_channel(home: HomeChannel, *, enabled_if_new: bool = False) -> None:
+     """Persist a logical home without falsely enabling a Relay-fronted adapter."""
+-    from hermes_cli.config import load_config, save_config
++    from hermes_cli.config import get_config_path, is_managed, load_config, save_config
++    if is_managed():
++        # save_config refuses on a package-managed install, so /sethome only lasted until the
++        # next restart. The home channel is runtime state the package manager does not own (the
++        # NixOS activation deep-merges only its own keys into config.yaml): write just that key.
++        from hermes_cli.config_backend import write_config_key
++        write_config_key(get_config_path(), f"platforms.{home.platform.value}.home_channel", home.to_dict())
++        return
+     config = load_config()
+     platform_config = _dict_slot(_dict_slot(config, "platforms"), home.platform.value)
+     if enabled_if_new:
+diff --git a/tests/gateway/test_home_channel_managed.py b/tests/gateway/test_home_channel_managed.py
+new file mode 100644
+index 00000000..dff1ab3d
+--- /dev/null
++++ b/tests/gateway/test_home_channel_managed.py
+@@ -0,0 +1,33 @@
++"""/sethome on a package-managed install (NixOS) must survive a restart."""
++
++import pytest
++
++
++@pytest.fixture()
++def home(tmp_path, monkeypatch):
++    home = tmp_path / ".hermes"
++    home.mkdir()
++    (home / ".env").touch()
++    monkeypatch.setenv("HERMES_HOME", str(home))
++    monkeypatch.delenv("HERMES_MANAGED", raising=False)
++    monkeypatch.delenv("MATRIX_HOME_ROOM", raising=False)
++    return home
++
++
++def test_home_channel_persists_on_managed_install(home):
++    from gateway.config import HomeChannel, Platform, load_gateway_config, persist_home_channel
++    from hermes_cli.config import ensure_hermes_home, is_managed
++
++    ensure_hermes_home()  # a managed home's directories come from the activation
++    (home / "config.yaml").write_text(
++        "platforms:\n  matrix:\n    group_allowed_chats:\n    - '!room:example.org'\n", encoding="utf-8")
++    (home / ".managed").write_text("nixos", encoding="utf-8")
++    assert is_managed()
++
++    persist_home_channel(HomeChannel(platform=Platform.MATRIX, chat_id="!home:example.org", name="Home"))
++
++    from hermes_cli.config import read_user_config_raw
++    matrix = read_user_config_raw()["platforms"]["matrix"]
++    assert matrix["home_channel"]["chat_id"] == "!home:example.org"
++    assert matrix["group_allowed_chats"] == ["!room:example.org"]
++    assert load_gateway_config().get_home_channel(Platform.MATRIX).chat_id == "!home:example.org"
