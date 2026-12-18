@@ -34,8 +34,9 @@ let
     flakeIgnore = [ "E501" ];
   } ./clan-upload.py;
 
-  # the clan directory, no public files
-  repo = pkgs.runCommand "repo" { } "mkdir -p $out/vars";
+  # the clan directory, no public files; a source path, not a derivation
+  # (no IFD, see test.nix)
+  repo = ./rollout-test-repo;
 
   script =
     text:
