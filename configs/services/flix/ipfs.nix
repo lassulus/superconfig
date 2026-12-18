@@ -212,6 +212,11 @@ in
 
   services.kubo = {
     enable = true;
+    # The media stays on tank (/var/download, added with --nocopy); on zroot
+    # kubo keeps only the filestore index (~9 GB) and a cache of blocks it
+    # fetched or served. GC drops unpinned blocks once the repo passes 90%
+    # of StorageMax; pinned blocks stay.
+    enableGC = true;
     settings = {
       # kubo 0.40 deprecated Reprovider in favor of Provide; the nixpkgs
       # module still injects a default Reprovider block, so null it out
@@ -228,7 +233,7 @@ in
           "/ip6/::/tcp/${toString config.lass.servicePorts.kubo-gateway}"
         ];
       };
-      Datastore.StorageMax = "100GB";
+      Datastore.StorageMax = "20GB";
       # limit bandwidth: 5MB/s out, 5MB/s in
       Swarm.ConnMgr = {
         LowWater = 100;
