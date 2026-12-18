@@ -39,6 +39,7 @@ let
                     )
                     (hermesPatch ./hermes-voice-call-tasks.patch "wheel" "^b/(agent|gateway|hermes_cli|tui_gateway)/")
                     (hermesPatch ./hermes-matrix-mention-on-prompts.patch "wheel" "^b/(gateway|plugins)/")
+                    (hermesPatch ./hermes-sethome-managed.patch "wheel" "^b/gateway/")
                   ];
                 });
               }
@@ -121,6 +122,11 @@ let
   # push mentions from the bot still gets pinged for decisions; the clarify
   # card is marked as a decision prompt like its text fallback already was
   # (hermes-matrix-mention-on-prompts.patch, local).
+  # /sethome on a NixOS-managed instance replied "home set" but save_config
+  # refuses in managed mode, so the home channel was gone after the next
+  # restart; it now writes just platforms.<p>.home_channel into config.yaml,
+  # which the activation's deep merge keeps (hermes-sethome-managed.patch,
+  # local).
   package =
     self.inputs.hermes-agent.packages.${pkgs.stdenv.hostPlatform.system}.default.override
       (old: {
