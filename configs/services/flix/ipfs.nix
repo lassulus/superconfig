@@ -336,6 +336,8 @@ in
     description = "Reconcile pins / cid-map against the filesystem";
     after = [ "ipfs.service" ];
     requires = [ "ipfs.service" ];
+    # A switch would wait for a restarted oneshot run (up to ~45 min); the timer picks up the new script.
+    restartIfChanged = false;
     serviceConfig = {
       Type = "oneshot";
       Environment = [ "IPFS_PATH=/var/lib/ipfs" ];
