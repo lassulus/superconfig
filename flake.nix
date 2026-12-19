@@ -42,7 +42,6 @@
     # from pkgs/tincr, which pins the same upstream branch.
     tincr.url = "github:Mic92/tincr";
     tincr.inputs.nixpkgs.follows = "nixpkgs";
-    tincr.inputs.treefmt-nix.follows = "treefmt-nix";
 
     disko.url = "github:nix-community/disko";
     # disko.url = "path:/home/lass/src/disko/";
@@ -85,7 +84,6 @@
     # `nix flake update niks3` follows upstream.
     niks3.url = "github:lassulus/niks3";
     niks3.inputs.nixpkgs.follows = "nixpkgs";
-    niks3.inputs.treefmt-nix.follows = "treefmt-nix";
 
     # Build farm (configs/nix-farm): nix-grpc-daemon, its envoy balancer and
     # the grpc:// store plugin. Not in nixpkgs. Its NixOS modules build the
