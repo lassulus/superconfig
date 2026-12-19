@@ -48,7 +48,7 @@
   ];
 
   # for usb internet
-  hardware.usbWwan.enable = true;
+  hardware.usb-modeswitch.enable = true;
 
   swapDevices = [
     {
