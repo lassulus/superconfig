@@ -141,6 +141,8 @@
     ../../configs/services/gitea
     # CI for Gitea (ci.lassul.us)
     ../../configs/services/nixbot
+    # merge queue for Gitea, its CI is nixbot
+    ../../configs/services/gitea-mq
 
     # radicle public seed (radicle.lassul.us)
     ../../configs/radicle.lassul.us.nix

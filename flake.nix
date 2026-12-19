@@ -100,6 +100,10 @@
     nixbot.url = "github:Mic92/nixbot";
     nixbot.inputs.nixpkgs.follows = "nixpkgs";
 
+    # merge queue for git.lassul.us (configs/services/gitea-mq)
+    gitea-mq.url = "github:Mic92/gitea-mq";
+    gitea-mq.inputs.nixpkgs.follows = "nixpkgs";
+
     # tribuchet workers for Mic92's build hub on eve
     # (configs/nix-farm/tribuchet-worker.nix): NixOS runs them as flakelets,
     # updated on the machine; tribuchet's own module is for nix-darwin, whose
@@ -376,6 +380,7 @@
               };
               gitea = import ./configs/services/gitea/test.nix { inherit pkgs; };
               nixbot = import ./configs/services/nixbot/test.nix { inherit pkgs self; };
+              gitea-mq = import ./configs/services/gitea-mq/test.nix { inherit pkgs self; };
               initrd-unlock = import ./configs/initrd-unlock/test.nix { inherit pkgs; };
               flax-zip = import ./configs/services/flix/download-test.nix { inherit pkgs; };
               # VM tests of modules/secrets

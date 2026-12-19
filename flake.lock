@@ -317,6 +317,26 @@
         "type": "github"
       }
     },
+    "gitea-mq": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796928095,
+        "narHash": "sha256-43sFTJx+E9ntOQwBFhju3CZfC0hDJxZvcIRnxEXjCBw=",
+        "owner": "Mic92",
+        "repo": "gitea-mq",
+        "rev": "7b4417b89cd3671ec165aee60e8c2c6dd5d91cb8",
+        "type": "github"
+      },
+      "original": {
+        "owner": "Mic92",
+        "repo": "gitea-mq",
+        "type": "github"
+      }
+    },
     "hermes-agent": {
       "inputs": {
         "flake-parts": "flake-parts_2",
@@ -759,6 +779,7 @@
         "disko": "disko",
         "droid-nix": "droid-nix",
         "flakelet": "flakelet",
+        "gitea-mq": "gitea-mq",
         "hermes-agent": "hermes-agent",
         "kartei": "kartei",
         "llm-agents": "llm-agents",
