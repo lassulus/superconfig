@@ -109,7 +109,7 @@
   ];
   users.groups.i2c = { };
   programs.wireshark.enable = true;
-  programs.wireshark.package = pkgs.wireshark-qt;
+  programs.wireshark.package = pkgs.wireshark;
 
   services.udev.packages = [ pkgs.libmtp.out ];
 
