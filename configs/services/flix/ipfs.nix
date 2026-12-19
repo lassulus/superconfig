@@ -40,6 +40,15 @@ let
         return 0
       }
       log "Pinned $path -> $cid"
+      # a rewritten file (e.g. subtitles) gets a new CID: unpin the old one,
+      # or its pin outlives the data and aborts every GC run
+      old=$(${pkgs.gawk}/bin/awk -v p="$path" 'substr($0, index($0, " ") + 1) == p {print $1; exit}' "$CID_MAP")
+      # (unless another file has the same content)
+      if [ -n "$old" ] && [ "$old" != "$cid" ] &&
+        [ "$(${pkgs.gnugrep}/bin/grep -c "^$old " "$CID_MAP")" -eq 1 ]; then
+        log "Unpinning old $old ($path)"
+        $IPFS pin rm "$old" >/dev/null 2>&1 || true
+      fi
       ${pkgs.gnused}/bin/sed -i "\|^[^ ]* $path$|d" "$CID_MAP"
       echo "$cid $path" >> "$CID_MAP"
     }
@@ -158,6 +167,20 @@ let
       echo "reconciled: removed $removed stale entries"
     else
       ${pkgs.coreutils}/bin/rm -f "$tmp"
+    fi
+
+    # Orphans: the watcher is the sole pinner and records every pin in
+    # cid-map, so a recursive pin missing from it is left over (e.g. the old
+    # CID of a rewritten file). Its blocks are gone, and kubo's GC aborts on
+    # the first missing block. Pins are listed before cid-map is read, so a
+    # pin the watcher adds meanwhile is in the map by then.
+    pins=$(${pkgs.coreutils}/bin/mktemp)
+    $IPFS pin ls --type=recursive -q | ${pkgs.coreutils}/bin/sort -u > "$pins"
+    orphans=$(${pkgs.gawk}/bin/awk 'NR == FNR {m[$1]; next} !($1 in m)' "$CID_MAP" "$pins")
+    ${pkgs.coreutils}/bin/rm -f "$pins"
+    if [ -n "$orphans" ]; then
+      echo "$orphans" | ${pkgs.findutils}/bin/xargs -n 200 $IPFS pin rm >/dev/null 2>&1 || true
+      echo "reconciled: unpinned $(echo "$orphans" | ${pkgs.coreutils}/bin/wc -l) orphan pins"
     fi
 
     # Forward: pin on-disk files missing from cid-map. Only files older than
