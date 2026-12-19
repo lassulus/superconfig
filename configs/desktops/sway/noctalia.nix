@@ -24,7 +24,7 @@ in
       type = lib.types.package;
       readOnly = true;
       default =
-        (self.packages.${pkgs.system}.noctalia.passthru.configuration.apply {
+        (self.packages.${pkgs.stdenv.hostPlatform.system}.noctalia.passthru.configuration.apply {
           inherit (cfg) settings;
         }).wrapper;
       description = "noctalia wrapped with the settings above.";
@@ -85,7 +85,7 @@ in
       noctalia
       # ryzenadj and power-profile for power profile control
       pkgs.ryzenadj
-      self.packages.${pkgs.system}.power-profile
+      self.packages.${pkgs.stdenv.hostPlatform.system}.power-profile
     ];
 
     # Idle inhibit service - toggled by bar button

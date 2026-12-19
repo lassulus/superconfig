@@ -83,7 +83,7 @@
   environment.systemPackages = [
     pkgs.android-tools
     pkgs.gh
-    self.packages.${pkgs.system}.bank
+    self.packages.${pkgs.stdenv.hostPlatform.system}.bank
     pkgs.ddcutil
     pkgs.rbw
   ];

@@ -46,7 +46,9 @@
             style = "compact"
           ''};
           export ATUIN_NOBIND="true" # disable all keybdinings of atuin
-          eval "$(${self.packages.${pkgs.system}.atuin}/bin/atuin init zsh)" # TODO make this optional?
+          eval "$(${
+            self.packages.${pkgs.stdenv.hostPlatform.system}.atuin
+          }/bin/atuin init zsh)" # TODO make this optional?
           bindkey '^r' _atuin_search_widget # bind ctrl+r to atuin
           # use zsh only session history
           fc -p
@@ -195,7 +197,7 @@
         alias -- nloc='nix-locate --top-level --whole-name'
         # a child process cannot change this shell's env, so eval its export line
         alias -- ssh-agent-pick='eval "$(${
-          self.packages.${pkgs.system}.ssh-agent-pick
+          self.packages.${pkgs.stdenv.hostPlatform.system}.ssh-agent-pick
         }/bin/ssh-agent-pick)"'
 
         # Setup prompt.
@@ -292,12 +294,12 @@
 
           # Generate a readable session name using name-generator
           session_name=$(${
-            self.packages.${pkgs.system}.name-generator
+            self.packages.${pkgs.stdenv.hostPlatform.system}.name-generator
           }/bin/name-generator 2>/dev/null || echo "session-$$")
           # Prefix with workspace name in graphical sessions
           if [[ -n "$WAYLAND_DISPLAY" ]]; then
             _ws_name=$(${
-              self.packages.${pkgs.system}.workspace-manager
+              self.packages.${pkgs.stdenv.hostPlatform.system}.workspace-manager
             }/bin/workspace-manager workspace 2>/dev/null)
             [[ -n "$_ws_name" ]] && session_name="''${_ws_name}-''${session_name}"
           fi
@@ -324,7 +326,9 @@
         # Only for shells that start in $HOME: a pane spawned with an explicit
         # directory (tmux split in cwd) must keep it.
         if [[ "$PWD" == "$HOME" ]]; then
-          _ws_dir=$(${self.packages.${pkgs.system}.workspace-manager}/bin/workspace-manager dir 2>/dev/null)
+          _ws_dir=$(${
+            self.packages.${pkgs.stdenv.hostPlatform.system}.workspace-manager
+          }/bin/workspace-manager dir 2>/dev/null)
           [[ -n "$_ws_dir" && -d "$_ws_dir" ]] && cd "$_ws_dir"
         fi
 
@@ -347,9 +351,9 @@
             tmux
             fzf
             direnv
-            self.packages.${pkgs.system}.atuin
+            self.packages.${pkgs.stdenv.hostPlatform.system}.atuin
             nix-index
-            self.packages.${pkgs.system}.name-generator
+            self.packages.${pkgs.stdenv.hostPlatform.system}.name-generator
           ];
           env = {
             ZDOTDIR = pkgs.writeTextDir "/.zshrc" zshrc;

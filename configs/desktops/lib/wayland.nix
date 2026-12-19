@@ -17,7 +17,7 @@
     {
       users.users.mainUser.packages = [
         pkgs.sshuttle
-        self.packages.${pkgs.system}.mpv
+        self.packages.${pkgs.stdenv.hostPlatform.system}.mpv
       ];
       security.sudo.extraConfig = ''
         lass ALL= (root) NOPASSWD:SETENV: ${pkgs.sshuttle}/bin/.sshuttle-wrapped
@@ -113,7 +113,7 @@
     # polkit agent
     polkit_gnome
 
-    self.packages.${pkgs.system}.menu
+    self.packages.${pkgs.stdenv.hostPlatform.system}.menu
 
     # gtk3 themes
     gsettings-desktop-schemas

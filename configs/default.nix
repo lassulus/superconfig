@@ -210,9 +210,9 @@ in
   '';
 
   environment.systemPackages = with pkgs; [
-    self.packages.${pkgs.system}.nvim
-    self.packages.${pkgs.system}.tmux
-    self.packages.${pkgs.system}.s
+    self.packages.${pkgs.stdenv.hostPlatform.system}.nvim
+    self.packages.${pkgs.stdenv.hostPlatform.system}.tmux
+    self.packages.${pkgs.stdenv.hostPlatform.system}.s
 
     git
     git-absorb
@@ -235,7 +235,7 @@ in
     iftop
     tcpdump
     mosh
-    self.packages.${pkgs.system}.sshify
+    self.packages.${pkgs.stdenv.hostPlatform.system}.sshify
 
     #stuff for dl
     aria2

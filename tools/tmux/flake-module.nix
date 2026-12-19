@@ -28,7 +28,7 @@
         done
         # Create a new session
         session_name=$(${
-          self.packages.${pkgs.system}.name-generator
+          self.packages.${pkgs.stdenv.hostPlatform.system}.name-generator
         }/bin/name-generator 2>/dev/null || echo "session-$$")
         tmux new-session -d -s "$session_name"
         tmux switch-client -t "$session_name"

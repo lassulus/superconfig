@@ -83,7 +83,7 @@ in
     # extraPackages lands in both the systemd service PATH and the hermes
     # user's profile. Auth is separate (run `claude` once as the hermes user).
     extraPackages = [
-      self.legacyPackages.${pkgs.system}.llm.claude-code
+      self.legacyPackages.${pkgs.stdenv.hostPlatform.system}.llm.claude-code
       # CalDAV (calendar skill) is plain HTTP; curl is not otherwise on
       # the gateway PATH.
       pkgs.curl

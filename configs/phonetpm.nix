@@ -4,7 +4,7 @@
   ...
 }:
 let
-  phonetpm = self.packages.${pkgs.system}.phonetpm;
+  phonetpm = self.packages.${pkgs.stdenv.hostPlatform.system}.phonetpm;
 in
 {
   # Phone-backed ssh-agent / age plugin (https://github.com/Lassulus/phonetpm).

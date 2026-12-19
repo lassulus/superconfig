@@ -8,7 +8,7 @@
 let
   domain = "when.lassul.us";
   port = 3002;
-  timeful = self.packages.${pkgs.system}.timeful;
+  timeful = self.packages.${pkgs.stdenv.hostPlatform.system}.timeful;
 in
 {
   lass.ports = {

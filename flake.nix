@@ -339,8 +339,8 @@
               };
           devShells.default = pkgs.mkShellNoCC {
             packages = [
-              self.packages.${pkgs.system}.pass
-              self.packages.${pkgs.system}.secrets-prompts
+              self.packages.${pkgs.stdenv.hostPlatform.system}.pass
+              self.packages.${pkgs.stdenv.hostPlatform.system}.secrets-prompts
               (self.legacyPackages.${system}.bin_shim {
                 name = "clan";
                 pkg_name = "clan-cli";

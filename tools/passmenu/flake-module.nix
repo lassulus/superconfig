@@ -9,8 +9,8 @@
           runtimeInputs =
             with pkgs;
             [
-              self.packages.${pkgs.system}.menu
-              self.packages.${pkgs.system}.pass
+              self.packages.${pkgs.stdenv.hostPlatform.system}.menu
+              self.packages.${pkgs.stdenv.hostPlatform.system}.pass
             ]
             ++ pkgs.lib.optionals pkgs.stdenv.isLinux [
               wtype

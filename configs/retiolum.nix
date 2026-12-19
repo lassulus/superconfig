@@ -7,7 +7,7 @@
 }:
 
 let
-  tincr = self.packages.${pkgs.system}.tincr;
+  tincr = self.packages.${pkgs.stdenv.hostPlatform.system}.tincr;
   tincrPkg = pkgs.runCommand "tincr-sbin-${tincr.version}" { version = tincr.version; } ''
     mkdir -p $out
     cp -r ${tincr}/* $out/

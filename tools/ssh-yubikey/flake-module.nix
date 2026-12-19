@@ -17,7 +17,7 @@
             age-plugin-fido2-hmac
             yubikey-manager
             libfido2
-            self.packages.${pkgs.system}.age-detect
+            self.packages.${pkgs.stdenv.hostPlatform.system}.age-detect
           ];
           wrapper =
             { envString, ... }:

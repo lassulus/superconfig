@@ -64,7 +64,7 @@
         };
 
         extraPackages = [
-          self.packages.${pkgs.system}.kagi-search
+          self.packages.${pkgs.stdenv.hostPlatform.system}.kagi-search
           pkgs.curl
         ];
 
@@ -78,12 +78,12 @@
 
           # Add hedgedoc skill
           ln -s ${
-            self.legacyPackages.${pkgs.system}.skills.hedgedoc
+            self.legacyPackages.${pkgs.stdenv.hostPlatform.system}.skills.hedgedoc
           }/share/hedgedoc $out/lib/node_modules/shitty-extensions/skills/hedgedoc
 
           # Add reverse-engineering skill
           ln -s ${
-            self.legacyPackages.${pkgs.system}.skills.reverse-engineering
+            self.legacyPackages.${pkgs.stdenv.hostPlatform.system}.skills.reverse-engineering
           }/share/reverse-engineering $out/lib/node_modules/shitty-extensions/skills/reverse-engineering
 
           # Patch permission extension to use pw-play for peon sounds on Linux
@@ -102,7 +102,7 @@
             if pkgs.stdenv.isDarwin then
               "${pkgs.pinentry_mac}/${pkgs.pinentry_mac.binaryPath}"
             else
-              "${self.packages.${pkgs.system}.pinentry-rofi}/bin/pinentry-rofi";
+              "${self.packages.${pkgs.stdenv.hostPlatform.system}.pinentry-rofi}/bin/pinentry-rofi";
         in
         pkgs.writeShellApplication {
           name = "pi";

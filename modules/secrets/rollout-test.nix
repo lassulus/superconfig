@@ -13,7 +13,7 @@
 # neededFor = "users") and an activation secret.
 { self, pkgs }:
 let
-  inherit (self.packages.${pkgs.system}.nixos-secrets) jsonify;
+  inherit (self.packages.${pkgs.stdenv.hostPlatform.system}.nixos-secrets) jsonify;
 
   # passage stand-in: entry <name> is the plain file $PASSAGE_DIR/<name>.age
   fakePass = pkgs.writeShellScriptBin "pass" ''
@@ -109,7 +109,7 @@ let
       environment.etc."early-path".text = store.early.files.key.path;
 
       environment.etc."secrets.json".text = builtins.toJSON json;
-      environment.systemPackages = [ self.packages.${pkgs.system}.nixos-secrets ];
+      environment.systemPackages = [ self.packages.${pkgs.stdenv.hostPlatform.system}.nixos-secrets ];
       # the CLI realises the scripts' .drv files, the VM cannot build them;
       # the assertion keeps the wrapper in sync with jsonify.nix's
       system.extraDependencies =

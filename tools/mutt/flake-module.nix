@@ -231,7 +231,7 @@
             macro index \Cr \
             "<enter-command>unset wait_key<enter> \
             <sync-mailbox> \
-            <shell-escape>${self.packages.${pkgs.system}.muchsync}/bin/muchsync -vv<enter> \
+            <shell-escape>${self.packages.${pkgs.stdenv.hostPlatform.system}.muchsync}/bin/muchsync -vv<enter> \
             <sync-mailbox>
 
             #killed

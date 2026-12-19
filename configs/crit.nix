@@ -28,7 +28,7 @@ let
   routesDir = "/var/lib/crit-routes";
   mapDir = "/run/crit-routes";
   socket = "/run/crit-routes.sock";
-  crit-unwrapped = self.inputs.llm-agents.packages.${pkgs.system}.crit;
+  crit-unwrapped = self.inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}.crit;
 
   # crit binds 127.0.0.1 on a random port by default. Bind all interfaces on a
   # free port from the firewalled range instead and advertise the public URL.

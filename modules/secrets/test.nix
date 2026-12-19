@@ -7,7 +7,7 @@
 # Prompts are answered with secrets-prompts for the answer backend.
 { self, pkgs }:
 let
-  inherit (self.packages.${pkgs.system}.nixos-secrets) jsonify;
+  inherit (self.packages.${pkgs.stdenv.hostPlatform.system}.nixos-secrets) jsonify;
 
   # passage stand-in: entry <name> is the plain file $PASSAGE_DIR/<name>.age
   fakePass = pkgs.writeShellScriptBin "pass" ''
@@ -196,8 +196,8 @@ pkgs.testers.runNixOSTest {
       environment.etc."key.pub".text = config.secrets.store.existing.files."key.pub".value;
 
       environment.systemPackages = [
-        self.packages.${pkgs.system}.nixos-secrets
-        self.packages.${pkgs.system}.secrets-prompts
+        self.packages.${pkgs.stdenv.hostPlatform.system}.nixos-secrets
+        self.packages.${pkgs.stdenv.hostPlatform.system}.secrets-prompts
         fakePass
         pkgs.git
         pkgs.bubblewrap

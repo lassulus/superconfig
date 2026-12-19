@@ -16,6 +16,6 @@
 
   environment.systemPackages = [
     pkgs.android-tools
-    self.packages.${pkgs.system}.android-webcam
+    self.packages.${pkgs.stdenv.hostPlatform.system}.android-webcam
   ];
 }

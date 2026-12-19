@@ -33,7 +33,7 @@
 
         package = lib.mkOption {
           type = lib.types.package;
-          default = self.packages.${pkgs.system}.workspace-manager-daemon;
+          default = self.packages.${pkgs.stdenv.hostPlatform.system}.workspace-manager-daemon;
           description = "The workspace-manager-daemon package to use";
         };
 
@@ -107,7 +107,7 @@
         runtimeInputs = [
           pkgs.sway
           pkgs.jq
-          self.packages.${pkgs.system}.menu
+          self.packages.${pkgs.stdenv.hostPlatform.system}.menu
           pkgs.libnotify
           pkgs.findutils
           pkgs.gnused
@@ -115,7 +115,7 @@
           pkgs.gnugrep
           # The wrapped Dev Edition daemon, not upstream stable firefox —
           # otherwise "Restore tabs" launches a separate browser/profile.
-          self.packages.${pkgs.system}.firefox
+          self.packages.${pkgs.stdenv.hostPlatform.system}.firefox
         ];
         text = builtins.readFile ./workspace-menu.sh;
       };
