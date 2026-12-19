@@ -33,7 +33,6 @@
     "9091" = "transmission";
     "9696" = "prowlarr";
   };
-  # sabnzbd builds with overlays/fixes/cheetah3.nix
   users.users.download = {
     isSystemUser = true;
     uid = 1001;
