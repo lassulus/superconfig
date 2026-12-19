@@ -514,7 +514,17 @@
   # usenet download client
   services.sabnzbd = {
     enable = true;
-    settings.misc.port = config.lass.servicePorts.sabnzbd;
+    # the module merges `settings` into the live sabnzbd.ini (UI edits to
+    # other keys stay); pin the live values where its defaults differ
+    configFile = null;
+    settings.misc = {
+      port = config.lass.servicePorts.sabnzbd;
+      host = "0.0.0.0";
+      config_conversion_version = 5;
+      bandwidth_perc = 100;
+      cache_limit = "1G";
+      notified_new_skin = 2;
+    };
     group = "download";
     openFirewall = true;
   };
