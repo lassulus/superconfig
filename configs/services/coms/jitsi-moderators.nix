@@ -82,6 +82,9 @@ in
         EnvironmentFile = config.lass.zitadel.projects.jitsi-moderators.apps.web.envFile.path;
         LoadCredential = "jwt-secret:${config.secrets.store.jitsi-jwt.files.secret.path}";
         Restart = "on-failure";
+        # id.lassul.us answers 502 while zitadel restarts (same switch); the
+        # default 100 ms gave up after 5 tries within 1 s (start-limit-hit)
+        RestartSec = "5s";
       };
     };
     # jitsi-go-openid listens on port 3001.

@@ -237,6 +237,9 @@ in
       }";
       DynamicUser = true;
       Restart = "on-failure";
+      # id.lassul.us answers 502 while zitadel restarts (same switch); the
+      # default 100 ms gave up after 5 tries within 1 s (start-limit-hit)
+      RestartSec = "5s";
     };
   };
   secrets.store.sunshine-web-oauth2-proxy = {
