@@ -165,7 +165,7 @@ in
     enable = true;
     hostname = "radio.lassul.us";
     admin.password = "hackme";
-    extraConf = ''
+    extraConfig = ''
       <authentication>
         <source-password>hackme</source-password>
         <admin-user>admin</admin-user>
