@@ -83,7 +83,10 @@ in
   systemd.services.c3gsm-staging-oauth2-proxy = {
     description = "*.${common.domain} login (id.lassul.us)";
     wantedBy = [ "multi-user.target" ];
-    wants = [ "zitadel-reconcile.service" ];
+    wants = [
+      "network-online.target"
+      "zitadel-reconcile.service"
+    ];
     after = [
       "network-online.target"
       "zitadel-reconcile.service"

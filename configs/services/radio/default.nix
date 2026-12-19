@@ -129,6 +129,8 @@ in
 
   services.liquidsoap.streams.radio = ./radio.liq;
   systemd.services.radio = {
+    # liquidsoap's module orders it after network-online.target
+    wants = [ "network-online.target" ];
     environment = {
       RADIO_PORT = toString config.lass.servicePorts.radio;
       HOOK_TRACK_CHANGE = pkgs.writers.writeDash "on_change" ''
