@@ -630,11 +630,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796670590,
-        "narHash": "sha256-btMzOc51KiEVb7WrESh7oXyuJGl6zn5h4deVEb4Yixs=",
+        "lastModified": 1797663237,
+        "narHash": "sha256-+vgaUjgyqdMQ83KRr6TKbpTphcm0+7+w0OLV6G7VEG8=",
         "owner": "lassulus",
         "repo": "nixos-secrets-flake",
-        "rev": "5900c2f2903de81db61eee03a963e982e2001055",
+        "rev": "f6067da8945c1b7c443cf0b11da20d6ead68a84a",
         "type": "github"
       },
       "original": {
