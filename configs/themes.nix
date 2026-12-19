@@ -18,7 +18,7 @@ let
       ${pkgs.rsync}/bin/rsync --chown=lass:users -a --delete "/etc/themes/$1/" /var/theme/config/
       echo "$1" > /var/theme/current_theme
       ${pkgs.coreutils}/bin/chown lass:users /var/theme/current_theme
-      ${pkgs.xorg.xrdb}/bin/xrdb -merge /var/theme/config/xresources || : # wayland has no xresources
+      ${pkgs.xrdb}/bin/xrdb -merge /var/theme/config/xresources || : # wayland has no xresources
       ${pkgs.procps}/bin/pkill -HUP xsettingsd || :
       set +f
       GSETTINGS_SCHEMA_DIR=$(echo /run/current-system/sw/share/gsettings-schemas/*/*/schemas | sed s', ,:,g')
