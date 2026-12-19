@@ -50,7 +50,7 @@ in
 
   config = lib.mkMerge [
     {
-      services.tincr.package = self.packages.${pkgs.system}.tincr;
+      services.tincr.package = self.packages.${pkgs.stdenv.hostPlatform.system}.tincr;
 
       services.tincr.networks.${net} = {
         nodeName = name;
@@ -125,7 +125,7 @@ in
                   name = net;
                   runtimeInputs = [
                     pkgs.coreutils
-                    self.packages.${pkgs.system}.tincr
+                    self.packages.${pkgs.stdenv.hostPlatform.system}.tincr
                   ];
                   excludeShellChecks = [ "SC2154" ];
                   text = script;
@@ -143,7 +143,7 @@ in
             files."${net}.ed25519_key.pub".secret = false;
             runtimeInputs = [
               pkgs.coreutils
-              self.packages.${pkgs.system}.tincr
+              self.packages.${pkgs.stdenv.hostPlatform.system}.tincr
             ];
             inherit script;
           };

@@ -22,13 +22,13 @@
           # age-plugin-phone: encrypts to the phonetpm recipient, decrypts via the daemon
           self.packages.${system}.phonetpm
         ]
-        ++ (pkgs.lib.optionals pkgs.stdenv.isLinux [
+        ++ (pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
           self.packages.${system}.pinentry-rofi-age
         ])
-        ++ (pkgs.lib.optionals pkgs.stdenv.isDarwin [
+        ++ (pkgs.lib.optionals pkgs.stdenv.hostPlatform.isDarwin [
           pkgs.age-plugin-se
         ])
-        ++ (pkgs.lib.optionals (!pkgs.stdenv.isDarwin) [
+        ++ (pkgs.lib.optionals (!pkgs.stdenv.hostPlatform.isDarwin) [
           # Dummy age-plugin-se for Linux (encryption only, no Secure Enclave hardware)
           (pkgs.writeShellScriptBin "age-plugin-se" ''
             exec env PYTHONUNBUFFERED=1 ${
@@ -57,7 +57,7 @@
                         esac
 
             ${
-              if pkgs.stdenv.isLinux then
+              if pkgs.stdenv.hostPlatform.isLinux then
                 ''
                   maybe_set_tpm_pin() {
                     local target="''${1:-<stdin>}"
@@ -115,7 +115,7 @@
                         fi
 
             ${
-              if pkgs.stdenv.isLinux then
+              if pkgs.stdenv.hostPlatform.isLinux then
                 ''
                   decrypt_target=""
                   if [[ "''${1:-}" == "show" ]]; then

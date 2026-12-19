@@ -210,7 +210,7 @@ in
     stopIfChanged = false;
     serviceConfig = {
       Type = "simple";
-      ExecStart = lib.getExe self.packages.${pkgs.system}.firefox;
+      ExecStart = lib.getExe self.packages.${pkgs.stdenv.hostPlatform.system}.firefox;
       Restart = "always";
       RestartSec = 2;
     };
@@ -276,7 +276,7 @@ in
     wantedBy = [ "sway-session.target" ];
     serviceConfig = {
       Type = "simple";
-      ExecStart = lib.getExe self.packages.${pkgs.system}.sway-spawn-workspace;
+      ExecStart = lib.getExe self.packages.${pkgs.stdenv.hostPlatform.system}.sway-spawn-workspace;
       Restart = "on-failure";
       RestartSec = 2;
     };
@@ -307,7 +307,7 @@ in
           runtimeInputs = [
             pkgs.sway
             pkgs.jq
-            self.packages.${pkgs.system}.gpd-rumble
+            self.packages.${pkgs.stdenv.hostPlatform.system}.gpd-rumble
           ];
           text = ''
             # Find first force-feedback capable device
@@ -464,7 +464,9 @@ in
         bindsym $mod+a focus mode_toggle
 
         # Workspace manager menu
-        bindsym $mod+space exec ${lib.getExe self.packages.${pkgs.system}.workspace-menu}
+        bindsym $mod+space exec ${
+          lib.getExe self.packages.${pkgs.stdenv.hostPlatform.system}.workspace-menu
+        }
 
         # Move focus to the parent container
         bindsym $mod+Shift+a focus parent

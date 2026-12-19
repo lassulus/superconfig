@@ -3,7 +3,6 @@
   modulesPath,
   config,
   lib,
-  pkgs,
   ...
 }:
 {
@@ -16,7 +15,6 @@
   ];
 
   networking.hostId = "9c0a74ac";
-  boot.kernelPackages = pkgs.zfs.latestCompatibleLinuxPackages;
 
   boot.loader.grub.enable = true;
   boot.loader.grub.efiSupport = true;

@@ -6,11 +6,11 @@
 
 {
   users.users.mainUser.packages = with pkgs; [
-    self.packages.${pkgs.system}.passmenu
-    self.packages.${pkgs.system}.pass
+    self.packages.${pkgs.stdenv.hostPlatform.system}.passmenu
+    self.packages.${pkgs.stdenv.hostPlatform.system}.pass
     gnupg
     # disk passphrases from admin/<host>/luks into the initrd (configs/initrd-unlock)
-    self.packages.${pkgs.system}.remote-unlock
+    self.packages.${pkgs.stdenv.hostPlatform.system}.remote-unlock
   ];
 
   programs.gnupg.agent.enable = true;
@@ -23,7 +23,7 @@
   # tmpfiles rule, so a missing ~/.mozilla is created as lass, not root.
   systemd.user.tmpfiles.users.mainUser.rules = [
     "L+ %h/.mozilla/native-messaging-hosts/passkey_firefox.json - - - - ${
-      self.packages.${pkgs.system}.passkey-firefox-host
+      self.packages.${pkgs.stdenv.hostPlatform.system}.passkey-firefox-host
     }/lib/mozilla/native-messaging-hosts/passkey_firefox.json"
   ];
 }

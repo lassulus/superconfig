@@ -54,11 +54,11 @@
       ];
       # services.udev.packages = [ pkgs.ledger-udev-rules ];
       services.xserver.enable = true;
-      services.xserver.displayManager.sddm.enable = true;
-      services.xserver.desktopManager.plasma6.enable = true;
+      services.displayManager.sddm.enable = true;
+      services.desktopManager.plasma6.enable = true;
       services.displayManager.sddm.wayland.enable = true;
       services.tlp.enable = lib.mkForce false;
-      services.xserver.layout = "de";
+      services.xserver.xkb.layout = "de";
     }
     {
       users = {

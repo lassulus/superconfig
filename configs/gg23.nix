@@ -48,46 +48,34 @@
     };
     ipv6Prefixes = [
       {
-        ipv6PrefixConfig = {
-          Prefix = "fd42:7d6a::/64";
-        };
+        Prefix = "fd42:7d6a::/64";
       }
     ];
     dhcpServerStaticLeases = [
       {
         # printer
-        dhcpServerStaticLeaseConfig = {
-          Address = "10.42.0.4";
-          MACAddress = "94:dd:f8:23:c5:ac";
-        };
+        Address = "10.42.0.4";
+        MACAddress = "94:dd:f8:23:c5:ac";
       }
       {
         # firetv
-        dhcpServerStaticLeaseConfig = {
-          Address = "10.42.0.11";
-          MACAddress = "84:28:59:f0:d2:a8";
-        };
+        Address = "10.42.0.11";
+        MACAddress = "84:28:59:f0:d2:a8";
       }
     ]
     # styx and the audio rooms (./gg23/hosts.nix)
     ++ lib.mapAttrsToList (_: h: {
-      dhcpServerStaticLeaseConfig = {
-        Address = h.ip4;
-        MACAddress = h.mac;
-      };
+      Address = h.ip4;
+      MACAddress = h.mac;
     }) (import ./gg23/hosts.nix)
     ++ [
       # {
-      #   dhcpServerStaticLeaseConfig = {
-      #     Address = "10.42.0.10";
-      #     MACAddress = "ea:4d:12:94:74:2a";
-      #   };
+      #   Address = "10.42.0.10";
+      #   MACAddress = "ea:4d:12:94:74:2a";
       # }
       {
-        dhcpServerStaticLeaseConfig = {
-          Address = "10.42.0.10";
-          MACAddress = "fe:fe:fe:fe:fe:fe";
-        };
+        Address = "10.42.0.10";
+        MACAddress = "fe:fe:fe:fe:fe:fe";
       }
     ];
   };

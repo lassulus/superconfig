@@ -1,8 +1,8 @@
 { self, pkgs, ... }:
 {
   environment.systemPackages = [
-    self.packages.${pkgs.system}.notmuch
-    self.packages.${pkgs.system}.mutt
+    self.packages.${pkgs.stdenv.hostPlatform.system}.notmuch
+    self.packages.${pkgs.stdenv.hostPlatform.system}.mutt
     pkgs.muchsync
   ];
 }

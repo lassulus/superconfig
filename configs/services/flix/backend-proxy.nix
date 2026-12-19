@@ -127,7 +127,10 @@ in
   systemd.services.flix-oauth2-proxy = {
     description = "flix backends login (id.lassul.us)";
     wantedBy = [ "multi-user.target" ];
-    wants = [ "zitadel-reconcile.service" ];
+    wants = [
+      "network-online.target"
+      "zitadel-reconcile.service"
+    ];
     after = [
       "network-online.target"
       "zitadel-reconcile.service"

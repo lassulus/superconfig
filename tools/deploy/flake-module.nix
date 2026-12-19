@@ -199,7 +199,7 @@
                   --apply "c: ($(<${self.inputs.nixos-secrets}/pkgs/by-name/ni/nixos-secrets/src/nixos_secrets/nix/jsonify.nix)) { configuration = c; }" \
                   >"$tmp/secrets.json"
               SECRETS_REPO=$flake SECRETS_TARGET=$target SECRETS_SSH_OPTS="''${ssh_opts[*]}" \
-                nixos-secrets "$@" ${lib.optionalString pkgs.stdenv.isDarwin "--no-sandbox"} --json "$tmp/secrets.json"
+                nixos-secrets "$@" ${lib.optionalString pkgs.stdenv.hostPlatform.isDarwin "--no-sandbox"} --json "$tmp/secrets.json"
             }
 
             if [ "$darwin" = 0 ] && in_progress deploy-build; then

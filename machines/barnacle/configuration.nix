@@ -20,22 +20,22 @@
 
   nixpkgs.hostPlatform = "aarch64-darwin";
   environment.systemPackages = [
-    self.packages.${pkgs.system}.nvim
-    self.packages.${pkgs.system}.pass
-    self.packages.${pkgs.system}.passmenu
-    self.packages.${pkgs.system}.tmux
-    self.packages.${pkgs.system}.mutt
-    self.packages.${pkgs.system}.notmuch
-    self.packages.${pkgs.system}.mpv
-    self.packages.${pkgs.system}.s
+    self.packages.${pkgs.stdenv.hostPlatform.system}.nvim
+    self.packages.${pkgs.stdenv.hostPlatform.system}.pass
+    self.packages.${pkgs.stdenv.hostPlatform.system}.passmenu
+    self.packages.${pkgs.stdenv.hostPlatform.system}.tmux
+    self.packages.${pkgs.stdenv.hostPlatform.system}.mutt
+    self.packages.${pkgs.stdenv.hostPlatform.system}.notmuch
+    self.packages.${pkgs.stdenv.hostPlatform.system}.mpv
+    self.packages.${pkgs.stdenv.hostPlatform.system}.s
 
-    self.packages.${pkgs.system}.secretive
+    self.packages.${pkgs.stdenv.hostPlatform.system}.secretive
     pkgs.omp
-    self.packages.${pkgs.system}.browser-mcp
+    self.packages.${pkgs.stdenv.hostPlatform.system}.browser-mcp
 
     # zsh dependencies
     pkgs.fzf
-    self.packages.${pkgs.system}.atuin
+    self.packages.${pkgs.stdenv.hostPlatform.system}.atuin
 
     pkgs.gnupg
     pkgs.pinentry_mac
@@ -134,7 +134,7 @@
 
   # Create /etc/zshrc that loads the nix-darwin environment.
   programs.zsh.enable = true; # default shell on catalina
-  programs.zsh.shellInit = self.packages.${pkgs.system}.zsh.zshrc;
+  programs.zsh.shellInit = self.packages.${pkgs.stdenv.hostPlatform.system}.zsh.zshrc;
   programs.zsh.promptInit = ""; # Disable default prompt
   programs.zsh.interactiveShellInit = ''
     export SSH_AUTH_SOCK=/Users/lassulus/Library/Containers/com.maxgoedjen.Secretive.SecretAgent/Data/socket.ssh
@@ -195,13 +195,13 @@
     # location, Firefox reads it for every user).
     mkdir -p "/Library/Application Support/Mozilla/NativeMessagingHosts"
     ln -sfn ${
-      self.packages.${pkgs.system}.browser-mcp
+      self.packages.${pkgs.stdenv.hostPlatform.system}.browser-mcp
     }/lib/mozilla/native-messaging-hosts/browser_mcp.json \
       "/Library/Application Support/Mozilla/NativeMessagingHosts/browser_mcp.json"
     # Native messaging host of the passkey-firefox add-on (tools/passkey-firefox).
     # Release Firefox installs the add-on only signed by addons.mozilla.org.
     ln -sfn ${
-      self.packages.${pkgs.system}.passkey-firefox-host
+      self.packages.${pkgs.stdenv.hostPlatform.system}.passkey-firefox-host
     }/lib/mozilla/native-messaging-hosts/passkey_firefox.json \
       "/Library/Application Support/Mozilla/NativeMessagingHosts/passkey_firefox.json"
   '';

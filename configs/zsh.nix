@@ -148,6 +148,6 @@
     pkgs.atuin
     pkgs.fzf
     pkgs.direnv
-    self.packages.${pkgs.system}.zsh
+    self.packages.${pkgs.stdenv.hostPlatform.system}.zsh
   ];
 }

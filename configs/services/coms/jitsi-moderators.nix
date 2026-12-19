@@ -57,7 +57,10 @@ in
     systemd.services.jitsi-go-openid = {
       description = "${hostName} moderator login (id.lassul.us)";
       wantedBy = [ "multi-user.target" ];
-      wants = [ "zitadel-reconcile.service" ];
+      wants = [
+        "network-online.target"
+        "zitadel-reconcile.service"
+      ];
       after = [
         "network-online.target"
         "zitadel-reconcile.service"

@@ -419,7 +419,7 @@ in
 
   # mDNS for AirPlay on the LAN only; int0 is trusted, et0 must stay closed
   services.avahi = {
-    allowInterfaces = [ "int0" ];
+    settings.server.allow-interfaces = [ "int0" ];
     openFirewall = false;
   };
 

@@ -4,10 +4,10 @@
     { pkgs, lib, ... }:
     let
       # Collect all completable package names
-      packageNames = builtins.attrNames self.packages.${pkgs.system};
+      packageNames = builtins.attrNames self.packages.${pkgs.stdenv.hostPlatform.system};
       legacyPackageNames =
         let
-          lp = self.legacyPackages.${pkgs.system} or { };
+          lp = self.legacyPackages.${pkgs.stdenv.hostPlatform.system} or { };
           flatten =
             prefix: attrs:
             lib.concatLists (

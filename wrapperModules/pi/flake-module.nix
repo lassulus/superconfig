@@ -145,7 +145,7 @@
       };
 
       config.package = lib.mkDefault (
-        self.legacyPackages.${pkgs.system}.llm.pi.overrideAttrs (old: {
+        self.legacyPackages.${pkgs.stdenv.hostPlatform.system}.llm.pi.overrideAttrs (old: {
           postInstall = (old.postInstall or "") + ''
             patch $out/lib/node_modules/@mariozechner/pi-coding-agent/dist/core/settings-manager.js \
               ${./settings-env.patch}

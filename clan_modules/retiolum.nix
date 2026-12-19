@@ -8,6 +8,7 @@
   _class = "clan.service";
   manifest.name = "retiolum";
   manifest.description = "reach machines as <name>.r over retiolum (tinc); preferred over every other network";
+  manifest.readme = config.manifest.description;
   manifest.categories = [ "Network" ];
   manifest.exports.out = [
     "networking"

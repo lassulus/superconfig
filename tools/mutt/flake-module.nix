@@ -70,7 +70,7 @@
                 print("<html><body><p>No HTML content found.</p></body></html>")
             ' > "$tmpfile"
 
-                        ${if pkgs.stdenv.isDarwin then "open" else "xdg-open"} "$tmpfile"
+                        ${if pkgs.stdenv.hostPlatform.isDarwin then "open" else "xdg-open"} "$tmpfile"
                         sleep 2
           '';
 
@@ -231,7 +231,7 @@
             macro index \Cr \
             "<enter-command>unset wait_key<enter> \
             <sync-mailbox> \
-            <shell-escape>${self.packages.${pkgs.system}.muchsync}/bin/muchsync -vv<enter> \
+            <shell-escape>${self.packages.${pkgs.stdenv.hostPlatform.system}.muchsync}/bin/muchsync -vv<enter> \
             <sync-mailbox>
 
             #killed
@@ -328,7 +328,7 @@
             pkgs.openssh
             pkgs.urlscan
           ]
-          ++ lib.optionals pkgs.stdenv.isLinux [
+          ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [
             pkgs.iputils
           ];
           env = {

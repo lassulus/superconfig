@@ -5,8 +5,8 @@
   ...
 }:
 let
-  ssh-tpm-agent = self.packages.${pkgs.system}.ssh-tpm-agent;
-  pinentry-rofi = self.packages.${pkgs.system}.pinentry-rofi;
+  ssh-tpm-agent = self.packages.${pkgs.stdenv.hostPlatform.system}.ssh-tpm-agent;
+  pinentry-rofi = self.packages.${pkgs.stdenv.hostPlatform.system}.pinentry-rofi;
 in
 {
   security.tpm2 = {

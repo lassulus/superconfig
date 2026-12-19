@@ -43,7 +43,7 @@
     ];
   };
   environment.systemPackages = [
-    self.packages.${pkgs.system}.nm-dmenu
+    self.packages.${pkgs.stdenv.hostPlatform.system}.nm-dmenu
     pkgs.wirelesstools
   ];
 }

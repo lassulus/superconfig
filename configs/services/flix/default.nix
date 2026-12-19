@@ -303,7 +303,7 @@
 
   services.samba = {
     enable = true;
-    enableNmbd = false;
+    nmbd.enable = false;
     settings.global = {
       "hosts allow" = "42::/16 10.243.0.0/16 10.244.0.0/16 fdcc:c5da:5295:c853:d499::/80";
       "use sendfile" = "true";
@@ -319,7 +319,7 @@
       "security" = "user";
       "syslog only" = "yes";
     };
-    shares.public = {
+    settings.public = {
       comment = "Warez";
       path = "/var/download";
       public = "yes";
@@ -363,7 +363,7 @@
   };
 
   # request managment
-  services.jellyseerr = {
+  services.seerr = {
     enable = true;
     port = config.lass.servicePorts.jellyseerr;
     openFirewall = true;
@@ -514,7 +514,17 @@
   # usenet download client
   services.sabnzbd = {
     enable = true;
-    settings.misc.port = config.lass.servicePorts.sabnzbd;
+    # the module merges `settings` into the live sabnzbd.ini (UI edits to
+    # other keys stay); pin the live values where its defaults differ
+    configFile = null;
+    settings.misc = {
+      port = config.lass.servicePorts.sabnzbd;
+      host = "0.0.0.0";
+      config_conversion_version = 5;
+      bandwidth_perc = 100;
+      cache_limit = "1G";
+      notified_new_skin = 2;
+    };
     group = "download";
     openFirewall = true;
   };

@@ -83,7 +83,7 @@
   environment.systemPackages = [
     pkgs.android-tools
     pkgs.gh
-    self.packages.${pkgs.system}.bank
+    self.packages.${pkgs.stdenv.hostPlatform.system}.bank
     pkgs.ddcutil
     pkgs.rbw
   ];
@@ -109,7 +109,7 @@
   ];
   users.groups.i2c = { };
   programs.wireshark.enable = true;
-  programs.wireshark.package = pkgs.wireshark-qt;
+  programs.wireshark.package = pkgs.wireshark;
 
   services.udev.packages = [ pkgs.libmtp.out ];
 

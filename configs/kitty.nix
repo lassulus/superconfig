@@ -1,6 +1,6 @@
 { self, pkgs, ... }:
 let
-  kitty = self.packages.${pkgs.system}.kitty;
+  kitty = self.packages.${pkgs.stdenv.hostPlatform.system}.kitty;
 in
 {
   # TODO: this plumbing should go away. Tools need a generic way to expose

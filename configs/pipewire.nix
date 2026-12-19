@@ -6,6 +6,8 @@
     alsa-utils
     pulseaudio
     ponymix
+    # JACK clients run through `pw-jack <cmd>`
+    pipewire.jack
   ];
 
   users.users.mainUser.extraGroups = [ "pipewire" ];
@@ -16,7 +18,6 @@
     alsa.enable = true;
     alsa.support32Bit = true;
     pulse.enable = true;
-    jack.enable = true;
   };
 
   # WirePlumber's bluez monitor calls node:activate() on the result of

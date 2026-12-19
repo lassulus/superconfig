@@ -12,9 +12,9 @@
     ../../configs/phonetpm-ssh.nix
   ];
 
-  services.logind.lidSwitch = "ignore";
-  services.logind.lidSwitchDocked = "ignore";
-  nix.trustedUsers = [
+  services.logind.settings.Login.HandleLidSwitch = "ignore";
+  services.logind.settings.Login.HandleLidSwitchDocked = "ignore";
+  nix.settings.trusted-users = [
     "root"
     "lass"
   ];

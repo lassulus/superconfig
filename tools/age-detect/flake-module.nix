@@ -32,10 +32,10 @@
               gnugrep
               gawk
             ]
-            ++ (pkgs.lib.optionals pkgs.stdenv.isLinux [
+            ++ (pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
               pkgs.hostname
             ])
-            ++ (pkgs.lib.optionals pkgs.stdenv.isDarwin [
+            ++ (pkgs.lib.optionals pkgs.stdenv.hostPlatform.isDarwin [
               pkgs.age-plugin-se
             ]);
           text = builtins.readFile ./age-detect;

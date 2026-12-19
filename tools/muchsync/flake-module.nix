@@ -10,9 +10,10 @@
       packages.muchsync = inputs.wrappers.lib.wrapPackage {
         pkgs = pkgs;
         package = pkgs.muchsync;
-        runtimeInputs = [ pkgs.notmuch ] ++ lib.optionals pkgs.stdenv.isLinux [ pkgs.iputils ];
+        runtimeInputs = [ pkgs.notmuch ] ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.iputils ];
         env = {
-          NOTMUCH_CONFIG = self.packages.${pkgs.system}.notmuch.passthru.configuration.configFile.path;
+          NOTMUCH_CONFIG =
+            self.packages.${pkgs.stdenv.hostPlatform.system}.notmuch.passthru.configuration.configFile.path;
         };
         wrapper =
           { exePath, envString, ... }:

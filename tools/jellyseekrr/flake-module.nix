@@ -7,7 +7,7 @@
         (pkgs.writeShellApplication {
           name = "jellyseekrr";
           runtimeInputs = with pkgs; [
-            self.packages.${pkgs.system}.menu
+            self.packages.${pkgs.stdenv.hostPlatform.system}.menu
             rbw
             curl
             jq
