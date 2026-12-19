@@ -12,7 +12,7 @@
               self.packages.${pkgs.stdenv.hostPlatform.system}.menu
               self.packages.${pkgs.stdenv.hostPlatform.system}.pass
             ]
-            ++ pkgs.lib.optionals pkgs.stdenv.isLinux [
+            ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
               wtype
               xdotool
             ];

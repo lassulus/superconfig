@@ -99,7 +99,7 @@
       packages.pi =
         let
           pinentry =
-            if pkgs.stdenv.isDarwin then
+            if pkgs.stdenv.hostPlatform.isDarwin then
               "${pkgs.pinentry_mac}/${pkgs.pinentry_mac.binaryPath}"
             else
               "${self.packages.${pkgs.stdenv.hostPlatform.system}.pinentry-rofi}/bin/pinentry-rofi";

@@ -9,7 +9,7 @@
           runtimeInputs = [
             pkgs.oath-toolkit
           ]
-          ++ lib.optionals (!pkgs.stdenv.isDarwin) [
+          ++ lib.optionals (!pkgs.stdenv.hostPlatform.isDarwin) [
             pkgs.xclip
             pkgs.wl-clipboard
           ];

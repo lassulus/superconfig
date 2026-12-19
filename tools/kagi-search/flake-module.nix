@@ -4,7 +4,7 @@
     let
       python = pkgs.python3.withPackages (ps: with ps; [ beautifulsoup4 ]);
       pinentry =
-        if pkgs.stdenv.isDarwin then
+        if pkgs.stdenv.hostPlatform.isDarwin then
           "${pkgs.pinentry_mac}/${pkgs.pinentry_mac.binaryPath}"
         else
           "${self'.packages.pinentry-rofi}/bin/pinentry-rofi";
