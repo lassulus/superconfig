@@ -363,7 +363,7 @@
   };
 
   # request managment
-  services.jellyseerr = {
+  services.seerr = {
     enable = true;
     port = config.lass.servicePorts.jellyseerr;
     openFirewall = true;

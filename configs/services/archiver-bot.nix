@@ -44,7 +44,7 @@
     wantedBy = [ "multi-user.target" ];
     after = [
       "network-online.target"
-      "jellyseerr.service"
+      "seerr.service"
     ];
     wants = [ "network-online.target" ];
     path = [ pkgs.kubo ];
