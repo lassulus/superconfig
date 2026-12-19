@@ -56,7 +56,7 @@
     SUBSYSTEM=="net", ATTR{address}=="f0:de:f1:71:cb:35", NAME="et0"
   '';
 
-  services.logind.lidSwitch = "ignore";
+  services.logind.settings.Login.HandleLidSwitch = "ignore";
 
   # 1 GiB /boot, one generation's kernel+initrd is ~80 MiB
   boot.loader.grub.configurationLimit = 5;

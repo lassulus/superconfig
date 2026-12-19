@@ -77,8 +77,8 @@ in
 
   boot.initrd.luks.devices.luksroot.device = "/dev/sda3";
 
-  services.logind.lidSwitch = "ignore";
-  services.logind.lidSwitchDocked = "ignore";
+  services.logind.settings.Login.HandleLidSwitch = "ignore";
+  services.logind.settings.Login.HandleLidSwitchDocked = "ignore";
 
   services.tlp.enable = true;
 
