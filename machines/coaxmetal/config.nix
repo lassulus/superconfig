@@ -68,7 +68,6 @@
   documentation.nixos.enable = true;
 
   environment.systemPackages = [
-    pkgs.android-tools
     # atlas' et0, via the limited broadcast (wol's default): it follows the
     # default route, i.e. the wired NIC if connected (metric 100 < wifi 600).
     # Not the directed 10.79.135.255: that goes out of wlp3s0 and the AP
@@ -80,18 +79,28 @@
     })
   ];
 
-  # adb/fastboot for the hermes service user, which uaccess (seat only)
-  # skips. ID_DEBUG_APPLIANCE is set by systemd's 70-uaccess.rules.
-  services.udev.extraRules = ''
-    SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ENV{ID_DEBUG_APPLIANCE}=="android", MODE="0660", GROUP="adbusers"
-  '';
-  users.groups.adbusers = { };
-  users.users.hermes.extraGroups = [ "adbusers" ];
-  # Shared account for the adb test phone (Mic92 and Hermes). Using one
-  # account means one adb server owns the USB device.
+  # The adb test phone belongs to the adb user alone; Mic92 and Hermes ssh
+  # in as adb. The udev rule drops the seat's uaccess ACL (tags from
+  # systemd's 70-uaccess.rules, turned into the ACL by 73-seat-late.rules)
+  # and hands the device to adb. Its adb server listens on a socket in its
+  # home instead of tcp:5037, which every local user could reach.
+  services.udev.packages = [
+    (pkgs.writeTextDir "lib/udev/rules.d/72-adb-test-phone.rules" ''
+      ENV{ID_DEBUG_APPLIANCE}=="android", TAG-="uaccess", TAG-="xaccess-debug-appliance"
+      SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ENV{ID_DEBUG_APPLIANCE}=="android", MODE="0600", OWNER="adb"
+    '')
+  ];
   users.users.adb = {
     isNormalUser = true;
-    extraGroups = [ "adbusers" ];
+    packages = [
+      (lib.hiPrio (
+        pkgs.writeShellScriptBin "adb" ''
+          export ADB_SERVER_SOCKET=''${ADB_SERVER_SOCKET:-localfilesystem:$HOME/.android/adb.sock}
+          exec ${pkgs.android-tools}/bin/adb "$@"
+        ''
+      ))
+      pkgs.android-tools
+    ];
     # kartei keeps several keys per user in one string
     openssh.authorizedKeys.keys = lib.splitString "\n" self.inputs.kartei.users.mic92.pubkey ++ [
       self.keys.ssh.hermes_coaxmetal.public
