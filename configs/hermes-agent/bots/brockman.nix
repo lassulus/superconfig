@@ -68,7 +68,12 @@ in
       cd ${cfg.stateDir}
       ${pkgs.findutils}/bin/find . -name '*.db' -not -path './.cache/*' -not -path './.hermes/cache/*' -type f | while read -r f; do
         mkdir -p "/var/backup/hermes-brockman/$(dirname "$f")"
-        ${pkgs.sqlite}/bin/sqlite3 -cmd ".timeout 60000" "$f" ".backup '/var/backup/hermes-brockman/$f'"
+        # a *.db that is no SQLite database (e.g. a Windows Thumbs.db) is copied as is
+        if [ "$(head -c 15 "$f" | tr -d '\0')" = "SQLite format 3" ]; then
+          ${pkgs.sqlite}/bin/sqlite3 -cmd ".timeout 60000" "$f" ".backup '/var/backup/hermes-brockman/$f'"
+        else
+          cp "$f" "/var/backup/hermes-brockman/$f"
+        fi
       done
     '';
     # sqlite needs the WAL/shm files next to each database
