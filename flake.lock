@@ -403,11 +403,11 @@
         "treefmt-nix": "treefmt-nix_2"
       },
       "locked": {
-        "lastModified": 1797173462,
-        "narHash": "sha256-0w78YDSjNFyc1aRMsrn66kCmyn1TSWGZom5b4htRqug=",
+        "lastModified": 1797666494,
+        "narHash": "sha256-1zJoH63gme6uz1RVKzWzHF7Jni1uGf+lm26TG68uhY8=",
         "owner": "krebs",
         "repo": "kartei",
-        "rev": "b96f845a02e18f12488bc5c3c633ddd661de3d70",
+        "rev": "3f544a0e764784860c13a12dc161b4f98183de97",
         "type": "github"
       },
       "original": {
@@ -426,11 +426,11 @@
         "systems": "systems_2"
       },
       "locked": {
-        "lastModified": 1797639574,
-        "narHash": "sha256-MWnCEaabOzZxGw6F9aQaYo8qCu388Z7U/C6xw9rp1FE=",
+        "lastModified": 1797728593,
+        "narHash": "sha256-kHHmYj4Zt0u25P4jL5ZwsYSBvUQFMVfS9zR/v5HsY9I=",
         "owner": "numtide",
         "repo": "llm-agents.nix",
-        "rev": "b7486517f6ef1b14625c1a2aca64c7a4b7af5898",
+        "rev": "b90c15c5034eda46c2d1d99953d4f565315df458",
         "type": "github"
       },
       "original": {
@@ -467,11 +467,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797394837,
-        "narHash": "sha256-xTVDAJKnesTQDWJN8d/HDGr35xOz5JhuwOn4JbDd4J8=",
+        "lastModified": 1797654019,
+        "narHash": "sha256-tXukk4Is32Dby80zLlKB5+ICDlKAXYzGydvKQkjC0bw=",
         "owner": "lassulus",
         "repo": "niks3",
-        "rev": "7f0c6ebdf750d2a84a661fa5279b2bf4efe74bd1",
+        "rev": "27269c8a3e66b2a32949ae8eb666d205faab3b8e",
         "type": "github"
       },
       "original": {
