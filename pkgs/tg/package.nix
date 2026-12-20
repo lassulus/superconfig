@@ -15,8 +15,8 @@ buildGoModule {
 
   src = fetchgit {
     url = "https://tangled.org/aly.codes/tg";
-    rev = "d7391f6f2e5185236f03d88b577713f632e366c8";
-    hash = "sha256-OLxHT7lVkpzhyuKntgAKOWuQo4ezP9rtIfK40k4gQtk=";
+    rev = "ab2e7ad171bd9639ccd2bc36696a64a7b7fd7a05";
+    hash = "sha256-dKfe+V5wY4bAXiIW2cHmvGInHj0lI9RLVF5M17g40I8=";
   };
 
   proxyVendor = true;
