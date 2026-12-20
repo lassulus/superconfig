@@ -1,4 +1,6 @@
 {
+  self,
+  lib,
   pkgs,
   ...
 }:
@@ -85,6 +87,16 @@
   '';
   users.groups.adbusers = { };
   users.users.hermes.extraGroups = [ "adbusers" ];
+  # Shared account for the adb test phone (Mic92 and Hermes). Using one
+  # account means one adb server owns the USB device.
+  users.users.adb = {
+    isNormalUser = true;
+    extraGroups = [ "adbusers" ];
+    # kartei keeps several keys per user in one string
+    openssh.authorizedKeys.keys = lib.splitString "\n" self.inputs.kartei.users.mic92.pubkey ++ [
+      self.keys.ssh.hermes_coaxmetal.public
+    ];
+  };
   # 6.18 has open Bluetooth CVEs (overlays/security/cve-2026-74533.nix)
   # and ZFS blocks a newer kernel
   hardware.bluetooth.enable = false;
