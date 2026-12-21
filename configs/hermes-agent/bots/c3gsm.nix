@@ -33,6 +33,10 @@ in
       default = "claude-opus-5-5";
     };
 
+    # No command approval prompts (lass): everyone in the room talks to the
+    # bot and can't judge approval requests. Secret redaction stays on.
+    settings.approvals.mode = "off";
+
     settings.custom_providers = [
       # Qwen4 35B-A3B on jack's vLLM, over retiolum without a key.
       {
