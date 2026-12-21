@@ -39,6 +39,21 @@ in
 
   services.gitea = {
     enable = true;
+    # Gitea 28 paints the merge button red while any required check is not
+    # green, and gitea-mq's own check (configs/services/gitea-mq) only turns
+    # green when the queue merges: red on every PR. The patch keeps it red
+    # only for a failed check or a review/branch blocker. Gitea 29's merge
+    # box (go-gitea/gitea PR 38404) is never red for pending checks; drop
+    # the patch then.
+    package =
+      assert lib.assertMsg (lib.versionOlder pkgs.gitea.version "29")
+        "gitea ${pkgs.gitea.version}: drop merge-button-red-only-on-failure.patch";
+      pkgs.gitea.overrideAttrs (old: {
+        patches = old.patches or [ ] ++ [ ./merge-button-red-only-on-failure.patch ];
+        frontend = old.frontend.overrideAttrs (oldFrontend: {
+          patches = oldFrontend.patches or [ ] ++ [ ./merge-button-red-only-on-failure.patch ];
+        });
+      });
     database.type = "postgres";
     lfs.enable = true;
     settings = {

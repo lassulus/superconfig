@@ -1,0 +1,55 @@
+diff --git a/routers/web/repo/pull_merge_form.go b/routers/web/repo/pull_merge_form.go
+index 6e57fc0..95c3ea1 100644
+--- a/routers/web/repo/pull_merge_form.go
++++ b/routers/web/repo/pull_merge_form.go
+@@ -84,6 +84,14 @@ func (prInfo *pullRequestViewInfo) prepareMergeBoxFormProps(ctx *context.Context
+ 	}
+ 
+ 	allOverridableChecksOk := !prInfo.MergeBoxData.hasOverridableBlockers
++	// red merge button only for a failed required check or a review/branch blocker,
++	// not for required checks that are still pending (a merge queue's own status)
++	data := prInfo.MergeBoxData
++	checksFailed := data.hasStatusCheckBlocker && data.StatusCheckData != nil &&
++		(data.StatusCheckData.RequiredChecksState.IsFailure() || data.StatusCheckData.RequiredChecksState.IsError())
++	mergeBlockerRed := checksFailed || data.isBlockedByApprovals || data.isBlockedByRejection ||
++		data.isBlockedByOfficialReviewRequests || data.isBlockedByCodeowners ||
++		data.isBlockedByOutdatedBranch || data.isBlockedByChangedProtectedFiles
+ 	mergeFormProps := map[string]any{
+ 		"baseLink":                       prInfo.issue.Link(),
+ 		"textCancel":                     ctx.Locale.Tr("cancel"),
+@@ -97,6 +105,7 @@ func (prInfo *pullRequestViewInfo) prepareMergeBoxFormProps(ctx *context.Context
+ 
+ 		"canMergeNow":                   prInfo.MergeBoxData.canMergeNow,
+ 		"allOverridableChecksOk":        allOverridableChecksOk,
++		"mergeBlockerRed":               mergeBlockerRed,
+ 		"emptyCommit":                   pull.IsEmpty(),
+ 		"pullHeadCommitID":              prInfo.CompareInfo.HeadCommitID,
+ 		"isPullBranchDeletable":         prInfo.MergeBoxData.IsPullBranchDeletable,
+diff --git a/web_src/js/components/PullRequestMergeForm.vue b/web_src/js/components/PullRequestMergeForm.vue
+index 5c34404..1ee517a 100644
+--- a/web_src/js/components/PullRequestMergeForm.vue
++++ b/web_src/js/components/PullRequestMergeForm.vue
+@@ -15,6 +15,7 @@ type MergeStyle = {
+ 
+ type MergeForm = {
+   allOverridableChecksOk: boolean,
++  mergeBlockerRed: boolean,
+   baseLink: string,
+   canMergeNow: boolean,
+   defaultDeleteBranchAfterMerge: boolean,
+@@ -61,13 +62,13 @@ const showActionForm = shallowRef(false);
+ const mergeButtonStyleClass = computed(() => {
+   if (mergeStyle.value === mergeStyleManuallyMerged) return 'red';
+   if (mergeForm.allOverridableChecksOk) return 'primary';
+-  return autoMergeWhenSucceed.value ? 'primary' : 'red';
++  return autoMergeWhenSucceed.value || !mergeForm.mergeBlockerRed ? 'primary' : 'red';
+ });
+ 
+ const mergeSelectStyleClass = computed(() => {
+   if (mergeForm.emptyCommit) return '';
+   if (mergeStyle.value === mergeStyleManuallyMerged) return 'red';
+-  if (!mergeForm.allOverridableChecksOk) return 'red';
++  if (mergeForm.mergeBlockerRed) return 'red';
+   return 'primary';
+ });
+ 
