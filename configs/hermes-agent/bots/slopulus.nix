@@ -163,7 +163,7 @@ in
     settings._left_core_installed = [ "homeassistant" ];
 
     settings.model = {
-      # Claude Opus 5.5 on lass's Claude subscription: the anthropic provider
+      # Claude Opus 5.6 on lass's Claude subscription: the anthropic provider
       # takes the `claude setup-token` OAuth token (sk-ant-oat…) from
       # ANTHROPIC_TOKEN (hermes-anthropic generator below) and sends it as a
       # Bearer token. Anthropic bills third-party apps on subscription tokens
@@ -174,7 +174,7 @@ in
       # Context (1M) and output (128k) limits come from hermes's own model
       # tables, so nothing is pinned here.
       provider = "anthropic";
-      default = "claude-opus-5-5";
+      default = "claude-opus-5-6";
     };
 
     settings.custom_providers = [

@@ -40,6 +40,9 @@ let
                     (hermesPatch ./hermes-voice-call-tasks.patch "wheel" "^b/(agent|gateway|hermes_cli|tui_gateway)/")
                     (hermesPatch ./hermes-matrix-mention-on-prompts.patch "wheel" "^b/(gateway|plugins)/")
                     (hermesPatch ./hermes-sethome-managed.patch "wheel" "^b/gateway/")
+                    # Opus/Sonnet 5.6 (mandatory thinking, pricing): agent/ and tests/ of
+                    # upstream f586bcb2; stops applying once the input has it.
+                    (hermesPatch ./hermes-opus-5-6.patch "wheel" "^b/agent/")
                   ];
                 });
               }
