@@ -9,16 +9,16 @@
 
 rustPlatform.buildRustPackage rec {
   pname = "phonetpm";
-  version = "0.4.3";
+  version = "0.5.0";
 
   src = fetchFromGitHub {
     owner = "Lassulus";
     repo = "phonetpm";
     tag = "v${version}";
-    hash = "sha256-14cLgKlNQOrNPzjIcu9F/wXofggjfrKeAwJdDtWg2ns=";
+    hash = "sha256-F/CX4xcuge32pPGZ66f3Y+ybOZyDBI3J7Ha/+uitl2o=";
   };
 
-  cargoHash = "sha256-mLC8bGyI4QEKFNLDB+z6mPUQmYlCvDtepk/g90GzKlo=";
+  cargoHash = "sha256-z5M3DOaNmpDjqomTJTiuAGfdeHqZPgGYMyjIjiFxOjw=";
 
   nativeBuildInputs = [ pkg-config ];
   buildInputs = [ aws-lc ];
