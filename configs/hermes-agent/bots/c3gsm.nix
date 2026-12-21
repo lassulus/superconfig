@@ -36,6 +36,18 @@ in
     # Every sender in the room is authorized.
     settings.platforms.matrix.group_allowed_chats = [ room ];
 
+    # The bot reads every room message (no mention needed), so the shared
+    # session has the whole conversation. Messages meant for someone else are
+    # answered with the silence marker, which Hermes drops.
+    settings.matrix.channel_prompts.${room} = ''
+      Every message in this room reaches you, also those not meant for you.
+      If a message is addressed to another person or bot (starts with their
+      name, e.g. "slopulus ..." or "lassulus: ...", mentions only them, or
+      replies to another person's message) or is just people talking among
+      themselves, take it in as context and answer with exactly [SILENT].
+      Answer messages meant for you or the room as a whole.
+    '';
+
     settings.agent.system_prompt = ''
       Staging instances: https://<name>.${staging.domain} (login on
       id.lassul.us) reaches a Caddy on this host. To deploy an app there:
@@ -68,8 +80,7 @@ in
       MATRIX_ALLOWED_USERS = "@lassulus:lassul.us";
       MATRIX_E2EE_MODE = "optional";
       MATRIX_RECOVERY_KEY_OUTPUT_FILE = "${cfg.stateDir}/.hermes/matrix-recovery-key";
-      # Only messages that mention the bot (pill or "hermes-c3gsm") reach it.
-      MATRIX_REQUIRE_MENTION = "true";
+      MATRIX_REQUIRE_MENTION = "false";
       # Answer in the room, not in a new thread per message.
       MATRIX_AUTO_THREAD = "false";
       # slopulus is in the room too and only answers lassulus; the two bots
