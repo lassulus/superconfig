@@ -1,0 +1,361 @@
+From a15b1d668b37b637d12a76de1a3ff32aa14cd32d Mon Sep 17 00:00:00 2001
+From: Hermes <hermes@lassul.us>
+Date: Tue, 22 Dec 2026 00:21:09 +0100
+Subject: [PATCH] web/menu: add Forward to the message menu
+
+Opens a dialog to pick a room and sends a copy of the message or sticker
+there (media is reused, not uploaded again), without the reply, thread
+and mentions of the original.
+---
+ web/src/icons/forward.svg             |  1 +
+ web/src/ui/menu/useSecondaryItems.tsx | 24 +++-----
+ web/src/ui/modal/ConfirmModal.tsx     |  4 +-
+ web/src/ui/modal/ForwardModal.css     | 45 ++++++++++++++
+ web/src/ui/modal/ForwardModal.tsx     | 88 +++++++++++++++++++++++++++
+ web/src/ui/modal/opener.tsx           | 11 ++++
+ web/src/util/forwardcontent.ts        | 50 +++++++++++++++
+ 7 files changed, 208 insertions(+), 15 deletions(-)
+ create mode 100644 web/src/icons/forward.svg
+ create mode 100644 web/src/ui/modal/ForwardModal.css
+ create mode 100644 web/src/ui/modal/ForwardModal.tsx
+ create mode 100644 web/src/util/forwardcontent.ts
+
+diff --git a/web/src/icons/forward.svg b/web/src/icons/forward.svg
+new file mode 100644
+index 0000000..4089d5b
+--- /dev/null
++++ b/web/src/icons/forward.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" height="24px" viewBox="0 -960 960 960" width="24px" fill="#5f6368"><path d="m640-280-57-56 184-184-184-184 57-56 240 240-240 240ZM80-200v-160q0-83 58.5-141.5T280-560h247L383-704l57-56 240 240-240 240-57-56 144-144H280q-50 0-85 35t-35 85v160H80Z"/></svg>
+diff --git a/web/src/ui/menu/useSecondaryItems.tsx b/web/src/ui/menu/useSecondaryItems.tsx
+index 7b45ca9..a1d4101 100644
+--- a/web/src/ui/menu/useSecondaryItems.tsx
++++ b/web/src/ui/menu/useSecondaryItems.tsx
+@@ -19,6 +19,7 @@ import { fakeGomuksMember, fakeGomuksSender, useRoomMember, useRoomState } from
+ import { MemDBEvent } from "@/api/types"
+ import { quote } from "@/api/types/commands.ts"
+ import { displayAsRedacted } from "@/util/displayAsRedacted.ts"
++import { getBodyWithoutReplyFallback } from "@/util/forwardcontent.ts"
+ import { getEventLevel } from "@/util/powerlevel.ts"
+ import { ensureString, getLocalpart } from "@/util/validation.ts"
+ import { ConfirmWithMessageModal, ModalCloseContext, ModalContext, modals } from "../modal"
+@@ -29,6 +30,7 @@ import ViewSourceIcon from "@/icons/code.svg?react"
+ import CopyIcon from "@/icons/copy.svg?react"
+ import DeleteIcon from "@/icons/delete.svg?react"
+ import EmojiIcon from "@/icons/emoji-categories/smileys-emotion.svg?react"
++import ForwardIcon from "@/icons/forward.svg?react"
+ import PinIcon from "@/icons/pin.svg?react"
+ import RefreshIcon from "@/icons/refresh.svg?react"
+ import ReportIcon from "@/icons/report.svg?react"
+@@ -96,20 +98,7 @@ export const useSecondaryItems = (
+ 		})
+ 	}
+ 	const onClickCopyText = () => {
+-		let body = ensureString(evt.content.body)
+-		// Drop the legacy reply fallback ("> <@user> quoted" lines plus an empty line)
+-		if (evt.content["m.relates_to"]?.["m.in_reply_to"] && body.startsWith("> ")) {
+-			const lines = body.split("\n")
+-			let i = 0
+-			while (i < lines.length && lines[i].startsWith(">")) {
+-				i++
+-			}
+-			if (lines[i] === "") {
+-				i++
+-			}
+-			body = lines.slice(i).join("\n")
+-		}
+-		navigator.clipboard.writeText(body)
++		navigator.clipboard.writeText(getBodyWithoutReplyFallback(evt))
+ 		closeModal()
+ 	}
+ 	const onClickViewReactions = () => {
+@@ -174,6 +163,9 @@ export const useSecondaryItems = (
+ 	const onClickShareEvent = () => {
+ 		openModal(modals.shareEvent(roomCtx, evt))
+ 	}
++	const onClickForward = () => {
++		openModal(modals.forwardEvent(roomCtx, evt))
++	}
+ 	const onClickRerequestSession = () => {
+ 		closeModal()
+ 		client.rpc.rerequestSession(evt.room_id, evt.content.session_id, evt.sender).then(
+@@ -192,6 +184,7 @@ export const useSecondaryItems = (
+ 	const pins = roomCtx.store.getPinnedEvents()
+ 	const pinPL = getEventLevel(pls, "m.room.pinned_events", true)
+ 	const canPin = !isFake && ownPL >= pinPL
++	const canForward = !isFake && !evt.redacted_by && (evt.type === "m.room.message" || evt.type === "m.sticker")
+ 	const redactEvtPL = getEventLevel(pls, "m.room.redaction", false)
+ 	const redactOtherPL = pls.redact ?? 50
+ 	// Note: Both canRedact and canUnredact can be true at the same time if the event was "redacted" by a ban event.
+@@ -211,6 +204,9 @@ export const useSecondaryItems = (
+ 			<button onClick={onClickRerequestSession}><RefreshIcon/>{names && "Request key"}</button>}
+ 		{typeof evt.content.body === "string" && !evt.redacted_by &&
+ 			<button onClick={onClickCopyText}><CopyIcon/>{names && "Copy text"}</button>}
++		{canForward && <button onClick={onClickForward} disabled={isPending} title={pendingTitle}>
++			<ForwardIcon/>{names && "Forward"}
++		</button>}
+ 		{!isFake && <button onClick={onClickShareEvent}><ShareIcon/>{names && "Share"}</button>}
+ 		{canPin && (pins.includes(evt.event_id)
+ 			? <button onClick={onClickPin(false)}>
+diff --git a/web/src/ui/modal/ConfirmModal.tsx b/web/src/ui/modal/ConfirmModal.tsx
+index 047a328..1be92e7 100644
+--- a/web/src/ui/modal/ConfirmModal.tsx
++++ b/web/src/ui/modal/ConfirmModal.tsx
+@@ -25,6 +25,7 @@ export interface ConfirmProps<T extends readonly unknown[]> {
+ 	title: string
+ 	description?: string | JSX.Element
+ 	confirmButton: string
++	confirmDisabled?: boolean
+ 	children?: JSX.Element | JSX.Element[]
+ 	onConfirm: (...args: T) => Promise<unknown> | void
+ 	confirmArgs: T
+@@ -36,6 +37,7 @@ const ConfirmModal = <T extends readonly unknown[] = readonly never[]>({
+ 	description,
+ 	children,
+ 	confirmButton,
++	confirmDisabled,
+ 	onConfirm,
+ 	confirmArgs,
+ }: ConfirmProps<T>) => {
+@@ -66,7 +68,7 @@ const ConfirmModal = <T extends readonly unknown[] = readonly never[]>({
+ 				<ScaleLoader barCount={8} color="var(--primary-color)"/>
+ 			</> : <>
+ 				<button type="button" onClick={closeModal}>Cancel</button>
+-				<button type="submit">{confirmButton}</button>
++				<button type="submit" disabled={confirmDisabled}>{confirmButton}</button>
+ 			</>}
+ 		</div>
+ 	</form>
+diff --git a/web/src/ui/modal/ForwardModal.css b/web/src/ui/modal/ForwardModal.css
+new file mode 100644
+index 0000000..473ed5f
+--- /dev/null
++++ b/web/src/ui/modal/ForwardModal.css
+@@ -0,0 +1,45 @@
++form.confirm-message-modal > div.forward-targets {
++	display: flex;
++	flex-direction: column;
++	flex: 1 1 20rem;
++	min-height: 8rem;
++	overflow: auto;
++
++	> button {
++		display: grid;
++		grid-template: "avatar name" auto "avatar userid" auto / 2.5rem 1fr;
++		column-gap: .5rem;
++		align-items: center;
++		flex-shrink: 0;
++		padding: .25rem .5rem;
++		text-align: left;
++
++		&.selected {
++			background-color: var(--button-hover-color);
++			outline: 2px solid var(--primary-color);
++			outline-offset: -2px;
++		}
++
++		> img.avatar {
++			grid-area: avatar;
++			width: 2.5rem;
++			height: 2.5rem;
++		}
++
++		> span {
++			overflow: hidden;
++			white-space: nowrap;
++			text-overflow: ellipsis;
++		}
++
++		> span.name {
++			grid-area: name;
++		}
++
++		> span.user-id {
++			grid-area: userid;
++			font-size: .75rem;
++			color: var(--secondary-text-color);
++		}
++	}
++}
+diff --git a/web/src/ui/modal/ForwardModal.tsx b/web/src/ui/modal/ForwardModal.tsx
+new file mode 100644
+index 0000000..ed6c6d8
+--- /dev/null
++++ b/web/src/ui/modal/ForwardModal.tsx
+@@ -0,0 +1,88 @@
++// gomuks - A Matrix client written in Go.
++// Copyright (C) 2026 Tulir Asokan
++//
++// This program is free software: you can redistribute it and/or modify
++// it under the terms of the GNU Affero General Public License as published by
++// the Free Software Foundation, either version 3 of the License, or
++// (at your option) any later version.
++//
++// This program is distributed in the hope that it will be useful,
++// but WITHOUT ANY WARRANTY; without even the implied warranty of
++// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++// GNU Affero General Public License for more details.
++//
++// You should have received a copy of the GNU Affero General Public License
++// along with this program.  If not, see <https://www.gnu.org/licenses/>.
++import React, { use, useState } from "react"
++import { getRoomAvatarThumbnailURL } from "@/api/media.ts"
++import { MemDBEvent, RoomID } from "@/api/types"
++import { getForwardContent } from "@/util/forwardcontent.ts"
++import { isMobileDevice } from "@/util/ismobile.ts"
++import toSearchableString from "@/util/searchablestring.ts"
++import ClientContext from "../ClientContext.ts"
++import ConfirmModal from "./ConfirmModal.tsx"
++import "./ForwardModal.css"
++
++const maxResults = 50
++
++const ForwardModal = ({ evt }: { evt: MemDBEvent }) => {
++	const client = use(ClientContext)!
++	// Not subscribed to changes, so that rooms don't move around while picking one
++	const [rooms] = useState(() => client.store.roomList.current.filter(room => !room.is_invite).reverse())
++	const [query, setQuery] = useState("")
++	const [target, setTarget] = useState<RoomID | null>(null)
++
++	const searchQuery = toSearchableString(query)
++	const results = rooms.filter(room => room.search_name.includes(searchQuery)).slice(0, maxResults)
++
++	const onChangeQuery = (evt: React.ChangeEvent<HTMLInputElement>) => {
++		setQuery(evt.target.value)
++		setTarget(null)
++	}
++	const onKeyDown = (evt: React.KeyboardEvent<HTMLInputElement>) => {
++		// The first enter picks the top result, the second one submits the form
++		if (evt.key === "Enter" && !target) {
++			evt.preventDefault()
++			setTarget(results[0]?.room_id ?? null)
++		}
++	}
++	const onConfirm = (roomID: RoomID | null) => {
++		if (roomID) {
++			return client.sendEvent(roomID, evt.type, getForwardContent(evt))
++		}
++	}
++
++	return <ConfirmModal<readonly [RoomID | null]>
++		evt={evt}
++		title="Forward Message"
++		confirmButton="Forward"
++		confirmDisabled={!target}
++		onConfirm={onConfirm}
++		confirmArgs={[target]}
++	>
++		<input
++			autoFocus={!isMobileDevice}
++			value={query}
++			onChange={onChangeQuery}
++			onKeyDown={onKeyDown}
++			type="text"
++			placeholder="Search rooms"
++		/>
++		<div className="forward-targets">
++			{results.map(room => <button
++				key={room.room_id}
++				type="button"
++				className={room.room_id === target ? "selected" : ""}
++				aria-pressed={room.room_id === target}
++				onClick={() => setTarget(room.room_id)}
++			>
++				<img className="avatar" loading="lazy" src={getRoomAvatarThumbnailURL(room)} alt=""/>
++				<span className="name">{room.name}</span>
++				{/* Tells apart bridged chats with the same person on different networks */}
++				<span className="user-id">{room.dm_user_id}</span>
++			</button>)}
++		</div>
++	</ConfirmModal>
++}
++
++export default ForwardModal
+diff --git a/web/src/ui/modal/opener.tsx b/web/src/ui/modal/opener.tsx
+index 3448370..a91d8db 100644
+--- a/web/src/ui/modal/opener.tsx
++++ b/web/src/ui/modal/opener.tsx
+@@ -28,6 +28,7 @@ import type { EventKind } from "../settings/devtools-util.ts"
+ import EventContextModal from "../timeline/EventContextModal.tsx"
+ import EventEditHistory from "../timeline/EventEditHistory.tsx"
+ import JSONView from "../util/JSONView.tsx"
++import ForwardModal from "./ForwardModal.tsx"
+ import { ShareModal } from "./ShareModal.tsx"
+ import { ModalState, NestableModalState, NonNestableModalState } from "./contexts.ts"
+ 
+@@ -113,6 +114,16 @@ export function shareEvent(roomCtx: RoomContextData, evt: MemDBEvent): NonNestab
+ 	}
+ }
+ 
++export function forwardEvent(roomCtx: RoomContextData, evt: MemDBEvent): NonNestableModalState {
++	return {
++		dimmed: true,
++		boxed: true,
++		content: <RoomContext value={roomCtx}>
++			<ForwardModal evt={evt} />
++		</RoomContext>,
++	}
++}
++
+ export function createRoom(oldRoom?: RoomStateStore): NonNestableModalState {
+ 	return {
+ 		dimmed: true,
+diff --git a/web/src/util/forwardcontent.ts b/web/src/util/forwardcontent.ts
+new file mode 100644
+index 0000000..39052cc
+--- /dev/null
++++ b/web/src/util/forwardcontent.ts
+@@ -0,0 +1,50 @@
++// gomuks - A Matrix client written in Go.
++// Copyright (C) 2026 Tulir Asokan
++//
++// This program is free software: you can redistribute it and/or modify
++// it under the terms of the GNU Affero General Public License as published by
++// the Free Software Foundation, either version 3 of the License, or
++// (at your option) any later version.
++//
++// This program is distributed in the hope that it will be useful,
++// but WITHOUT ANY WARRANTY; without even the implied warranty of
++// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++// GNU Affero General Public License for more details.
++//
++// You should have received a copy of the GNU Affero General Public License
++// along with this program.  If not, see <https://www.gnu.org/licenses/>.
++import { MemDBEvent, UnknownEventContent } from "@/api/types"
++import { ensureString } from "./validation.ts"
++
++// Returns the plaintext body without the legacy reply fallback ("> <@user> quoted" lines plus an empty line)
++export function getBodyWithoutReplyFallback(evt: MemDBEvent): string {
++	const body = ensureString(evt.content.body)
++	if (!evt.content["m.relates_to"]?.["m.in_reply_to"] || !body.startsWith("> ")) {
++		return body
++	}
++	const lines = body.split("\n")
++	let i = 0
++	while (i < lines.length && lines[i].startsWith(">")) {
++		i++
++	}
++	if (lines[i] === "") {
++		i++
++	}
++	return lines.slice(i).join("\n")
++}
++
++// Returns the content to send when forwarding the event to another room: replies, threads and mentions
++// only make sense in the original room.
++export function getForwardContent(evt: MemDBEvent): UnknownEventContent {
++	const content: UnknownEventContent = {
++		...evt.content,
++		body: getBodyWithoutReplyFallback(evt),
++		"m.mentions": {},
++	}
++	if (typeof content.formatted_body === "string") {
++		content.formatted_body = content.formatted_body.replace(/^<mx-reply>.*?<\/mx-reply>/s, "")
++	}
++	delete content["m.relates_to"]
++	delete content["com.beeper.per_message_profile"]
++	return content
++}
+-- 
+2.56.1
+

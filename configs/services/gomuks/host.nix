@@ -102,6 +102,9 @@ in
             # before its space edge leaves "outside of spaces" unread until
             # a reload; not upstream yet
             ./web-space-unreads.patch
+            # "Forward" in the message menu: pick a room and send a copy there;
+            # on top of web-copy-text.patch; not upstream
+            ./web-forward.patch
           ];
         })
       );
