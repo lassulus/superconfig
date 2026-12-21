@@ -33,6 +33,22 @@ in
       default = "claude-opus-5-5";
     };
 
+    settings.custom_providers = [
+      # Qwen4 35B-A3B on jack's vLLM, over retiolum without a key.
+      {
+        name = "jack";
+        base_url = "http://jack.r:8000/v1";
+        api_mode = "chat_completions";
+        context_length = 171904;
+      }
+    ];
+    # `/model qwen` switches the session to jack's model.
+    settings.model_aliases.qwen = {
+      model = "qwen";
+      provider = "custom:jack";
+      base_url = "http://jack.r:8000/v1";
+    };
+
     # Every sender in the room is authorized.
     settings.platforms.matrix.group_allowed_chats = [ room ];
 
