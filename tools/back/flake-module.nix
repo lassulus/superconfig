@@ -1,12 +1,34 @@
 { ... }:
 {
   perSystem =
-    { pkgs, ... }:
+    { pkgs, lib, ... }:
+    let
+      # Where the relay terminates. Must match the `back` user set up on that
+      # machine in configs/back (same keypair: the public half is authorized
+      # there, the private half is baked into the client script below).
+      relayHost = "neoprism.lassul.us";
+      relayPort = 45621; # public ssh (configs/ssh-redirect.nix); 22 is VPN-only
+      relayUser = "back";
+      keysUrl = "https://lassul.us/ssh.pub";
+      relayKeyB64 = lib.strings.trim (builtins.readFile ./backkey.b64);
+
+      # The portable, dependency-light POSIX call-home script. Served verbatim
+      # at lassul.us/back.sh (configs/back) for `curl ... | sh`, and wrapped
+      # below for `nix run`. It locates ssh/sshd/curl on the host itself.
+      clientScript = pkgs.runCommand "back.sh" { } ''
+        substitute ${./back.sh.in} $out \
+          --replace-fail @RELAY_HOST@ ${relayHost} \
+          --replace-fail @RELAY_PORT@ ${toString relayPort} \
+          --replace-fail @RELAY_USER@ ${relayUser} \
+          --replace-fail @KEYS_URL@ ${keysUrl} \
+          --replace-fail @RELAY_KEY_B64@ ${relayKeyB64}
+      '';
+    in
     {
-      # `back`: list the reverse-tunnel call-homes registered on neoprism
+      # `back`: list the reverse-tunnel call-homes registered on the relay
       # (see configs/back) and ssh into one. Reads the registry at
       # $BACK_REGISTRY (default /run/back/registry); prunes entries whose
-      # forced-command process is gone.
+      # forced-command process is gone. Runs on the relay (needs the registry).
       packages.back =
         (pkgs.writeShellApplication {
           name = "back";
@@ -43,5 +65,21 @@
           '';
         }).overrideAttrs
           { passthru.usage = builtins.readFile ./usage.kdl; };
+
+      # `back-home`: run the call-home on a host that has nix:
+      #   nix run git+https://git.lassul.us/lass/superconfig#back-home -- <note>
+      # Same script as the curl path, with its deps provided. passthru.script
+      # is the raw file configs/back serves at lassul.us/back.sh.
+      packages.back-home =
+        (pkgs.writeShellApplication {
+          name = "back-home";
+          runtimeInputs = [
+            pkgs.openssh
+            pkgs.curl
+            pkgs.coreutils
+          ];
+          text = ''exec ${clientScript} "$@"'';
+        }).overrideAttrs
+          { passthru.script = clientScript; };
     };
 }

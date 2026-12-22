@@ -19,12 +19,12 @@
 # opening junk tunnels (loopback-only), so treat `back list` entries as
 # untrusted labels and trust the host key you get, not the claimed name.
 let
-  relayHost = "neoprism.lassul.us";
-  relayPort = 45621; # public ssh (configs/ssh-redirect.nix); 22 is VPN-only
   relayUser = "back";
+  # Public half of the forward-only relay key; the private half is baked into
+  # the client script (tools/back). Same keypair.
   relayPubKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIyanBBkvbeeZCXvblcFhOcp9ewFWCKQ0vJsXurUGYnq back@lassul.us";
-  relayKeyB64 = lib.strings.trim (builtins.readFile ./backkey.b64);
   registry = "/run/back/registry";
+  backPkgs = self.packages.${pkgs.stdenv.hostPlatform.system};
 
   # Forced command for the `back` user: register the tunnel, hold it open,
   # deregister on disconnect. SSH_ORIGINAL_COMMAND carries "host user port".
@@ -40,15 +40,6 @@ let
     dereg() { ${pkgs.gawk}/bin/awk -F'	' -v p=$$ '$6!=p' "$reg" > "$reg.$$" 2>/dev/null && mv "$reg.$$" "$reg" || true; }
     trap dereg EXIT INT TERM HUP
     while :; do sleep 3600; done
-  '';
-
-  backScript = pkgs.runCommand "back.sh" { } ''
-    substitute ${./back.sh.in} $out \
-      --replace-fail @RELAY_HOST@ ${relayHost} \
-      --replace-fail @RELAY_PORT@ ${toString relayPort} \
-      --replace-fail @RELAY_USER@ ${relayUser} \
-      --replace-fail @KEYS_URL@ https://lassul.us/ssh.pub \
-      --replace-fail @RELAY_KEY_B64@ ${relayKeyB64}
   '';
 in
 {
@@ -75,10 +66,10 @@ in
   services.openssh.settings.ClientAliveInterval = lib.mkDefault 30;
   services.openssh.settings.ClientAliveCountMax = lib.mkDefault 3;
 
-  environment.systemPackages = [ self.packages.${pkgs.stdenv.hostPlatform.system}.back ];
+  environment.systemPackages = [ backPkgs.back ];
 
   services.nginx.virtualHosts."lassul.us".locations."= /back.sh".extraConfig = ''
-    alias ${backScript};
+    alias ${backPkgs.back-home.script};
     default_type text/x-shellscript;
   '';
 }
