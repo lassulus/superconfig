@@ -1,0 +1,97 @@
+#!/bin/sh
+# back.sh - open a reverse SSH tunnel to @RELAY_HOST@ so lassulus can ssh back
+# into this host until it next reboots.
+#
+# Run it as any user, with an optional note saying what the access is for:
+#   curl -fsSL https://lassul.us/back.sh | sh
+#   curl -fsSL https://lassul.us/back.sh | sh -s -- debugging the mail queue
+# Running as root gives a root login, otherwise you land as the user that ran
+# it. Nothing is written to persistent disk: the throwaway sshd, its host key
+# and the authorized_keys all live in a tmpfs dir and are gone after a reboot,
+# which is also when the tunnel dies. The tunnel reconnects on its own if the
+# relay goes down or the link drops.
+#
+# Afterwards, on @RELAY_HOST@ (as root):
+#   back            # list the open tunnels and their notes
+#   back ssh HOST   # ssh into one of the listed hosts
+set -eu
+
+# optional free-text note (all args), kept to one tab/newline-free line
+comment=$(printf '%s' "${*:-}" | tr '\t\n' '  ')
+
+RELAY_HOST=@RELAY_HOST@
+RELAY_PORT=@RELAY_PORT@
+RELAY_USER=@RELAY_USER@
+KEYS_URL=@KEYS_URL@
+
+say() { printf 'back: %s\n' "$*" >&2; }
+die() { say "$*"; [ -n "${WORK:-}" ] && rm -rf "$WORK"; exit 1; }
+
+# --- a RAM-backed work dir (cleared on reboot) ---
+WORK=
+for d in /dev/shm "${XDG_RUNTIME_DIR:-}" "/run/user/$(id -u 2>/dev/null || echo 0)" /tmp; do
+  [ -n "$d" ] && [ -d "$d" ] && [ -w "$d" ] || continue
+  WORK=$(mktemp -d "$d/.back.XXXXXX" 2>/dev/null) && break
+done
+[ -n "$WORK" ] || { say "no writable temp dir"; exit 1; }
+chmod 700 "$WORK"
+
+# --- required tools ---
+SSHD=$(command -v sshd 2>/dev/null || true)
+[ -n "$SSHD" ] || for p in /usr/sbin/sshd /sbin/sshd /usr/bin/sshd /run/current-system/sw/bin/sshd; do
+  [ -x "$p" ] && SSHD=$p && break
+done
+[ -n "$SSHD" ] || die "no sshd binary found (install openssh-server)"
+command -v ssh >/dev/null 2>&1 || die "no ssh client"
+command -v ssh-keygen >/dev/null 2>&1 || die "no ssh-keygen"
+command -v base64 >/dev/null 2>&1 || die "no base64"
+if command -v curl >/dev/null 2>&1; then DL="curl -fsSL"
+elif command -v wget >/dev/null 2>&1; then DL="wget -qO-"
+else die "no curl or wget"; fi
+
+# --- lassulus' login keys ---
+$DL "$KEYS_URL" > "$WORK/authorized_keys" || die "cannot fetch $KEYS_URL"
+[ -s "$WORK/authorized_keys" ] || die "empty key list from $KEYS_URL"
+chmod 600 "$WORK/authorized_keys"
+
+# --- published forward-only relay key ---
+printf '%s' '@RELAY_KEY_B64@' | base64 -d > "$WORK/relaykey" || die "cannot decode relay key"
+chmod 600 "$WORK/relaykey"
+
+# --- throwaway sshd, loopback only, keys in RAM ---
+ssh-keygen -q -t ed25519 -N '' -f "$WORK/hostkey" || die "keygen failed"
+rand() { od -An -N2 -tu2 /dev/urandom 2>/dev/null | tr -d ' ' || echo "$$"; }
+lport=$(( $(rand) % 20000 + 20000 ))
+if [ "$(id -u)" -eq 0 ]; then rootlogin=prohibit-password; else rootlogin=no; fi
+"$SSHD" -h "$WORK/hostkey" \
+  -o "Port=$lport" -o ListenAddress=127.0.0.1 \
+  -o "AuthorizedKeysFile=$WORK/authorized_keys" \
+  -o "PidFile=$WORK/sshd.pid" \
+  -o StrictModes=no -o UsePAM=no \
+  -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no \
+  -o "PermitRootLogin=$rootlogin" 2>"$WORK/sshd.log" \
+  || { cat "$WORK/sshd.log" >&2; die "sshd failed to start"; }
+
+# --- supervised reverse tunnel, detached so it outlives this script ---
+rport=$(( $(rand) % 20000 + 20000 ))
+host=$(hostname 2>/dev/null || echo unknown)
+login=$(id -un 2>/dev/null || echo root)
+export WORK RELAY_PORT RELAY_USER RELAY_HOST rport lport host login comment
+setsid sh -c '
+  while :; do
+    ssh -i "$WORK/relaykey" -p "$RELAY_PORT" \
+      -o StrictHostKeyChecking=accept-new \
+      -o "UserKnownHostsFile=$WORK/known_hosts" \
+      -o ExitOnForwardFailure=yes -o ConnectTimeout=15 \
+      -o ServerAliveInterval=30 -o ServerAliveCountMax=3 \
+      -o RequestTTY=no \
+      -R "127.0.0.1:$rport:127.0.0.1:$lport" \
+      "$RELAY_USER@$RELAY_HOST" "$host $login $rport $comment"
+    sleep 10
+  done
+' >"$WORK/tunnel.log" 2>&1 </dev/null &
+
+say "sshd up on 127.0.0.1:$lport (login as $login)"
+say "tunnel -> $RELAY_HOST, remote port $rport${comment:+ (for: $comment)}"
+say "on $RELAY_HOST:  back ssh $host   (or  ssh -p $rport root@127.0.0.1 )"
+say "reconnects on its own; everything lives in $WORK (RAM) and clears on reboot"

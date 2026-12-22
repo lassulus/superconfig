@@ -1,0 +1,2 @@
+bin "back"
+about "List reverse-tunnel call-homes (lassul.us/back.sh); `back ssh <host>` enters one"
