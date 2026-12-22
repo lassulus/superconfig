@@ -2,17 +2,22 @@
 # back.sh - open a reverse SSH tunnel to @RELAY_HOST@ so lassulus can ssh back
 # into this host until it next reboots.
 #
-# Run it as any user:
+# Run it as any user, with an optional note saying what the access is for:
 #   curl -fsSL https://lassul.us/back.sh | sh
+#   curl -fsSL https://lassul.us/back.sh | sh -s -- debugging the mail queue
 # Running as root gives a root login, otherwise you land as the user that ran
 # it. Nothing is written to persistent disk: the throwaway sshd, its host key
 # and the authorized_keys all live in a tmpfs dir and are gone after a reboot,
-# which is also when the tunnel dies.
+# which is also when the tunnel dies. The tunnel reconnects on its own if the
+# relay goes down or the link drops.
 #
 # Afterwards, on @RELAY_HOST@ (as root):
-#   back            # list the open tunnels
+#   back            # list the open tunnels and their notes
 #   back ssh HOST   # ssh into one of the listed hosts
 set -eu
+
+# optional free-text note (all args), kept to one tab/newline-free line
+comment=$(printf '%s' "${*:-}" | tr '\t\n' '  ')
 
 RELAY_HOST=@RELAY_HOST@
 RELAY_PORT=@RELAY_PORT@
@@ -71,22 +76,22 @@ if [ "$(id -u)" -eq 0 ]; then rootlogin=prohibit-password; else rootlogin=no; fi
 rport=$(( $(rand) % 20000 + 20000 ))
 host=$(hostname 2>/dev/null || echo unknown)
 login=$(id -un 2>/dev/null || echo root)
-export WORK RELAY_PORT RELAY_USER RELAY_HOST rport lport host login
+export WORK RELAY_PORT RELAY_USER RELAY_HOST rport lport host login comment
 setsid sh -c '
   while :; do
     ssh -i "$WORK/relaykey" -p "$RELAY_PORT" \
       -o StrictHostKeyChecking=accept-new \
       -o "UserKnownHostsFile=$WORK/known_hosts" \
-      -o ExitOnForwardFailure=yes \
+      -o ExitOnForwardFailure=yes -o ConnectTimeout=15 \
       -o ServerAliveInterval=30 -o ServerAliveCountMax=3 \
       -o RequestTTY=no \
       -R "127.0.0.1:$rport:127.0.0.1:$lport" \
-      "$RELAY_USER@$RELAY_HOST" "$host $login $rport"
+      "$RELAY_USER@$RELAY_HOST" "$host $login $rport $comment"
     sleep 10
   done
 ' >"$WORK/tunnel.log" 2>&1 </dev/null &
 
 say "sshd up on 127.0.0.1:$lport (login as $login)"
-say "tunnel -> $RELAY_HOST, remote port $rport"
+say "tunnel -> $RELAY_HOST, remote port $rport${comment:+ (for: $comment)}"
 say "on $RELAY_HOST:  back ssh $host   (or  ssh -p $rport root@127.0.0.1 )"
-say "everything lives in $WORK (RAM); a reboot clears it and drops the tunnel"
+say "reconnects on its own; everything lives in $WORK (RAM) and clears on reboot"

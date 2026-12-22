@@ -33,9 +33,10 @@ let
     # shellcheck disable=SC2086
     set -- ''${SSH_ORIGINAL_COMMAND:-}
     host=''${1:-unknown}; user=''${2:-unknown}; port=''${3:-0}
+    if [ $# -gt 3 ]; then shift 3; comment="$*"; else comment=""; fi
     ip=''${SSH_CONNECTION%% *}
-    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$port" "$host" "$user" "$ip" "$(${pkgs.coreutils}/bin/date -u +%FT%TZ)" "$$" >> "$reg"
-    dereg() { ${pkgs.gnugrep}/bin/grep -v "	$$\$" "$reg" > "$reg.$$" 2>/dev/null && mv "$reg.$$" "$reg" || true; }
+    printf '%s	%s	%s	%s	%s	%s	%s\n' "$port" "$host" "$user" "$ip" "$(${pkgs.coreutils}/bin/date -u +%FT%TZ)" "$$" "$comment" >> "$reg"
+    dereg() { ${pkgs.gawk}/bin/awk -F'	' -v p=$$ '$6!=p' "$reg" > "$reg.$$" 2>/dev/null && mv "$reg.$$" "$reg" || true; }
     trap dereg EXIT INT TERM HUP
     while :; do sleep 3600; done
   '';
@@ -54,9 +55,9 @@ let
       # prune entries whose forced-command process is gone
       tmp="$reg.$$"; : > "$tmp"
       tab="$(printf '\t')"
-      while IFS="$tab" read -r port host user ip ts pid; do
+      while IFS="$tab" read -r port host user ip ts pid comment; do
         if [ -n "''${pid:-}" ] && kill -0 "$pid" 2>/dev/null; then
-          printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$port" "$host" "$user" "$ip" "$ts" "$pid" >> "$tmp"
+          printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$port" "$host" "$user" "$ip" "$ts" "$pid" "$comment" >> "$tmp"
         fi
       done < "$reg"
       mv "$tmp" "$reg"
@@ -70,8 +71,8 @@ let
         exec ssh -p "$port" -o StrictHostKeyChecking=accept-new "$@" root@127.0.0.1
       fi
 
-      printf 'PORT\tHOST\tLOGIN\tFROM\tSINCE(UTC)\n'
-      cut -f1-5 "$reg"
+      printf 'PORT\tHOST\tLOGIN\tFROM\tSINCE(UTC)\tFOR\n'
+      cut -f1-5,7 "$reg"
     '';
   };
 
