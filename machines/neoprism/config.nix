@@ -78,6 +78,9 @@
     # lassul.us website
     ../../configs/websites/lassulus.nix
 
+    # call-home reverse-tunnel relay (lassul.us/back.sh)
+    ../../configs/back
+
     # where.is.lassul.us (location from home-assistant on a map)
     ../../configs/websites/where.is.lassul.us
 
