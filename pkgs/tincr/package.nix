@@ -8,13 +8,13 @@
 }:
 rustPlatform.buildRustPackage {
   pname = "tincr";
-  version = "0-unstable-2026-12-20";
+  version = "0-unstable-2026-12-21";
 
   src = fetchFromGitHub {
     owner = "Mic92";
     repo = "tincr";
-    rev = "ffa64ec2a80441831e641351112e5151b0ddf2db";
-    hash = "sha256-0yn5BNtdQi/nNBfKrN+sJtzEWBv+naO2eLbs9wZ70lQ=";
+    rev = "d651aa20fc8084dfa8cc48339c016a21fb54743a";
+    hash = "sha256-Nri4AiOjsJdzpa/H1waoIw+lDcW2FQk9vlxlcw0w39U=";
   };
 
   cargoHash = "sha256-UUC1sHR7UyO1K6+2uQiJtxRXHZWY0rZq7S1gF2ZE+kY=";
