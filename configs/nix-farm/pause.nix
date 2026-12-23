@@ -57,6 +57,14 @@ in
       };
 
       systemd.services.nix-grpc-daemon.serviceConfig.ExecCondition = condition;
+      # an update during the pause fails its health check (the new worker's
+      # start is skipped), rolls back and is held; the next timer run updates
+      systemd.services.flakelet-tribuchet-worker = lib.mkIf tribuchet {
+        serviceConfig.ExecCondition = condition;
+      };
+      systemd.services.flakelet-tribuchet-worker-auto = lib.mkIf tribuchet {
+        serviceConfig.ExecCondition = condition;
+      };
       # flakelet links tribuchet's units into /run/systemd/system
       systemd.packages = lib.optional tribuchet (
         pkgs.writeTextDir "etc/systemd/system/tribuchet-worker.service.d/nix-farm-pause.conf" ''
