@@ -15,12 +15,12 @@
 
 stdenvNoCC.mkDerivation rec {
   pname = "gamarr";
-  version = "1.1.0.764";
+  version = "1.1.0.772";
 
   # framework-dependent release build; runs on the nixpkgs aspnetcore runtime
   src = fetchurl {
     url = "https://github.com/gamarr-app/Gamarr/releases/download/v${version}/Gamarr.${version}.linux-x64.tar.gz";
-    hash = "sha256-9cwI+rt3GlQF3YbNWmRBy4sF8p+3Ve9b22ismDGeiW4=";
+    hash = "sha256-LS8Zn8DUhX8XO1LqVdclTJXBziRqx8JIcPRU9EHt6rA=";
   };
 
   nativeBuildInputs = [
