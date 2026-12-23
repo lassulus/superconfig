@@ -40,6 +40,7 @@ let
                     (hermesPatch ./hermes-voice-call-tasks.patch "wheel" "^b/(agent|gateway|hermes_cli|tui_gateway)/")
                     (hermesPatch ./hermes-matrix-mention-on-prompts.patch "wheel" "^b/(gateway|plugins)/")
                     (hermesPatch ./hermes-sethome-managed.patch "wheel" "^b/gateway/")
+                    (hermesPatch ./hermes-matrix-single-client.patch "wheel" "^b/(cron|gateway)/")
                     # Opus/Sonnet 5.6 (mandatory thinking, pricing): agent/ and tests/ of
                     # upstream f586bcb2; stops applying once the input has it.
                     (hermesPatch ./hermes-opus-5-6.patch "wheel" "^b/agent/")
@@ -130,6 +131,12 @@ let
   # restart; it now writes just platforms.<p>.home_channel into config.yaml,
   # which the activation's deep merge keeps (hermes-sethome-managed.patch,
   # local).
+  # `hermes cron run` and `hermes send` beside the running gateway opened a
+  # second Matrix client on its device and crypto store, after which nobody
+  # could decrypt the gateway's messages: cron deliveries now go through the
+  # gateway's delivery queue, any other Matrix send outside it is refused
+  # (hermes-matrix-single-client.patch, local; drop once upstream fixes
+  # hermes-agent#102181).
   package =
     self.inputs.hermes-agent.packages.${pkgs.stdenv.hostPlatform.system}.default.override
       (old: {

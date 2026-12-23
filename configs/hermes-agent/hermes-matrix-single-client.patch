@@ -1,0 +1,156 @@
+diff --git a/cron/scheduler_delivery.py b/cron/scheduler_delivery.py
+index 1cd65ab1..18d5326d 100644
+--- a/cron/scheduler_delivery.py
++++ b/cron/scheduler_delivery.py
+@@ -1819,6 +1819,12 @@ def _should_wrap_cron_response(job: dict, user_cfg: Any) -> bool:
+     return bool(cron_cfg.get("wrap_response", True))
+ 
+ 
++def _beside_running_gateway() -> bool:
++    """Whether another process is this home's gateway (it drains the delivery queue)."""
++    from gateway.status import is_gateway_runtime_lock_active, owns_gateway_runtime_lock
++    return not owns_gateway_runtime_lock() and is_gateway_runtime_lock_active()
++
++
+ def _deliver_result(
+     job: dict, content: str, adapters=None, loop=None, *, for_failure: bool = False
+ ) -> Optional[str]:
+@@ -1841,9 +1847,11 @@ def _deliver_result(
+     # id is the idempotency key (the queue never retries an uncertain claimed send). Match on THIS
+     # job's own attempt: a worker's script may dispatch another job in-process (`hermes cron run`),
+     # and that nested delivery must not be keyed under the outer execution id.
+-    external_execution = os.environ.get("_HERMES_CRON_EXTERNAL_WORKER", "")
++    # Any other process beside a running gateway (`hermes cron run`) queues too: its own Matrix
++    # client would desync the gateway's E2EE sessions.
++    external_execution = str(job.get("execution_id") or "")
+     if (external_execution and adapters is None
+-            and external_execution == str(job.get("execution_id") or "")
++            and (external_execution == os.environ.get("_HERMES_CRON_EXTERNAL_WORKER") or _beside_running_gateway())
+             and any(target["platform"] not in (BOT_CHAT_PLATFORM, ROOM_PLATFORM, _inbox.INBOX_PLATFORM) for target in targets)):
+         from cron.delivery_queue import enqueue_and_wait, get_status
+         _record_delivery_verification(job, [])
+diff --git a/gateway/outbound/senders.py b/gateway/outbound/senders.py
+index 352d3db2..60919427 100644
+--- a/gateway/outbound/senders.py
++++ b/gateway/outbound/senders.py
+@@ -231,6 +231,12 @@ async def _send_matrix_via_adapter(pconfig, chat_id, message, media_files=None,
+     if live_adapter is not None:
+         # Owned by the gateway — must NOT be disconnected (return before the ephemeral ``finally``).
+         return await _matrix_send_core(live_adapter, chat_id, message, media_files, metadata)
++    from gateway.status import is_gateway_runtime_lock_active
++    if is_gateway_runtime_lock_active():
++        # Same device and crypto store as the gateway: a second client takes its to-device keys and
++        # reuses its Olm message indexes, so recipients can't decrypt what the gateway sends next.
++        return _error("Matrix send refused: the running gateway owns this device's encryption sessions, "
++                      "a second client would break them. Send through the gateway or stop it first.")
+     try:
+         from plugins.platforms.matrix.adapter import MatrixAdapter
+     except ImportError:
+diff --git a/tests/gateway/test_matrix_single_client.py b/tests/gateway/test_matrix_single_client.py
+new file mode 100644
+index 00000000..d675ce72
+--- /dev/null
++++ b/tests/gateway/test_matrix_single_client.py
+@@ -0,0 +1,102 @@
++"""Beside a running gateway no other process may open a Matrix client.
++
++Regression: ``hermes cron run`` of a script-only job (and ``hermes send``) connected a second client
++as the gateway's device on its crypto store. Both used the same Olm message index, so recipients
++could not decrypt the next room key the gateway shared, nor anything sent with it.
++"""
++
++import asyncio
++import json
++import os
++import subprocess
++import sys
++from pathlib import Path
++from types import SimpleNamespace
++
++import pytest
++
++from gateway.config import PlatformConfig
++from hermes_constants import get_hermes_home
++
++REPO_ROOT = Path(__file__).resolve().parents[2]
++ROOM = "!room:example.org"
++
++
++@pytest.fixture()
++def running_gateway():
++    """Another process holding this home's gateway runtime lock."""
++    script = (
++        "import sys\n"
++        "from gateway.status import acquire_gateway_runtime_lock\n"
++        "assert acquire_gateway_runtime_lock()\n"
++        "print('held', flush=True)\n"
++        "sys.stdin.read()\n"
++    )
++    holder = subprocess.Popen([sys.executable, "-c", script], cwd=REPO_ROOT, env=dict(os.environ),
++                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
++    try:
++        assert holder.stdout.readline().strip() == "held"
++        yield
++    finally:
++        holder.kill()
++        holder.wait(timeout=30)
++
++
++@pytest.fixture()
++def clients(monkeypatch):
++    """Matrix clients connected by this process."""
++    from plugins.platforms.matrix.adapter import MatrixAdapter
++    opened = []
++
++    async def connect(self):
++        opened.append(self)
++        return True
++
++    async def send(self, chat_id, content, reply_to=None, metadata=None):
++        return SimpleNamespace(success=True, message_id="$event")
++
++    async def disconnect(self):
++        pass
++
++    monkeypatch.setattr("gateway.run._gateway_runner_ref", lambda: None)
++    monkeypatch.setattr(MatrixAdapter, "connect", connect)
++    monkeypatch.setattr(MatrixAdapter, "send", send)
++    monkeypatch.setattr(MatrixAdapter, "disconnect", disconnect)
++    return opened
++
++
++def _send():
++    from gateway.outbound.senders import _send_matrix_via_adapter
++    return asyncio.run(_send_matrix_via_adapter(PlatformConfig(enabled=True, token="syt_bot_accesstoken"), ROOM, "hi"))
++
++
++def test_send_beside_a_running_gateway_is_refused(running_gateway, clients):
++    assert "running gateway" in _send()["error"]
++    assert clients == []
++
++
++def test_send_without_a_gateway_connects_its_own_client(clients):
++    assert _send()["success"] is True
++    assert len(clients) == 1
++
++
++def test_cron_run_beside_a_running_gateway_is_delivered_by_it(running_gateway, clients, monkeypatch):
++    from cron import delivery_queue
++    from cron.scheduler_delivery import _deliver_result
++
++    monkeypatch.delenv("_HERMES_CRON_EXTERNAL_WORKER", raising=False)
++    config = {"enabled": True, "token": "syt_bot_accesstoken", "extra": {"homeserver": "https://hs.example.org"}}
++    (get_hermes_home() / "config.yaml").write_text(json.dumps({"platforms": {"matrix": config}}), encoding="utf-8")
++    delivered = []
++
++    def _gateway_drains(_probe, *_args):
++        delivery_queue.drain(lambda job, content, _failure: delivered.append((job["deliver"], content)))
++        return _probe()
++
++    monkeypatch.setattr(delivery_queue, "poll_until", _gateway_drains)
++    job = {"id": "job-1", "execution_id": "exec-1", "no_agent": True, "deliver": f"matrix:{ROOM}"}
++
++    error = _deliver_result(job, "done")
++    assert clients == []
++    assert error is None
++    assert delivered == [(f"matrix:{ROOM}", "done")]
