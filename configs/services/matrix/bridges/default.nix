@@ -9,6 +9,7 @@ in
   imports = [
     ./appservices.nix
     ./matrix-steam-bridge.nix
+    ./matrix-threema-bridge.nix
     ./mautrix-discord.nix
     ./mautrix-signal.nix
     ./mautrix-telegram.nix
