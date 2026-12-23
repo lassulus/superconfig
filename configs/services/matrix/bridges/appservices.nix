@@ -2,7 +2,9 @@
 # on styx (./default.nix). A bridge holds the plaintext of every bridged
 # message plus the network sessions (Signal/WhatsApp/Telegram keys), so the
 # bridges run at home and encrypt the Matrix side; the Hetzner box only
-# stores ciphertext.
+# stores ciphertext of those. The exception is matrix-threema-bridge: it has
+# no Matrix encryption (it refuses encrypted rooms), so its rooms sit in
+# plaintext in Synapse on neoprism; only its Threema keys stay at home.
 #
 # Imported on both machines: the appservice tokens are shared secrets
 # (pass-shared, declared identically everywhere) and both sides render the
@@ -88,6 +90,23 @@ let
         (user "^@steam_.*:lassul\\.us$")
       ];
       receive_ephemeral = true;
+    };
+    threema = {
+      # pkgs/matrix-threema-bridge, not a mautrix project. The namespaces as
+      # its own registration (MatrixAppServiceRegistration.ts) has them: the
+      # sender_localpart is the bot, which only gets a non-exclusive
+      # namespace. It reads ephemeral events only from the unstable
+      # push_ephemeral key, which every bridge gets below.
+      service = "matrix-threema-bridge";
+      port = 29337;
+      sender_localpart = "threemabot";
+      namespaces.users = [
+        (user "^@threema_.*:lassul\\.us$")
+        {
+          regex = "^@threemabot:lassul\\.us$";
+          exclusive = false;
+        }
+      ];
     };
   };
 
