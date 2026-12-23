@@ -8,16 +8,16 @@
 }:
 rustPlatform.buildRustPackage {
   pname = "tincr";
-  version = "0-unstable-2026-12-21";
+  version = "0-unstable-2026-12-22";
 
   src = fetchFromGitHub {
     owner = "Mic92";
     repo = "tincr";
-    rev = "d651aa20fc8084dfa8cc48339c016a21fb54743a";
-    hash = "sha256-Nri4AiOjsJdzpa/H1waoIw+lDcW2FQk9vlxlcw0w39U=";
+    rev = "ce98e8e9d40de5d644bf4a5857d9626e0bd40e24";
+    hash = "sha256-snH7Q9t5KGPb0u9eoBCP1Whl576CE9EneRs9/SvlKtA=";
   };
 
-  cargoHash = "sha256-UUC1sHR7UyO1K6+2uQiJtxRXHZWY0rZq7S1gF2ZE+kY=";
+  cargoHash = "sha256-Mn6Z1EYVLRFCog8fheL2PDZynYEYvKPcRPbql+wpu0s=";
 
   # Just the deployable bin crates; --workspace would pull tinc-ffi's cc.
   cargoBuildFlags = [
