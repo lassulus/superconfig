@@ -6,16 +6,41 @@
   pkg-config,
   openssl,
 }:
-rustPlatform.buildRustPackage {
-  pname = "tincr";
-  version = "0-unstable-2026-12-22";
-
+let
   src = fetchFromGitHub {
     owner = "Mic92";
     repo = "tincr";
     rev = "ce98e8e9d40de5d644bf4a5857d9626e0bd40e24";
     hash = "sha256-snH7Q9t5KGPb0u9eoBCP1Whl576CE9EneRs9/SvlKtA=";
   };
+
+  # Reads the pinned source at eval time (a locked fetch, no IFD). Skipped
+  # while update.sh has the hash blanked to probe for the new one.
+  srcHas =
+    file: needle:
+    src.outputHash != lib.fakeHash
+    && lib.hasInfix needle (
+      builtins.readFile "${
+        builtins.fetchTree {
+          type = "github";
+          inherit (src) owner repo rev;
+          narHash = src.outputHash;
+        }
+      }/${file}"
+    );
+in
+rustPlatform.buildRustPackage {
+  pname = "tincr";
+  version = "0-unstable-2026-12-22";
+
+  inherit src;
+
+  # Keeps the measured MTU of an idle UDP path, so once-a-minute traffic does
+  # not send its large packets through a relay (radio <-> shodan).
+  patches =
+    lib.throwIf (srcHas "crates/tincd/src/daemon/tx_control.rs" "measured = tunnel.path.minmtu();")
+      "pkgs/tincr: the pinned tincr keeps the MTU of idle paths, remove idle-pmtu.patch"
+      [ ./idle-pmtu.patch ];
 
   cargoHash = "sha256-Mn6Z1EYVLRFCog8fheL2PDZynYEYvKPcRPbql+wpu0s=";
 
