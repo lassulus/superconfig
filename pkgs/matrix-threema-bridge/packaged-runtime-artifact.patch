@@ -1,0 +1,45 @@
+diff --git a/apps/bridge/src/main.ts b/apps/bridge/src/main.ts
+index f5ef478..773a1ce 100644
+--- a/apps/bridge/src/main.ts
++++ b/apps/bridge/src/main.ts
+@@ -375,7 +375,11 @@ async function main(): Promise<void> {
+     // source. Best-effort: on failure, workers fall back to building per-process. Children
+     // inherit BRIDGE_RUNTIME_ARTIFACT via the forked env (ChildWorkerClient spreads process.env).
+     let runtimeArtifactDir: string | undefined;
+-    try {
++    const packagedArtifact = process.env.BRIDGE_PACKAGED_RUNTIME_ARTIFACT_LIVE;
++    if (packagedArtifact !== undefined && config.threema.environment === "live") {
++      process.env.BRIDGE_RUNTIME_ARTIFACT = packagedArtifact;
++      logger.info({ artifactPath: packagedArtifact }, "Using packaged headless runtime artifact for workers");
++    } else try {
+       const artifactPath = await prebuildHeadlessRuntimeArtifact({
+         environment: config.threema.environment,
+         logger
+diff --git a/apps/bridge/src/threema/HeadlessThreemaBackendHost.ts b/apps/bridge/src/threema/HeadlessThreemaBackendHost.ts
+index aae8d35..7a55ddf 100644
+--- a/apps/bridge/src/threema/HeadlessThreemaBackendHost.ts
++++ b/apps/bridge/src/threema/HeadlessThreemaBackendHost.ts
+@@ -413,8 +413,9 @@ export class HeadlessThreemaBackendHost {
+   }
+ 
+   public async loadExistingIdentity(input: BackendLoadInput): Promise<LoadedThreemaIdentity> {
+-    const report = await this.preflight({ profileDir: input.profileDir });
+-    if (report.ready) {
++    const report =
++      this.#prebuiltArtifactPath === undefined ? await this.preflight({ profileDir: input.profileDir }) : undefined;
++    if (report === undefined || report.ready) {
+       return await new HeadlessBackendRuntimeLoader({
+         buildWiring: createDesktopBackendBuildWiring(this.#upstreamRoot, { environment: this.#environment }),
+         upstreamRoot: this.#upstreamRoot,
+@@ -427,8 +428,9 @@ export class HeadlessThreemaBackendHost {
+   }
+ 
+   public async startPairing(input: BackendPairInput): Promise<PairingResult> {
+-    const report = await this.preflight({ profileDir: input.profileDir });
+-    if (report.ready) {
++    const report =
++      this.#prebuiltArtifactPath === undefined ? await this.preflight({ profileDir: input.profileDir }) : undefined;
++    if (report === undefined || report.ready) {
+       return await new HeadlessBackendRuntimeLoader({
+         buildWiring: createDesktopBackendBuildWiring(this.#upstreamRoot, { environment: this.#environment }),
+         upstreamRoot: this.#upstreamRoot,
