@@ -178,20 +178,23 @@ in
     };
 
     settings.custom_providers = [
-      # Qwen4 35B-A3B on jack's vLLM, over retiolum without a key.
+      # Qwen4 35B-A3B on the chair's GPUs through Mic92's gateway, which needs
+      # no key from retiolum and falls back to p0's Qwen when they are down.
       {
-        name = "jack";
-        base_url = "http://jack.r:8000/v1";
+        name = "ai";
+        base_url = "http://ai.r:4000/v1";
         api_mode = "chat_completions";
-        context_length = 171904;
+        context_length = 131072;
       }
     ];
-    # `/model qwen` switches the session to jack's model.
+    # `/model qwen` switches the session to it.
     settings.model_aliases.qwen = {
       model = "qwen";
-      provider = "custom:jack";
-      base_url = "http://jack.r:8000/v1";
+      provider = "custom:ai";
+      base_url = "http://ai.r:4000/v1";
     };
+    # Qwen4 has no "medium" (Hermes' default): the gateway would answer from p0.
+    settings.agent.reasoning_overrides.qwen = "high";
 
     # Live voice is GPT-Live in the Webapp (slopulus-webapp.nix): pressing the
     # voice button opens a WebRTC session from the browser to OpenAI's
