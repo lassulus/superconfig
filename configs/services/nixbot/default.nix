@@ -48,6 +48,8 @@ in
   services.nixbot = {
     enable = true;
     inherit domain;
+    # with the starlette fix (overlays/security/cve-2026-155725.nix)
+    packages.python = pkgs.nixbotPython;
     nginx.enableACME = true;
     # slopulus (Hermes) restarts builds that failed for transient reasons
     admins = [
