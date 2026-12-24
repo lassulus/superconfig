@@ -1,0 +1,38 @@
+From be72a8971cb00ef13a190d629359321c562872f1 Mon Sep 17 00:00:00 2001
+From: Hermes <hermes@lassul.us>
+Date: Thu, 24 Dec 2026 10:55:46 +0100
+Subject: [PATCH] tincd: advertise the mapped UDP port when a peer connects
+
+advertise_udp_edge_addr ran when a UDP path was confirmed or moved. If
+UDP was confirmed before the meta connection existed, neither happened
+again, and the new edge kept the peer's own port instead of the one its
+NAT maps it to. A third node behind a NAT then punches a dead port.
+---
+ crates/tincd/src/daemon/connect.rs | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/crates/tincd/src/daemon/connect.rs b/crates/tincd/src/daemon/connect.rs
+index f43729f5..0cfe995b 100644
+--- a/crates/tincd/src/daemon/connect.rs
++++ b/crates/tincd/src/daemon/connect.rs
+@@ -279,6 +279,17 @@ impl Daemon {
+             }
+         }
+ 
++        // Confirmed over another route before this edge existed: no later
++        // confirmation will advertise the port its NAT maps UDP to.
++        if self
++            .dp
++            .tunnels
++            .get(&peer_id)
++            .is_some_and(|t| t.path.confirmed())
++        {
++            nw |= self.advertise_udp_edge_addr(peer_id);
++        }
++
+         // First time peer becomes reachable.
+         self.run_graph_and_log();
+         // Already reachable over another path: no transition fired.
+-- 
+2.56.1
+

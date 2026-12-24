@@ -35,12 +35,18 @@ rustPlatform.buildRustPackage {
 
   inherit src;
 
-  # Keeps the measured MTU of an idle UDP path, so once-a-minute traffic does
-  # not send its large packets through a relay (radio <-> shodan).
   patches =
+    # Keeps the measured MTU of an idle UDP path, so once-a-minute traffic does
+    # not send its large packets through a relay (radio <-> shodan).
     lib.throwIf (srcHas "crates/tincd/src/daemon/tx_control.rs" "measured = tunnel.path.minmtu();")
       "pkgs/tincr: the pinned tincr keeps the MTU of idle paths, remove idle-pmtu.patch"
-      [ ./idle-pmtu.patch ];
+      [ ./idle-pmtu.patch ]
+    # Advertises the NAT-mapped UDP port of a peer whose UDP was confirmed
+    # before it connected, so others can reach it (coaxmetal <-> shodan).
+    ++
+      lib.throwIf (srcHas "crates/tincd/src/daemon/connect.rs" "advertise_udp_edge_addr(")
+        "pkgs/tincr: the pinned tincr advertises the UDP port on connect, remove advertise-udp-on-activate.patch"
+        [ ./advertise-udp-on-activate.patch ];
 
   cargoHash = "sha256-Mn6Z1EYVLRFCog8fheL2PDZynYEYvKPcRPbql+wpu0s=";
 
