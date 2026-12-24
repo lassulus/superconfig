@@ -15,6 +15,10 @@
   ];
   disabledModules = [ self.inputs.nix-grpc-store.nixosModules.server ];
 
+  # the NixOS builders compute these from the disk size (configs/nix.nix)
+  nix.settings.min-free = 20 * 1024 * 1024 * 1024;
+  nix.settings.max-free = 50 * 1024 * 1024 * 1024;
+
   services.nix-grpc-daemon = lib.mkIf config.nix.linux-builder.enable {
     extraSystems = config.nix.linux-builder.systems;
     # the VM is reached through nix-daemon's build hook, which the daemon

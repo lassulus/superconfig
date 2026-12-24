@@ -1,5 +1,4 @@
 {
-  lib,
   pkgs,
   ...
 }:
@@ -58,9 +57,4 @@
     }
   ];
   services.earlyoom.enable = true;
-
-  # farm builds fill the 232 GB root between GC runs; the builders' 20 GiB
-  # (configs/nix-farm/builder.nix) let it sit above the 90% DiskAlmostFull
-  # line, so collect garbage while building once less than 30 GiB are free
-  nix.settings.min-free = lib.mkForce (30 * 1024 * 1024 * 1024);
 }
