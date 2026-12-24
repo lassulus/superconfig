@@ -147,6 +147,9 @@
     # merge queue for Gitea, its CI is nixbot
     ../../configs/services/gitea-mq
 
+    # Mastodon (mastodier.ulus.io)
+    ../../configs/services/mastodon
+
     # radicle public seed (radicle.lassul.us)
     ../../configs/radicle.lassul.us.nix
     # radicle identity + node for this machine (/var/lib/rad)
