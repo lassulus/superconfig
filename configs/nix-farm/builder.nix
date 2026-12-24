@@ -44,11 +44,6 @@ in
           ];
         };
       };
-
-      # every farm build fills this store: nix collects garbage while building
-      # once less than 20 GiB are free
-      nix.settings.min-free = 20 * 1024 * 1024 * 1024;
-      nix.settings.max-free = 50 * 1024 * 1024 * 1024;
     }
 
     (lib.optionalAttrs (options ? systemd.tmpfiles) {
