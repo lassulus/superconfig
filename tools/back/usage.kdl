@@ -1,2 +1,2 @@
 bin "back"
-about "List reverse-tunnel call-homes (lassul.us/back.sh); `back ssh <host>` enters one"
+about "List reverse-tunnel call-homes (lassul.us/back.sh); `back ssh <host>` enters one, `back connect <host>` is an ssh ProxyCommand"

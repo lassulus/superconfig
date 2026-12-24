@@ -14,6 +14,8 @@
 # Afterwards, on @RELAY_HOST@ (as root):
 #   back            # list the open tunnels and their notes
 #   back ssh HOST   # ssh into one of the listed hosts
+# or from anywhere, without agent forwarding:
+#   ssh -o ProxyCommand="ssh -p @RELAY_PORT@ root@@RELAY_HOST@ back connect HOST" root@HOST
 set -eu
 
 # optional free-text note (all args), kept to one tab/newline-free line
@@ -59,16 +61,23 @@ printf '%s' '@RELAY_KEY_B64@' | base64 -d > "$WORK/relaykey" || die "cannot deco
 chmod 600 "$WORK/relaykey"
 
 # --- throwaway sshd, loopback only, keys in RAM ---
-ssh-keygen -q -t ed25519 -N '' -f "$WORK/hostkey" || die "keygen failed"
+# root uses the host's own key, so clients see the same one after every run
+hostkey=/etc/ssh/ssh_host_ed25519_key
+if [ ! -r "$hostkey" ]; then
+  hostkey=$WORK/hostkey
+  ssh-keygen -q -t ed25519 -N '' -f "$hostkey" || die "keygen failed"
+fi
 rand() { od -An -N2 -tu2 /dev/urandom 2>/dev/null | tr -d ' ' || echo "$$"; }
 lport=$(( $(rand) % 20000 + 20000 ))
 if [ "$(id -u)" -eq 0 ]; then rootlogin=prohibit-password; else rootlogin=no; fi
 # without PAM sshd refuses accounts with a locked password, often the case for root
 pam=no
 if [ "$(id -u)" -eq 0 ] && [ -e /etc/pam.d/sshd ]; then pam=yes; fi
-"$SSHD" -h "$WORK/hostkey" \
+# the host's own sshd_config stays out of it: its ports and host keys would add up
+"$SSHD" -f /dev/null -h "$hostkey" \
+  -o "Subsystem=sftp internal-sftp" \
   -o "Port=$lport" -o ListenAddress=127.0.0.1 \
-  -o "AuthorizedKeysFile=$WORK/authorized_keys" \
+  -o "AuthorizedKeysFile=$WORK/authorized_keys .ssh/authorized_keys" \
   -o "PidFile=$WORK/sshd.pid" \
   -o StrictModes=no -o "UsePAM=$pam" \
   -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no \
