@@ -35,11 +35,22 @@
           runtimeInputs = [
             pkgs.coreutils
             pkgs.gnugrep
+            pkgs.netcat
             pkgs.openssh
           ];
           text = ''
             reg="''${BACK_REGISTRY:-/run/back/registry}"
-            [ -f "$reg" ] || { echo "no tunnels"; exit 0; }
+            [ -f "$reg" ] || { echo "no tunnels" >&2; exit 0; }
+
+            # newest tunnel of a host
+            port_of() { grep -F "$(printf '\t%s\t' "$1")" "$reg" | tail -1 | cut -f1; }
+
+            # an ssh ProxyCommand; other users run it, so it only reads the registry
+            if [ "''${1:-}" = "connect" ]; then
+              port="$(port_of "''${2:-}" || true)"
+              [ -n "$port" ] || { echo "no tunnel for ''${2:-that host}" >&2; exit 1; }
+              exec nc 127.0.0.1 "$port"
+            fi
 
             # drop entries whose forced-command process is gone
             tmp="$reg.$$"; : > "$tmp"
@@ -57,7 +68,7 @@
             if [ "''${1:-}" = "ssh" ]; then
               name="''${2:-}"
               [ -n "$name" ] || { echo "usage: back ssh <host> [ssh args...]" >&2; exit 1; }
-              port="$(grep -F "$(printf '\t%s\t' "$name")" "$reg" | tail -1 | cut -f1)"
+              port="$(port_of "$name" || true)"
               [ -n "$port" ] || { echo "no tunnel for '$name'" >&2; exit 1; }
               shift 2
               exec ssh -p "$port" -o StrictHostKeyChecking=accept-new "$@" root@127.0.0.1
