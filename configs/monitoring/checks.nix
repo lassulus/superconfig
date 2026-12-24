@@ -62,6 +62,7 @@ in
       (https "helios" "https://vote.lassul.us/")
       (https "gitea" "https://git.lassul.us/api/healthz")
       (https "nixbot" "https://ci.lassul.us/health")
+      (https "mastodon" "https://mastodier.ulus.io/health")
       {
         name = "health-dav";
         group = "https";
