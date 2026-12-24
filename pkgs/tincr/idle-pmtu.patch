@@ -1,0 +1,57 @@
+From 5b1a9a568973f46c2b866ae4e199fb2cc1efb73f Mon Sep 17 00:00:00 2001
+From: Hermes <hermes@lassul.us>
+Date: Wed, 23 Dec 2026 21:35:21 +0100
+Subject: [PATCH] tincd: revalidate an idle UDP path at its measured MTU
+
+An idle path is revalidated from nothing: minmtu drops to 0 and PMTU
+discovery starts over. Discovery only runs while data flows, so a peer
+that sends a short burst every minute never finishes it. Unless the
+kernel happens to have the path MTU cached (10 minutes after an ICMP
+error), the first probe is lost, the next ones climb from 861 to 1003,
+and then the path is idle again. Every packet above that is sent via the
+nexthop although direct UDP works, and is lost when a relay on that
+route drops it.
+
+Seen between radio and shodan: "directly with UDP", pmtu 1399 (min 1003
+max 1439), all 1200-byte pings lost, small ones fine.
+
+Probe the size that fit before along with the first small probe, so data
+is back on UDP after one round trip.
+---
+ crates/tincd/src/daemon/tx_control.rs | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/crates/tincd/src/daemon/tx_control.rs b/crates/tincd/src/daemon/tx_control.rs
+index 158ff354..eabb9bfe 100644
+--- a/crates/tincd/src/daemon/tx_control.rs
++++ b/crates/tincd/src/daemon/tx_control.rs
+@@ -385,8 +385,10 @@ impl Daemon {
+                 p.udp_needs_cold_revalidation(now, timeout),
+             )
+         });
++        let mut measured = 0;
+         if timed_out || cold_stale {
+             if cold_stale {
++                measured = tunnel.path.minmtu();
+                 log::info!(target: "tincd::net",
+                            "UDP path to {target_name} is idle; revalidating before data");
+             } else {
+@@ -450,6 +452,15 @@ impl Daemon {
+             nw |= outcome.needs_write;
+             let mut sent = outcome.udp_sent;
+ 
++            // An idle path most likely still carries what it did before.
++            // Discovery is driven by data, so short bursts would never get
++            // back to that size and everything larger would stay relayed.
++            if measured > 0 {
++                let outcome = self.send_udp_probe(target, target_name, measured);
++                nw |= outcome.needs_write;
++                sent |= outcome.udp_sent;
++            }
++
+             // send_locally is a side-channel to choose_udp_address;
+             // no early-return between set/clear.
+             if self.settings.local_discovery {
+-- 
+2.56.1
+
