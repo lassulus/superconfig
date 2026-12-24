@@ -7,6 +7,39 @@
 let
   ip4 = "95.217.192.59";
   ip6 = "2a01:4f9:4a:4f1a::2";
+  # A public zone: signed here, transferred to the Hetzner secondaries
+  # (secondary entry of the domain in Hetzner Robot, primary = ip4).
+  publicZone = domain: {
+    inherit domain;
+    file = "${./. + "/${domain}.zone"}";
+    notify = [
+      "hetzner_ip4_1"
+      "hetzner_ip4_2"
+      "hetzner_ip4_3"
+      "hetzner_ip6_1"
+      "hetzner_ip6_2"
+      "hetzner_ip6_3"
+    ];
+    acl = [
+      "hetzner_ip4_1"
+      "hetzner_ip4_2"
+      "hetzner_ip4_3"
+      "hetzner_ip6_1"
+      "hetzner_ip6_2"
+      "hetzner_ip6_3"
+    ];
+    dnssec-signing = true;
+    dnssec-policy = "rsa2k";
+    # Disable zone file syncing since the zone file is in the read-only Nix store
+    # This prevents "flush event failed" errors when knot tries to write DNSSEC updates
+    zonefile-sync = "-1";
+    # Load zone changes from journal instead of rewriting the zone file
+    # Required when DNSSEC signing is enabled with read-only zone files
+    # Use difference-no-serial to auto-increment serial based on serial-policy
+    zonefile-load = "difference-no-serial";
+    serial-policy = "dateserial";
+    journal-content = "all";
+  };
   # Delegated from lassul.us (NS ns1 only, the Hetzner secondaries never see
   # them) so lego can do DNS-01 for *.review.lassul.us (configs/crit-proxy.nix),
   # *.pds.lassul.us (configs/services/git/pds.nix) and *.c3gsm.lassul.us
@@ -193,37 +226,8 @@ in
       ];
 
       zone = [
-        {
-          domain = "lassul.us";
-          file = "${./lassul.us.zone}";
-          notify = [
-            "hetzner_ip4_1"
-            "hetzner_ip4_2"
-            "hetzner_ip4_3"
-            "hetzner_ip6_1"
-            "hetzner_ip6_2"
-            "hetzner_ip6_3"
-          ];
-          acl = [
-            "hetzner_ip4_1"
-            "hetzner_ip4_2"
-            "hetzner_ip4_3"
-            "hetzner_ip6_1"
-            "hetzner_ip6_2"
-            "hetzner_ip6_3"
-          ];
-          dnssec-signing = true;
-          dnssec-policy = "rsa2k";
-          # Disable zone file syncing since the zone file is in the read-only Nix store
-          # This prevents "flush event failed" errors when knot tries to write DNSSEC updates
-          zonefile-sync = "-1";
-          # Load zone changes from journal instead of rewriting the zone file
-          # Required when DNSSEC signing is enabled with read-only zone files
-          # Use difference-no-serial to auto-increment serial based on serial-policy
-          zonefile-load = "difference-no-serial";
-          serial-policy = "dateserial";
-          journal-content = "all";
-        }
+        (publicZone "lassul.us")
+        (publicZone "ulus.io")
         (acmeZone "_acme-challenge.review.lassul.us")
         (acmeZone "_acme-challenge.pds.lassul.us")
         (acmeZone "_acme-challenge.c3gsm.lassul.us")
