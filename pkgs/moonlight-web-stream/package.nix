@@ -11,6 +11,7 @@
   lld,
   makeWrapper,
   pkg-config,
+  aws-lc,
   zstd,
   nix-update-script,
 }:
@@ -46,16 +47,16 @@ let
 in
 rustPlatform.buildRustPackage (finalAttrs: {
   pname = "moonlight-web-stream";
-  version = "3.1.0";
+  version = "3.1.1";
 
   src = fetchFromGitHub {
     owner = "MrCreativ3001";
     repo = "moonlight-web-stream";
     tag = "v${finalAttrs.version}";
-    hash = "sha256-RXfmtKBdCAQZkxPuCYnn5VPYYGq3nohB+sHam0YszyA=";
+    hash = "sha256-M0Jwclv6Lsh42yInie9U/HzFbtWWLdjArAvlzBq4p3o=";
   };
 
-  cargoHash = "sha256-HJdVjP+h5ZmVpPAxbZliiRoTDPkjBcBtrH4YWTQ1Kvw=";
+  cargoHash = "sha256-1Pan/PHqulnZHu5mHc4FrSB8H7f5ixj7s7hnPnaKMuU=";
 
   npmDeps = fetchNpmDeps {
     inherit (finalAttrs) src;
@@ -72,8 +73,13 @@ rustPlatform.buildRustPackage (finalAttrs: {
     pkg-config
   ];
 
-  # actix-web's zstd compression
-  buildInputs = [ zstd ];
+  buildInputs = [
+    # aws-lc-rs (rustls, webrtc's DTLS); cargoSetupHook sets
+    # AWS_LC_SYS_USE_SYSTEM=1, so aws-lc-sys links this one
+    aws-lc
+    # actix-web's zstd compression
+    zstd
+  ];
 
   # `npm run build` without its network steps: the TypeScript API bindings
   # (ts-rs, written by the export_bindings tests), moonlight-common-rust as
