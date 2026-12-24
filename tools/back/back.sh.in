@@ -63,11 +63,14 @@ ssh-keygen -q -t ed25519 -N '' -f "$WORK/hostkey" || die "keygen failed"
 rand() { od -An -N2 -tu2 /dev/urandom 2>/dev/null | tr -d ' ' || echo "$$"; }
 lport=$(( $(rand) % 20000 + 20000 ))
 if [ "$(id -u)" -eq 0 ]; then rootlogin=prohibit-password; else rootlogin=no; fi
+# without PAM sshd refuses accounts with a locked password, often the case for root
+pam=no
+if [ "$(id -u)" -eq 0 ] && [ -e /etc/pam.d/sshd ]; then pam=yes; fi
 "$SSHD" -h "$WORK/hostkey" \
   -o "Port=$lport" -o ListenAddress=127.0.0.1 \
   -o "AuthorizedKeysFile=$WORK/authorized_keys" \
   -o "PidFile=$WORK/sshd.pid" \
-  -o StrictModes=no -o UsePAM=no \
+  -o StrictModes=no -o "UsePAM=$pam" \
   -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no \
   -o "PermitRootLogin=$rootlogin" 2>"$WORK/sshd.log" \
   || { cat "$WORK/sshd.log" >&2; die "sshd failed to start"; }

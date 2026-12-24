@@ -49,12 +49,15 @@
                 printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$port" "$host" "$user" "$ip" "$ts" "$pid" "$comment" >> "$tmp"
               fi
             done < "$reg"
-            mv "$tmp" "$reg"
+            # keep the file itself: it belongs to the relay user, a root-owned
+            # replacement would lock out every later call-home
+            cat "$tmp" > "$reg"
+            rm "$tmp"
 
             if [ "''${1:-}" = "ssh" ]; then
               name="''${2:-}"
               [ -n "$name" ] || { echo "usage: back ssh <host> [ssh args...]" >&2; exit 1; }
-              port="$(grep -F "$(printf '\t%s\t' "$name")" "$reg" | head -1 | cut -f1)"
+              port="$(grep -F "$(printf '\t%s\t' "$name")" "$reg" | tail -1 | cut -f1)"
               [ -n "$port" ] || { echo "no tunnel for '$name'" >&2; exit 1; }
               shift 2
               exec ssh -p "$port" -o StrictHostKeyChecking=accept-new "$@" root@127.0.0.1

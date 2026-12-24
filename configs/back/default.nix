@@ -38,8 +38,10 @@ let
     ip=''${SSH_CONNECTION%% *}
     printf '%s	%s	%s	%s	%s	%s	%s\n' "$port" "$host" "$user" "$ip" "$(${pkgs.coreutils}/bin/date -u +%FT%TZ)" "$$" "$comment" >> "$reg"
     dereg() { ${pkgs.gawk}/bin/awk -F'	' -v p=$$ '$6!=p' "$reg" > "$reg.$$" 2>/dev/null && mv "$reg.$$" "$reg" || true; }
-    trap dereg EXIT INT TERM HUP
-    while :; do sleep 3600; done
+    trap dereg EXIT
+    trap 'exit 0' INT TERM HUP
+    # sshd sends no signal when the client goes away, so watch our sshd process
+    while kill -0 "$PPID" 2>/dev/null; do sleep 10; done
   '';
 in
 {
