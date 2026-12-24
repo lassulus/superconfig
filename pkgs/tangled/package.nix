@@ -17,15 +17,15 @@
 # tangled.org's until a self-hosted frontend is supported.
 rustPlatform.buildRustPackage {
   pname = "knot-server";
-  version = "0-unstable-2026-12-23";
+  version = "0-unstable-2026-12-24";
 
   src = fetchgit {
     url = "https://tangled.org/tangled.org/core";
-    rev = "f71fc3f5eb4c44ddd8d2a97c24a07bda58fcd7c0";
-    hash = "sha256-SH9ZYuzzFc2g7hUT5YNthqRCRpN4f01UlEtLDxXzCZ0=";
+    rev = "85469490e1e20fcee211372a3286d925fcd62b4e";
+    hash = "sha256-xvsSZrxm8vDixnF10zksamrrz3f013vvQ+6HhEOYb60=";
   };
 
-  cargoHash = "sha256-k4tOx99mjzdnrnKgFnZvYoeLV+g7H2onuvmDCMZS2k0=";
+  cargoHash = "sha256-yShsi51B9VQENCf+36G6j2f0R3AE6blIj/BGAhN/PNE=";
   nativeBuildInputs = [
     cmake
     perl
