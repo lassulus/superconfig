@@ -16,12 +16,12 @@ let
   };
 
   # The primary and the three Hetzner secondaries (configs/dns/knot.nix).
-  soa = name: server: {
-    inherit name;
+  soa = domain: name: server: {
+    name = if domain == "lassul.us" then name else "${domain} ${name}";
     group = "dns";
     url = server;
     dns = {
-      query-name = "lassul.us";
+      query-name = domain;
       query-type = "SOA";
     };
     conditions = [ "[DNS_RCODE] == NOERROR" ];
@@ -71,10 +71,14 @@ in
           certValid
         ];
       }
-      (soa "ns1" "95.217.192.59")
-      (soa "ns1.first-ns.de" "213.239.242.238")
-      (soa "robotns2.second-ns.de" "213.133.100.103")
-      (soa "robotns3.second-ns.com" "193.47.99.3")
+      (soa "lassul.us" "ns1" "95.217.192.59")
+      (soa "lassul.us" "ns1.first-ns.de" "213.239.242.238")
+      (soa "lassul.us" "robotns2.second-ns.de" "213.133.100.103")
+      (soa "lassul.us" "robotns3.second-ns.com" "193.47.99.3")
+      (soa "ulus.io" "ns1" "95.217.192.59")
+      (soa "ulus.io" "ns1.first-ns.de" "213.239.242.238")
+      (soa "ulus.io" "robotns2.second-ns.de" "213.133.100.103")
+      (soa "ulus.io" "robotns3.second-ns.com" "193.47.99.3")
       (tls "smtps" "tls://mail.lassul.us:465")
       (tls "imaps" "tls://mail.lassul.us:993")
       # Stalwart behind nginx (configs/stalwart): anonymous requests get a

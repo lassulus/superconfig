@@ -8,7 +8,7 @@ let
   ip4 = "95.217.192.59";
   ip6 = "2a01:4f9:4a:4f1a::2";
   # A public zone: signed here, transferred to the Hetzner secondaries
-  # (secondary entry of the domain in Hetzner Robot, primary = ip4).
+  # (a "Secondary" DNS zone in the Hetzner Console, primaries ip4 and ip6).
   publicZone = domain: {
     inherit domain;
     file = "${./. + "/${domain}.zone"}";
