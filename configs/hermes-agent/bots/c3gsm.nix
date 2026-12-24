@@ -29,8 +29,8 @@ in
     settings.group_sessions_per_user = false;
 
     settings.model = {
-      provider = "anthropic";
-      default = "claude-opus-5-5";
+      provider = "custom:ai";
+      default = "qwen";
     };
 
     # No command approval prompts (lass): everyone in the room talks to the
@@ -47,7 +47,12 @@ in
         context_length = 131072;
       }
     ];
-    # `/model qwen` switches the session to it.
+    # The default is qwen. `/model claude --once` answers only the next message
+    # with Claude, `/model claude` switches the session, `/model reset` goes back.
+    settings.model_aliases.claude = {
+      model = "claude-opus-5-5";
+      provider = "anthropic";
+    };
     settings.model_aliases.qwen = {
       model = "qwen";
       provider = "custom:ai";
