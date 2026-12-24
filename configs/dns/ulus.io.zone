@@ -1,0 +1,21 @@
+; served like lassul.us.zone (configs/dns/knot.nix), the serial is ignored here too
+@ 3600 IN SOA ns1.lassul.us. hostmaster.lassul.us. 1 7200 3600 86400 3600
+
+@ 3600 IN NS ns1.lassul.us.
+@ 3600 IN NS ns1.first-ns.de.
+@ 3600 IN NS robotns2.second-ns.de.
+@ 3600 IN NS robotns3.second-ns.com.
+
+$TTL 600
+
+@ IN A 95.217.192.59
+@ IN AAAA 2a01:4f9:4a:4f1a::2
+* IN CNAME neoprism.lassul.us.
+
+;; No mail from or to this domain
+@ IN MX 0 .
+@ IN TXT "v=spf1 -all"
+_dmarc IN TXT "v=DMARC1; p=reject; adkim=s; aspf=s"
+
+@ IN CAA 0 issue "letsencrypt.org"
+@ IN CAA 0 iodef "mailto:caa@lassul.us"
