@@ -10,8 +10,8 @@ let
   src = fetchFromGitHub {
     owner = "Mic92";
     repo = "tincr";
-    rev = "ce98e8e9d40de5d644bf4a5857d9626e0bd40e24";
-    hash = "sha256-snH7Q9t5KGPb0u9eoBCP1Whl576CE9EneRs9/SvlKtA=";
+    rev = "43de9c59bddd73c26d0bf5f726a2d070f832b219";
+    hash = "sha256-u8Q9VBebUDxZlq6OPaB9PVXCIHdIAExCiokXkdEFExs=";
   };
 
   # Reads the pinned source at eval time (a locked fetch, no IFD). Skipped
@@ -31,7 +31,7 @@ let
 in
 rustPlatform.buildRustPackage {
   pname = "tincr";
-  version = "0-unstable-2026-12-22";
+  version = "0-unstable-2026-12-23";
 
   inherit src;
 
@@ -48,7 +48,7 @@ rustPlatform.buildRustPackage {
         "pkgs/tincr: the pinned tincr advertises the UDP port on connect, remove advertise-udp-on-activate.patch"
         [ ./advertise-udp-on-activate.patch ];
 
-  cargoHash = "sha256-Mn6Z1EYVLRFCog8fheL2PDZynYEYvKPcRPbql+wpu0s=";
+  cargoHash = "sha256-tLfdQF4OTLnkDKct1FAOFbPL3VRY5G9FtkqUFS494AY=";
 
   # Just the deployable bin crates; --workspace would pull tinc-ffi's cc.
   cargoBuildFlags = [
