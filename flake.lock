@@ -161,11 +161,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797404884,
-        "narHash": "sha256-1SE2QJcPmkS5xJ+Qh2ec1Rm2FL3sXR/L4xKD7YrDXeo=",
+        "lastModified": 1798197239,
+        "narHash": "sha256-HAldEYjHSWp30x2yAWi/TprAW0MBoRDOloEiuKr3cIM=",
         "owner": "lassulus",
         "repo": "droid-nix",
-        "rev": "b6422637a851dbd7160cb78a51016e20e874366a",
+        "rev": "50fd62452875e23eabab53609bc7d167b050cb88",
         "type": "github"
       },
       "original": {
