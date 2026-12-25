@@ -45,7 +45,7 @@ in
     smtp = {
       createLocally = false;
       port = config.lass.servicePorts.stalwart-smtp;
-      fromAddress = "Mastodier <mastodon@lassul.us>";
+      fromAddress = "Mastodierulus <mastodon@lassul.us>";
     };
     extraConfig = {
       # visitors land on the first account's profile (@me) instead of the
