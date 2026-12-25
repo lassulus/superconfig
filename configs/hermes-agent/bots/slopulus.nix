@@ -56,6 +56,34 @@ let
     '';
   };
 
+  # pinentry for rbw: answers GETPIN with slopulus' vaultwarden master
+  # password from the hermes-agent credential (LoadCredential below), so
+  # rbw-agent unlocks without a prompt, also again after its lock_timeout.
+  # Only works for an rbw-agent started inside hermes-agent.service.
+  rbw-pinentry = pkgs.writeShellApplication {
+    name = "rbw-pinentry";
+    runtimeInputs = [
+      pkgs.coreutils
+      pkgs.gnused
+    ];
+    text = ''
+      echo "OK Pleased to meet you"
+      while IFS= read -r line; do
+        case $line in
+          GETPIN*)
+            pin=$(sed 's/%/%25/g' /run/credentials/hermes-agent.service/vaultwarden-password)
+            printf 'D %s\nOK\n' "$pin"
+            ;;
+          BYE*)
+            echo OK
+            exit 0
+            ;;
+          *) echo OK ;;
+        esac
+      done
+    '';
+  };
+
 in
 {
   lass.ports = {
@@ -94,6 +122,10 @@ in
       self.packages.${pkgs.stdenv.hostPlatform.system}.tg
       # GitHub PRs and CI logs for the cron scripts (heartbeat, update-PR fixer)
       pkgs.gh
+      # slopulus@lassul.us on vault.lassul.us (configs/vaultwarden.nix):
+      # `rbw get <name>` for the logins lass shares into the clankulus org's
+      # "hermes" collection; unlocks through rbw-pinentry.
+      pkgs.rbw
     ];
 
     # Home Assistant (acheron, configs/hass) left hermes core for the
@@ -377,7 +409,37 @@ in
       ${pkgs.findutils}/bin/find ${config.services.hermes-agent.stateDir}/.hermes/skills \
         ! -perm -u+w -exec ${pkgs.coreutils}/bin/chmod u+w {} +
     ''}"
+    # rbw keeps its config in ~/.config/rbw; point it at the vaultwarden
+    # account and the credential pinentry.
+    "${pkgs.writeShellScript "hermes-rbw-config" ''
+      set -eu
+      ${lib.getExe pkgs.rbw} config set email slopulus@lassul.us
+      ${lib.getExe pkgs.rbw} config set base_url https://vault.lassul.us
+      ${lib.getExe pkgs.rbw} config set pinentry ${lib.getExe rbw-pinentry}
+    ''}"
   ];
+  systemd.services.hermes-agent.serviceConfig.LoadCredential = [
+    "vaultwarden-password:${config.secrets.store.hermes-vaultwarden.files.master-password.path}"
+  ];
+
+  # Master password of slopulus@lassul.us on vault.lassul.us (member of the
+  # clankulus org, "hermes" collection read-only), entered at the prompt.
+  secrets.store.hermes-vaultwarden = {
+    prompts.master-password.description = "vault.lassul.us master password of slopulus@lassul.us";
+    files.master-password = { };
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "hermes-vaultwarden";
+          runtimeInputs = [ pkgs.coreutils ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            tr -d '\n' < "$prompts/master-password" > "$out/master-password"
+          '';
+        }
+      );
+  };
 
   # Matrix bot access token for @slopulus:lassul.us (minted against the neoprism
   # Synapse). The prompt value is stored once as a file.
