@@ -48,6 +48,10 @@ in
       fromAddress = "Mastodier <mastodon@lassul.us>";
     };
     extraConfig = {
+      # visitors land on the first account's profile (@me) instead of the
+      # empty Explore page
+      SINGLE_USER_MODE = "true";
+
       SMTP_DOMAIN = "lassul.us";
       SMTP_AUTH_METHOD = "none";
       SMTP_ENABLE_STARTTLS_AUTO = "false";
