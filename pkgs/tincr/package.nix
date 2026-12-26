@@ -10,8 +10,8 @@ let
   src = fetchFromGitHub {
     owner = "Mic92";
     repo = "tincr";
-    rev = "781c33b551f6427da8aed127685179b1525e4d7a";
-    hash = "sha256-IokdngMkovcXKoTTcebtohndLXOJEx2TG2Ry5BaUQv4=";
+    rev = "a1325728c8b8aa26f9dec66e303f87c62e3a99c8";
+    hash = "sha256-/vFbPEGStRahXip3Xl6jCsqqBmALVsZCgelj0xbjWkk=";
   };
 
   # Reads the pinned source at eval time (a locked fetch, no IFD). Skipped
@@ -31,7 +31,7 @@ let
 in
 rustPlatform.buildRustPackage {
   pname = "tincr";
-  version = "0-unstable-2026-12-24";
+  version = "0-unstable-2026-12-25";
 
   inherit src;
 
@@ -75,7 +75,9 @@ rustPlatform.buildRustPackage {
   ];
   buildInputs = [ openssl ];
 
+  # The tinc CLI is part of the tincd binary, picked by its name.
   postInstall = ''
+    ln -s tincd $out/bin/tinc
     installManPage man/*.[0-9]
   '';
 
