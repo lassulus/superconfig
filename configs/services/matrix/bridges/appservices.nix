@@ -80,6 +80,17 @@ let
       ];
       receive_ephemeral = true;
     };
+    mastodon = {
+      # tools/mastodon-bridge, ours, not a mautrix project
+      service = "mastodon-bridge";
+      port = 29338;
+      sender_localpart = "wYNB0v2pXFDsoR9HNDpZwBJuj2gCLTpa";
+      namespaces.users = [
+        (user "^@mastodonbot:lassul\\.us$")
+        (user "^@mastodon_.*:lassul\\.us$")
+      ];
+      receive_ephemeral = true;
+    };
     steam = {
       # pkgs/matrix-steam-bridge, not a mautrix project
       service = "matrix-steam-bridge";

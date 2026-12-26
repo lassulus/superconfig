@@ -8,6 +8,7 @@ in
 {
   imports = [
     ./appservices.nix
+    ./mastodon-bridge.nix
     ./matrix-steam-bridge.nix
     ./matrix-threema-bridge.nix
     ./mautrix-discord.nix
