@@ -119,6 +119,9 @@
   nix-rosetta-builder = {
     enable = true;
     potentiallyInsecureExtraNixosModule = {
+      # the flake's nixpkgs instance: the VM's image needs its vmTools
+      # (overlays/fixes/vmtools.nix), and the VM the security overlays
+      nixpkgs.pkgs = self.pkgs.aarch64-linux;
       # Fix DNS resolution in the VM
       networking.nameservers = [
         "8.8.8.8"
