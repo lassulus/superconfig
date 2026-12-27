@@ -45,5 +45,6 @@
   environment.systemPackages = [
     self.packages.${pkgs.stdenv.hostPlatform.system}.nm-dmenu
     pkgs.wirelesstools
+    pkgs.wifitui
   ];
 }
