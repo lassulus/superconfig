@@ -4,7 +4,7 @@
     virtualHosts = {
       "lassul.us" = {
         locations."= /.well-known/matrix/server".extraConfig = ''
-          add_header Content-Type application/json;
+          default_type application/json;
           return 200 '${
             builtins.toJSON {
               "m.server" = "matrix.lassul.us:443";
@@ -12,7 +12,7 @@
           }';
         '';
         locations."= /.well-known/matrix/client".extraConfig = ''
-          add_header Content-Type application/json;
+          default_type application/json;
           add_header Access-Control-Allow-Origin *;
           return 200 '${
             builtins.toJSON {

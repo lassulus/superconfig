@@ -14,14 +14,9 @@ final: prev: {
   git-phone =
     (prev.gitMinimal.override {
       # translations (14 MiB)
-      nlsSupport = false;
+      withGettext = false;
     }).overrideAttrs
       (old: {
-        # git-sh-i18n.sh keeps a dead reference to gettext (25 MiB) even
-        # with NO_GETTEXT
-        postPatch = old.postPatch + ''
-          substituteInPlace git-sh-i18n.sh --replace-fail ${prev.gettext} /no-gettext
-        '';
         # Each helper binary carries its own copy of libgit (3 MiB each), and
         # bin/ has copies of libexec/git-core/ binaries.
         postInstall = old.postInstall + ''

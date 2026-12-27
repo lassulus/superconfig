@@ -19,6 +19,7 @@
 {
   config,
   lib,
+  options,
   pkgs,
   self,
   ...
@@ -50,6 +51,19 @@ in
     inherit domain;
     # with the starlette fix (overlays/security/cve-2026-155725.nix)
     packages.python = pkgs.nixbotPython;
+    # nixbot's default builds nixpkgs' nix-eval-jobs against Nix 2.35, but
+    # nix-eval-jobs 2.36 needs Nix 2.36 (nix/store/derivation/full-inputs.hh).
+    # nixpkgs' own package pairs them, and 2.36 has all the Nix patches
+    # nixbot adds to older ones.
+    packages.nix-eval-jobs =
+      let
+        default = options.services.nixbot.packages.nix-eval-jobs.default;
+        minor = p: lib.versions.majorMinor p.version;
+      in
+      assert lib.assertMsg (
+        minor default != minor default.nixComponents
+      ) "nixbot's nix-eval-jobs matches its Nix again; drop services.nixbot.packages.nix-eval-jobs";
+      pkgs.nix-eval-jobs;
     nginx.enableACME = true;
     # slopulus (Hermes) restarts builds that failed for transient reasons
     admins = [

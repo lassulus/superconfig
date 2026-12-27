@@ -11,8 +11,6 @@ in
 {
   services.mautrix-whatsapp = {
     enable = true;
-    # use pure-Go olm implementation to avoid the insecure libolm dependency
-    package = pkgs.mautrix-whatsapp.override { withGoolm = true; };
     environmentFile = config.secrets.store.mautrix-whatsapp.files.env.path;
     settings = {
       homeserver = {

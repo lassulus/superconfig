@@ -1,5 +1,6 @@
 {
   lib,
+  options,
   ...
 }:
 
@@ -171,6 +172,13 @@
   services.nginx.virtualHosts."lassul.us" = {
     default = lib.mkForce false;
   };
+
+  # The proxies here go to .r names, which nginx resolves once at startup.
+  # They can't go stale: they come from this machine's own /etc/hosts
+  # (configs/kartei.nix), with fixed retiolum addresses.
+  services.nginx.checkConfig.skips = options.services.nginx.checkConfig.skips.default ++ [
+    "stale_dns_cache"
+  ];
 
   # riot VM (HFOS): fresh libvirt guest on a dedicated bridged public IP.
   # Bridged onto ext-br with its own Hetzner MAC, so libvirt manages no

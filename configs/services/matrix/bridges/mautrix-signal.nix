@@ -11,8 +11,6 @@ in
 {
   services.mautrix-signal = {
     enable = true;
-    # use pure-Go olm implementation to avoid the insecure libolm dependency
-    package = pkgs.mautrix-signal.override { withGoolm = true; };
     environmentFile = config.secrets.store.mautrix-signal.files.env.path;
     settings = {
       homeserver = {

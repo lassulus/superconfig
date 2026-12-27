@@ -47,12 +47,15 @@ in
             </body>
             </html>
           ''} local;
+          # proxy_pass isn't safe inside `if`, return is: 418 goes to @zip
+          error_page 418 = @zip;
           if ($args = zip) {
-            proxy_pass http://127.0.0.1:${toString config.lass.servicePorts.flax-zip};
+            return 418;
           }
           create_full_put_path on;
         '';
       };
+      locations."@zip".proxyPass = "http://127.0.0.1:${toString config.lass.servicePorts.flax-zip}";
       # the root listing without the link and ?zip
       locations."= /" = lib.mkIf (!zipRoot) {
         root = dir;
