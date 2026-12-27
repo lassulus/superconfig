@@ -82,7 +82,6 @@ in
   services.nginx.virtualHosts."c.krebsco.de" = {
     enableACME = true;
     addSSL = true;
-    serverAliases = [ "c.krebsco.de" ];
     locations."/".extraConfig = ''
       if ($request_method != GET) {
         return 403;
@@ -97,7 +96,6 @@ in
   services.nginx.virtualHosts."p.krebsco.de" = {
     enableACME = true;
     addSSL = true;
-    serverAliases = [ "p.krebsco.de" ];
     locations."/".extraConfig = ''
       if ($request_method = 'OPTIONS') {
         return 204;
