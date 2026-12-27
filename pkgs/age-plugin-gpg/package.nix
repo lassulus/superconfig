@@ -3,7 +3,7 @@
   rustPlatform,
   fetchFromGitHub,
   pkg-config,
-  nettle,
+  nettle_3,
   nix-update-script,
 }:
 rustPlatform.buildRustPackage (finalAttrs: {
@@ -21,15 +21,22 @@ rustPlatform.buildRustPackage (finalAttrs: {
   # smartcard stub in gpg-agent), e.g. on hosts generating clan vars.
   patches = [ ./keyring-fallback.patch ];
 
+  # cargo update -p nettle-sys --precise 2.3.2: 2.3.1's bindgen 0.70 writes
+  # wrong struct sizes with the clang 23 of nixpkgs. Upstream master has it
+  # too (a72fee4b); drop with the next release.
+  cargoPatches = [ ./nettle-sys-2.3.2.patch ];
+
   # not cargoLock.lockFile from src: reading it is import from derivation
-  cargoHash = "sha256-lmy5MCCuYwHThobQhk/mRbWrSyHdwniARNbBfmZaeQk=";
+  cargoHash = "sha256-V3uG1S3OyNoOFwEOH0ae/LLC8tWuOoJ6g4Ooh+HIjrU=";
 
   nativeBuildInputs = [
     pkg-config
     rustPlatform.bindgenHook
   ];
 
-  buildInputs = [ nettle ];
+  # nettle-sys 2.x wants nettle/pgp.h, gone in nettle 4 (nixpkgs' sequoia-sq
+  # uses nettle_3 as well)
+  buildInputs = [ nettle_3 ];
 
   passthru.updateScript = nix-update-script { extraArgs = [ "--flake" ]; };
 
