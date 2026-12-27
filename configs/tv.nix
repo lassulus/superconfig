@@ -57,10 +57,7 @@ let
         "--cookies"
         "/var/lib/tv/youtube-cookies.txt"
       ];
-      # CVE-2026-145314, see overlays/security/cve-2026-145314.nix
-      ffmpeg = lib.getExe' (pkgs.ffmpeg-headless.overrideAttrs (old: {
-        patches = old.patches ++ [ ../overlays/security/cve-2026-145314.patch ];
-      })) "ffmpeg";
+      ffmpeg = lib.getExe' pkgs.ffmpeg-headless "ffmpeg";
       llm_url = "https://generativelanguage.googleapis.com/v1beta/openai/";
       llm_model = "gemini-3.5-flash-lite";
       llm_key_file = "/run/credentials/tv.service/gemini";
