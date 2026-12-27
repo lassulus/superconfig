@@ -4,7 +4,8 @@
   self,
   ...
 }:
-# The Mac mini: an always-on builder, no desktop use. pmset (sleep 0,
+# The Mac mini: an always-on builder, no desktop use of its own (dbalan
+# gets Screen Sharing, ./remote-desktop.nix). pmset (sleep 0,
 # disksleep 0, autorestart 1) was set by hand.
 {
   imports = [
@@ -15,6 +16,8 @@
     ../../configs/nix-farm/builder-darwin.nix
     # builds aarch64-darwin for Mic92's CI (tribuchet hub on eve)
     ../../configs/nix-farm/tribuchet-worker.nix
+    # Screen Sharing for dbalan
+    ./remote-desktop.nix
   ];
 
   # Used for backwards compatibility, please read the changelog before changing.
