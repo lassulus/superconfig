@@ -1028,7 +1028,11 @@ echo "$d/video.mp4"
 		if err != nil {
 			t.Fatal(err)
 		}
-		if took := time.Since(begin); took < 2*time.Second {
+		// the source once at that rate takes 2.5 s, less the second's worth
+		// the limiter lets through at once. ffmpeg fetches more (it drops the
+		// first request when it seeks to the index), but how much depends on
+		// timing. Unpaced it takes ~0.2 s.
+		if took := time.Since(begin); took < 1500*time.Millisecond {
 			t.Errorf("%s: prepared in %v, faster than prepare_write_rate allows", c.ID, took)
 		}
 		if atoms := mp4Atoms(t, filepath.Join(dir, file)); slices.Index(atoms, "moov") > slices.Index(atoms, "mdat") {
