@@ -147,6 +147,8 @@ in
       "/api/" = {
         proxyPass = "http://127.0.0.1:${toString httpPort}";
         recommendedProxySettings = true;
+        # release assets (APKs)
+        extraConfig = "client_max_body_size 1G;";
       };
       "= /robots.txt".alias = ./robots.txt;
     };
