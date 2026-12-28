@@ -8,6 +8,7 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
+import android.util.Log;
 import android.view.View;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
@@ -21,17 +22,25 @@ import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 import androidx.webkit.WebSettingsCompat;
 import androidx.webkit.WebViewFeature;
+import java.util.function.Consumer;
 
 /**
  * The Hermes Webapp in a WebView; its GPT-Live voice chat is the call. The page tells the app
- * through `Assist` when a call starts and ends, and CallService keeps the app in the foreground
- * meanwhile. The WebView's window always counts as visible, so Chromium never pauses the page:
- * the call goes on behind other apps and with the screen off. ASSIST and VOICE_COMMAND start a
- * call (the page asks autostart(), or gets the assistautostart event once loaded); during a call
- * the same event hangs it up, and so does the headset button (CallService's media session).
+ * through `Assist` when a call starts and ends; CallService keeps the app in the foreground and
+ * CallConnectionService holds a Telecom call meanwhile. The WebView's window always counts as
+ * visible, so Chromium never pauses the page: the call goes on behind other apps and with the
+ * screen off. ASSIST and VOICE_COMMAND start a call (the page asks autostart(), or gets the
+ * assistautostart event once loaded); during a call they hang it up, as does the headset button
+ * (through Telecom).
  */
 public class MainActivity extends Activity {
     private static final String URL = "https://hermes.lassul.us";
+    private static final String TAG = CallService.TAG;
+    // Ends the page's call, never starts one: a page that handles assisthangup cancels it, an
+    // older one only has the assistautostart toggle, which is sent only while its call runs.
+    private static final String HANG_UP = "if (window.Assist && Assist.callRunning()"
+            + " && window.dispatchEvent(new Event('assisthangup', {cancelable: true}))) {"
+            + " window.assistAutostart = true; window.dispatchEvent(new Event('assistautostart')); }";
 
     private WebView page;
     private PermissionRequest pendingMic;
@@ -80,13 +89,13 @@ public class MainActivity extends Activity {
             }, 1);
         }
         take(getIntent());
-        CallService.headsetButton = new Runnable() {
+        CallService.hangUp = new Consumer<String>() {
             @Override
-            public void run() {
+            public void accept(final String source) {
                 runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
-                        tellPage();
+                        hangUp(source);
                     }
                 });
             }
@@ -98,16 +107,20 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         take(intent);
-        if (autostart) {
-            // The page is loaded already, maybe in a call: tell it instead of reloading.
-            tellPage();
+        if (autostart && call) {
+            hangUp("assist button");
+        } else if (autostart) {
+            // The page is loaded already: tell it instead of reloading.
+            page.evaluateJavascript(
+                    "window.assistAutostart = true; window.dispatchEvent(new Event('assistautostart'));", null);
         }
     }
 
-    // The page starts a call, or hangs up the running one.
-    private void tellPage() {
-        page.evaluateJavascript(
-                "window.assistAutostart = true; window.dispatchEvent(new Event('assistautostart'));", null);
+    // Main thread. The page ends its call and then reports callEnded, which ends the rest.
+    private void hangUp(String source) {
+        Log.i(TAG, "hang-up: " + source);
+        autostart = false;
+        page.evaluateJavascript(HANG_UP, null);
     }
 
     // ASSIST and VOICE_COMMAND come over the lock screen, until the call ends.
@@ -124,7 +137,8 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        CallService.headsetButton = null;
+        CallService.hangUp = null;
+        CallConnectionService.end();
         stopService(new Intent(this, CallService.class));
         page.destroy();
         super.onDestroy();
@@ -153,6 +167,12 @@ public class MainActivity extends Activity {
         public void callStarted() {
             call = true;
             startForegroundService(new Intent(MainActivity.this, CallService.class));
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    CallConnectionService.start(MainActivity.this);
+                }
+            });
         }
 
         @JavascriptInterface
@@ -162,9 +182,17 @@ public class MainActivity extends Activity {
             runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
+                    CallConnectionService.end();
                     lockScreen(false);
                 }
             });
+        }
+
+        // For HANG_UP: read inside the page's script, so a callEnded the page sent before it
+        // ran is seen.
+        @JavascriptInterface
+        public boolean callRunning() {
+            return call;
         }
 
         // True once per ASSIST or VOICE_COMMAND, so a reload does not call again.
