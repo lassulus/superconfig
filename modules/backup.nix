@@ -168,7 +168,9 @@ in
       };
       compression = "auto,zstd";
       startAt = "*-*-* 03:00:00";
-      environment.BORG_RSH = "ssh -oPort=${toString cfg.sshPort} -oUserKnownHostsFile=${pkgs.writeText "backup-known-hosts" cfg.knownHosts} -i ${key}";
+      # ServerAlive: notice a dead connection in minutes, not after the
+      # kernel's 2h TCP keepalive
+      environment.BORG_RSH = "ssh -oPort=${toString cfg.sshPort} -oServerAliveInterval=30 -oServerAliveCountMax=3 -oUserKnownHostsFile=${pkgs.writeText "backup-known-hosts" cfg.knownHosts} -i ${key}";
       prune.keep = {
         within = "1d";
         daily = 7;
@@ -183,8 +185,17 @@ in
       FixedRandomDelay = true;
     };
 
-    systemd.services.borgbackup-job-hetzner.serviceConfig.ExecStopPost = lib.mkIf (lib.any (
-      state: state.postBackup != null
-    ) states) [ "+${runHooks "postBackup"}" ];
+    # retries a failed night (e.g. uplink down), at most 3 times
+    systemd.services.borgbackup-job-hetzner = {
+      startLimitIntervalSec = 12 * 60 * 60;
+      startLimitBurst = 4;
+      serviceConfig = {
+        Restart = "on-failure";
+        RestartSec = "30min";
+        ExecStopPost = lib.mkIf (lib.any (state: state.postBackup != null) states) [
+          "+${runHooks "postBackup"}"
+        ];
+      };
+    };
   };
 }
