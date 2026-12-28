@@ -1,6 +1,5 @@
 {
   config,
-  lib,
   pkgs,
   ...
 }:
@@ -113,20 +112,13 @@ in
     # slopulus is in the room too and only answers lassulus; the two bots
     # must not answer each other.
     initialSettings.matrix.ignore_user_patterns = [ "^@slopulus:lassul\\.us$" ];
-
-    environment = {
-      MATRIX_HOMESERVER = "https://matrix.lassul.us";
-      MATRIX_USER_ID = "@hermes-c3gsm:lassul.us";
-      MATRIX_E2EE_MODE = "optional";
-      MATRIX_RECOVERY_KEY_OUTPUT_FILE = "${cfg.stateDir}/.hermes/matrix-recovery-key";
-    };
-
-    # hermes-c3gsm shares hermes-brockman's model token.
-    environmentFiles = [
-      vars.hermes-c3gsm-matrix.files."matrix.env".path
-      vars.hermes-brockman-model.files.env.path
-    ];
   };
+
+  # The Matrix account (homeserver, user ID, access token) is in the bot's own
+  # $HERMES_HOME/.env, not in Nix. Only the model token comes from here, shared
+  # with hermes-brockman.
+  systemd.services.hermes-c3gsm.serviceConfig.EnvironmentFile =
+    vars.hermes-brockman-model.files.env.path;
 
   # SQLite files are dumped with .backup instead of copied live.
   lass.backup.state.hermes-c3gsm = {
@@ -153,22 +145,5 @@ in
     '';
     # sqlite needs the WAL/shm files next to each database
     readWritePaths = [ cfg.stateDir ];
-  };
-
-  secrets.store.hermes-c3gsm-matrix = {
-    prompts.matrix-access-token.description = "Matrix access token for @hermes-c3gsm:lassul.us";
-    files."matrix.env" = { };
-    generate =
-      { pkgs, ... }:
-      lib.getExe (
-        pkgs.writeShellApplication {
-          name = "hermes-c3gsm-matrix";
-          runtimeInputs = [ pkgs.coreutils ];
-          excludeShellChecks = [ "SC2154" ];
-          text = ''
-            echo "MATRIX_ACCESS_TOKEN=$(cat "$prompts"/matrix-access-token)" > "$out/matrix.env"
-          '';
-        }
-      );
   };
 }

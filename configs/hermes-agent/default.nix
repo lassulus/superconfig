@@ -211,7 +211,8 @@ let
             written once, after that it changes them itself with `hermes
             config set` and someone in its chat sends /restart. Keys in
             `settings` and variables in `environment` still win on every
-            deploy, so they only hold what must stay in Nix.
+            deploy, so they only hold what must stay in Nix. Without any
+            `environment` and `environmentFiles` the bot owns its .env too.
           '';
         };
         output = lib.mkOption {
