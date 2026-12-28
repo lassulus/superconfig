@@ -22,7 +22,7 @@ in
       config.nix.package
     ];
 
-    settings.model = {
+    initialSettings.model = {
       provider = "anthropic";
       default = "claude-opus-5-5";
     };
@@ -30,13 +30,14 @@ in
     # Anyone in these rooms may talk to the bot (with an @mention); add
     # the room IDs of rooms lassulus set up with kmein. Rooms with at most
     # two members count as DMs and never match.
-    settings.platforms.matrix.group_allowed_chats = [ ];
+    initialSettings.platforms.matrix.group_allowed_chats = [ ];
+
+    # Also gates invites and DMs, so kmein stays off this list.
+    initialSettings.matrix.allowed_users = [ "@lassulus:lassul.us" ];
 
     environment = {
       MATRIX_HOMESERVER = "https://matrix.lassul.us";
       MATRIX_USER_ID = "@hermes-brockman:lassul.us";
-      # Also gates invites and DMs, so kmein stays off this list.
-      MATRIX_ALLOWED_USERS = "@lassulus:lassul.us";
       MATRIX_E2EE_MODE = "optional";
       MATRIX_RECOVERY_KEY_OUTPUT_FILE = "${cfg.stateDir}/.hermes/matrix-recovery-key";
     };
