@@ -66,7 +66,9 @@ in
 
     # The bot reads every room message (no mention needed), so the shared
     # session has the whole conversation. Messages meant for someone else are
-    # answered with the silence marker, which Hermes drops.
+    # answered with the silence marker, which Hermes drops with allow_silence
+    # (without it, it posts a notice instead).
+    settings.platforms.matrix.allow_silence = true;
     settings.matrix.channel_prompts.${room} = ''
       Every message in this room reaches you, also those not meant for you.
       If a message is addressed to another person or bot (starts with their
