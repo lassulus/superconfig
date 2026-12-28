@@ -26,7 +26,12 @@ in
     public_url = "https://${domain}";
   };
   # HERMES_DASHBOARD_OIDC_CLIENT_ID comes from hermes-env (slopulus.nix).
-  services.hermes-agent.environment.HERMES_DASHBOARD_OIDC_ISSUER = "https://id.lassul.us";
+  services.hermes-agent.environment = {
+    HERMES_DASHBOARD_OIDC_ISSUER = "https://id.lassul.us";
+    # offline_access gets a refresh token; without one the sign-in ends with
+    # the ID token after 12 hours.
+    HERMES_DASHBOARD_OIDC_SCOPES = "openid profile email offline_access";
+  };
 
   # Client id of the public PKCE app hermes/web, which Zitadel creates on
   # neoprism. The prompt value is stored once as a file.
