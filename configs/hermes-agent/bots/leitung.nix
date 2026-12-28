@@ -22,27 +22,31 @@ in
       config.nix.package
     ];
 
-    settings.model = {
+    initialSettings.model = {
       provider = "anthropic";
       default = "claude-opus-5-6";
     };
 
     # The room is one shared conversation instead of one session per sender.
-    settings.group_sessions_per_user = false;
+    initialSettings.group_sessions_per_user = false;
 
     # No command approval prompts: everyone in the room could answer them.
     # Secret redaction stays on.
-    settings.approvals.mode = "off";
+    initialSettings.approvals.mode = "off";
+
+    # Also gates invites and DMs.
+    initialSettings.matrix.allowed_users = [ "@lassulus:lassul.us" ];
 
     # Everyone in the room may talk to the bot.
-    settings.platforms.matrix.group_allowed_chats = [ room ];
+    initialSettings.platforms.matrix.group_allowed_chats = [ room ];
 
     # The bot reads every room message (no mention needed), so the shared
     # session has the whole conversation. Messages meant for someone else are
     # answered with the silence marker, which Hermes drops with allow_silence
     # (without it, it posts a notice instead).
-    settings.platforms.matrix.allow_silence = true;
-    settings.matrix.channel_prompts.${room} = ''
+    initialSettings.platforms.matrix.allow_silence = true;
+    initialSettings.matrix.require_mention = false;
+    initialSettings.matrix.channel_prompts.${room} = ''
       Every message in this room reaches you, also those not meant for you.
       If a message is addressed to another person (starts with their name,
       mentions only them, or replies to another person's message) or is just
@@ -50,16 +54,14 @@ in
       exactly [SILENT]. Answer messages meant for you or the room as a whole.
     '';
 
+    # Answer in the room, not in a new thread per message.
+    initialSettings.matrix.auto_thread = false;
+
     environment = {
       MATRIX_HOMESERVER = "https://matrix.lassul.us";
       MATRIX_USER_ID = "@hermes-leitung:lassul.us";
-      # Also gates invites and DMs.
-      MATRIX_ALLOWED_USERS = "@lassulus:lassul.us";
       MATRIX_E2EE_MODE = "optional";
       MATRIX_RECOVERY_KEY_OUTPUT_FILE = "${cfg.stateDir}/.hermes/matrix-recovery-key";
-      MATRIX_REQUIRE_MENTION = "false";
-      # Answer in the room, not in a new thread per message.
-      MATRIX_AUTO_THREAD = "false";
     };
 
     # hermes-leitung shares hermes-brockman's model token.
