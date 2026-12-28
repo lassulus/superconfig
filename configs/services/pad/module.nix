@@ -98,6 +98,17 @@
         proxyPass = "http://127.0.0.1:${toString config.services.hedgedoc.settings.port}";
         recommendedProxySettings = true;
       };
+      # A spam bot on many addresses has made over 5000 pads a day since
+      # 2026-12-16, always with this outdated user agent.
+      locations."~* ^/new(/|$)" = {
+        proxyPass = "http://127.0.0.1:${toString config.services.hedgedoc.settings.port}";
+        recommendedProxySettings = true;
+        extraConfig = ''
+          if ($http_user_agent ~ "Chrome/124\.0\.0\.0 ") {
+            return 403;
+          }
+        '';
+      };
       locations."/socket.io/" = {
         proxyPass = "http://127.0.0.1:${toString config.services.hedgedoc.settings.port}";
         recommendedProxySettings = true;
