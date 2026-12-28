@@ -26,18 +26,18 @@ in
 
     # The room is one shared conversation: everyone talks to the same
     # session instead of one per sender (Hermes' default).
-    settings.group_sessions_per_user = false;
+    initialSettings.group_sessions_per_user = false;
 
-    settings.model = {
+    initialSettings.model = {
       provider = "custom:ai";
       default = "qwen";
     };
 
     # No command approval prompts (lass): everyone in the room talks to the
     # bot and can't judge approval requests. Secret redaction stays on.
-    settings.approvals.mode = "off";
+    initialSettings.approvals.mode = "off";
 
-    settings.custom_providers = [
+    initialSettings.custom_providers = [
       # Qwen4 35B-A3B on the chair's GPUs through Mic92's gateway, which needs
       # no key from retiolum and falls back to p0's Qwen when they are down.
       {
@@ -49,27 +49,31 @@ in
     ];
     # The default is qwen. `/model claude --once` answers only the next message
     # with Claude, `/model claude` switches the session, `/model reset` goes back.
-    settings.model_aliases.claude = {
+    initialSettings.model_aliases.claude = {
       model = "claude-opus-5-5";
       provider = "anthropic";
     };
-    settings.model_aliases.qwen = {
+    initialSettings.model_aliases.qwen = {
       model = "qwen";
       provider = "custom:ai";
       base_url = "http://ai.r:4000/v1";
     };
     # Qwen4 has no "medium" (Hermes' default): the gateway would answer from p0.
-    settings.agent.reasoning_overrides.qwen = "high";
+    initialSettings.agent.reasoning_overrides.qwen = "high";
+
+    # Also gates invites and DMs.
+    initialSettings.matrix.allowed_users = [ "@lassulus:lassul.us" ];
 
     # Every sender in the room is authorized.
-    settings.platforms.matrix.group_allowed_chats = [ room ];
+    initialSettings.platforms.matrix.group_allowed_chats = [ room ];
 
     # The bot reads every room message (no mention needed), so the shared
     # session has the whole conversation. Messages meant for someone else are
     # answered with the silence marker, which Hermes drops with allow_silence
     # (without it, it posts a notice instead).
-    settings.platforms.matrix.allow_silence = true;
-    settings.matrix.channel_prompts.${room} = ''
+    initialSettings.platforms.matrix.allow_silence = true;
+    initialSettings.matrix.require_mention = false;
+    initialSettings.matrix.channel_prompts.${room} = ''
       Every message in this room reaches you, also those not meant for you.
       If a message is addressed to another person or bot (starts with their
       name, e.g. "slopulus ..." or "lassulus: ...", mentions only them, or
@@ -78,7 +82,7 @@ in
       Answer messages meant for you or the room as a whole.
     '';
 
-    settings.agent.system_prompt = ''
+    initialSettings.agent.system_prompt = ''
       Staging instances: https://<name>.${staging.domain} (login on
       id.lassul.us) reaches a Caddy on this host. To deploy an app there:
       1. Build it with nix into a GC root: `nix build <flake>#<pkg>
@@ -103,19 +107,18 @@ in
       ~/staging/<name>.
     '';
 
+    # Answer in the room, not in a new thread per message.
+    initialSettings.matrix.auto_thread = false;
+
+    # slopulus is in the room too and only answers lassulus; the two bots
+    # must not answer each other.
+    initialSettings.matrix.ignore_user_patterns = [ "^@slopulus:lassul\\.us$" ];
+
     environment = {
       MATRIX_HOMESERVER = "https://matrix.lassul.us";
       MATRIX_USER_ID = "@hermes-c3gsm:lassul.us";
-      # Also gates invites and DMs.
-      MATRIX_ALLOWED_USERS = "@lassulus:lassul.us";
       MATRIX_E2EE_MODE = "optional";
       MATRIX_RECOVERY_KEY_OUTPUT_FILE = "${cfg.stateDir}/.hermes/matrix-recovery-key";
-      MATRIX_REQUIRE_MENTION = "false";
-      # Answer in the room, not in a new thread per message.
-      MATRIX_AUTO_THREAD = "false";
-      # slopulus is in the room too and only answers lassulus; the two bots
-      # must not answer each other.
-      MATRIX_IGNORE_USER_PATTERNS = "^@slopulus:lassul\\.us$";
     };
 
     # hermes-c3gsm shares hermes-brockman's model token.
