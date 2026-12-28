@@ -261,6 +261,12 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onStop() {
+        super.onStop();
+        CookieManager.getInstance().flush();
+    }
+
+    @Override
     protected void onDestroy() {
         main.removeCallbacksAndMessages(null);
         CallService.hangUp = null;
@@ -373,6 +379,13 @@ public class MainActivity extends Activity {
                 // Nothing handles it: stay on the page.
             }
             return true;
+        }
+
+        // The session cookies rotate: on disk now, not whenever WebView gets to it, so a process
+        // killed meanwhile keeps the login.
+        @Override
+        public void onPageFinished(WebView view, String url) {
+            CookieManager.getInstance().flush();
         }
 
         // Every navigation, the Webapp's own (history API) too: is the page on the login?
