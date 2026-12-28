@@ -30,6 +30,7 @@
     apps.web = {
       redirectUris = [ "https://hermes.lassul.us/auth/callback" ];
       authMethod = "none";
+      refreshTokens = true;
       # The Android app Assist (tools/assist) shows the Webapp in a WebView,
       # whose passkey login on id.lassul.us (the WebAuthn RP ID) needs this
       # in id.lassul.us/.well-known/assetlinks.json. The fingerprint is the
