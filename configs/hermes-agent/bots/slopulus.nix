@@ -209,6 +209,20 @@ in
       default = "claude-opus-5-6";
     };
 
+    # Answers the turn when Opus can't: Anthropic's cyber filter refuses some
+    # of the infra work here. Rate limits and outages end up here too. The next
+    # turn starts on Opus again. Paid from lass's OpenRouter credit
+    # (OPENROUTER_API_KEY in hermes-env).
+    settings.fallback_providers = [
+      {
+        provider = "openrouter";
+        model = "z-ai/glm-5.4";
+      }
+    ];
+    # The fallback gets the whole conversation: only OpenRouter hosts that
+    # don't collect prompts.
+    settings.provider_routing.data_collection = "deny";
+
     settings.custom_providers = [
       # Qwen4 35B-A3B on the chair's GPUs through Mic92's gateway, which needs
       # no key from retiolum and falls back to p0's Qwen when they are down.
@@ -564,6 +578,25 @@ in
       );
   };
 
+  # OpenRouter API key for the fallback model. The prompt value is stored once
+  # as a file.
+  secrets.store.hermes-openrouter = {
+    prompts.api-key.description = "OpenRouter API key for slopulus' fallback model";
+    files.api-key.deploy = false;
+    generate =
+      { pkgs, ... }:
+      lib.getExe (
+        pkgs.writeShellApplication {
+          name = "hermes-openrouter";
+          runtimeInputs = [ pkgs.coreutils ];
+          excludeShellChecks = [ "SC2154" ];
+          text = ''
+            tr -d '\n' < "$prompts/api-key" > "$out/api-key"
+          '';
+        }
+      );
+  };
+
   # Assemble the .env Hermes reads from the secrets above.
   secrets.store.hermes-env = {
     dependencies = [
@@ -577,6 +610,7 @@ in
       "browser-sessions-api"
       "hermes-webapp-oidc"
       "hermes-voice-openai"
+      "hermes-openrouter"
     ];
     files."hermes.env" = { };
     # regenerated when a dependency is; after only editing the script run
@@ -603,6 +637,7 @@ in
             BROWSER_SESSIONS_TOKEN=$(cat "$in"/browser-sessions-api/hermes-token)
             HERMES_DASHBOARD_OIDC_CLIENT_ID=$(cat "$in"/hermes-webapp-oidc/client-id)
             VOICE_TOOLS_OPENAI_KEY=$(cat "$in"/hermes-voice-openai/api-key)
+            OPENROUTER_API_KEY=$(cat "$in"/hermes-openrouter/api-key)
             EOF
           '';
         }
