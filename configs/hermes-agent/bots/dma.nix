@@ -46,13 +46,13 @@ in
 
     # The group is one shared admin conversation: lass and Domi talk to the
     # same session instead of one per sender (Hermes' default).
-    settings.group_sessions_per_user = false;
+    initialSettings.group_sessions_per_user = false;
 
     # No command approval prompts (lass): Domi got one for every
     # execute_code script and can't judge them. Secret redaction stays on.
-    settings.approvals.mode = "off";
+    initialSettings.approvals.mode = "off";
 
-    settings.model = {
+    initialSettings.model = {
       provider = "anthropic";
       default = "claude-opus-5-5";
     };
@@ -60,7 +60,7 @@ in
     # The bot gets every group message (BotFather privacy mode is off), so
     # the shared session has the whole conversation. Messages addressed to
     # someone else are answered with the silence marker, which Hermes drops.
-    settings.telegram.channel_prompts = lib.genAttrs allowedChats (_: ''
+    initialSettings.telegram.channel_prompts = lib.genAttrs allowedChats (_: ''
       Every message in this group reaches you, also those not meant for you.
       If a message is addressed to another person (starts with their name or
       @handle, e.g. "Domi: ..." or "@lassulus ...", or is a reply to another
@@ -77,16 +77,14 @@ in
       timeout = 120;
     };
 
-    environment = {
-      TELEGRAM_REQUIRE_MENTION = "false";
-      # Platform-wide sender allowlist (DMs and groups). Deliberately no
-      # TELEGRAM_GROUP_ALLOWED_CHATS: that would authorize every member of the
-      # group, not just lass and Domi.
-      TELEGRAM_ALLOWED_USERS = lib.concatStringsSep "," allowedUsers;
-      # Groups the bot responds in at all; others only in guest mode, which
-      # stays off.
-      TELEGRAM_ALLOWED_CHATS = lib.concatStringsSep "," allowedChats;
-    };
+    initialSettings.telegram.require_mention = false;
+    # Platform-wide sender allowlist (DMs and groups). Deliberately no
+    # group_allowed_chats: that would authorize every member of the group,
+    # not just lass and Domi.
+    initialSettings.telegram.allow_from = allowedUsers;
+    # Groups the bot responds in at all; others only in guest mode, which
+    # stays off.
+    initialSettings.telegram.allowed_chats = allowedChats;
 
     # The activation script (root) copies these into $HERMES_HOME/.env, so
     # hermes-dma shares hermes-brockman's model token.
