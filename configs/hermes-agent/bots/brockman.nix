@@ -34,19 +34,12 @@ in
 
     # Also gates invites and DMs, so kmein stays off this list.
     initialSettings.matrix.allowed_users = [ "@lassulus:lassul.us" ];
-
-    environment = {
-      MATRIX_HOMESERVER = "https://matrix.lassul.us";
-      MATRIX_USER_ID = "@hermes-brockman:lassul.us";
-      MATRIX_E2EE_MODE = "optional";
-      MATRIX_RECOVERY_KEY_OUTPUT_FILE = "${cfg.stateDir}/.hermes/matrix-recovery-key";
-    };
-
-    environmentFiles = [
-      vars.hermes-brockman-matrix.files."matrix.env".path
-      vars.hermes-brockman-model.files.env.path
-    ];
   };
+
+  # The Matrix account (homeserver, user ID, access token) is in the bot's own
+  # $HERMES_HOME/.env, not in Nix. Only the model token comes from here.
+  systemd.services.hermes-brockman.serviceConfig.EnvironmentFile =
+    vars.hermes-brockman-model.files.env.path;
 
   # The agent's own credentials (ssh key, gh login of the GitHub account
   # hermes-brockman, git identity) live in its home, so it can rotate them
@@ -79,23 +72,6 @@ in
     '';
     # sqlite needs the WAL/shm files next to each database
     readWritePaths = [ cfg.stateDir ];
-  };
-
-  secrets.store.hermes-brockman-matrix = {
-    prompts.matrix-access-token.description = "Matrix access token for @hermes-brockman:lassul.us";
-    files."matrix.env" = { };
-    generate =
-      { pkgs, ... }:
-      lib.getExe (
-        pkgs.writeShellApplication {
-          name = "hermes-brockman-matrix";
-          runtimeInputs = [ pkgs.coreutils ];
-          excludeShellChecks = [ "SC2154" ];
-          text = ''
-            echo "MATRIX_ACCESS_TOKEN=$(cat "$prompts"/matrix-access-token)" > "$out/matrix.env"
-          '';
-        }
-      );
   };
 
   secrets.store.hermes-brockman-model = {

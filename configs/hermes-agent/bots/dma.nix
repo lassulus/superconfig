@@ -85,14 +85,12 @@ in
     # Groups the bot responds in at all; others only in guest mode, which
     # stays off.
     initialSettings.telegram.allowed_chats = allowedChats;
-
-    # The activation script (root) copies these into $HERMES_HOME/.env, so
-    # hermes-dma shares hermes-brockman's model token.
-    environmentFiles = [
-      vars.hermes-dma-telegram.files."telegram.env".path
-      vars.hermes-brockman-model.files.env.path
-    ];
   };
+
+  # The Telegram bot token is in the bot's own $HERMES_HOME/.env, not in Nix.
+  # Only the model token comes from here, shared with hermes-brockman.
+  systemd.services.hermes-dma.serviceConfig.EnvironmentFile =
+    vars.hermes-brockman-model.files.env.path;
 
   # The agent's own credentials (ssh key for root@dma.lassul.us, gh login,
   # git identity) live in its home, so it can rotate them itself; the backup
@@ -123,25 +121,5 @@ in
     '';
     # sqlite needs the WAL/shm files next to each database
     readWritePaths = [ cfg.stateDir ];
-  };
-
-  # The bot token is stored once as a file, as the prompt was persisted.
-  secrets.store.hermes-dma-telegram = {
-    prompts.bot-token.description = "Telegram bot token (from @BotFather) for hermes-dma";
-    files.bot-token = { };
-    files."telegram.env" = { };
-    generate =
-      { pkgs, ... }:
-      lib.getExe (
-        pkgs.writeShellApplication {
-          name = "hermes-dma-telegram";
-          runtimeInputs = [ pkgs.coreutils ];
-          excludeShellChecks = [ "SC2154" ];
-          text = ''
-            cat "$prompts/bot-token" > "$out/bot-token"
-            echo "TELEGRAM_BOT_TOKEN=$(cat "$prompts"/bot-token)" > "$out/telegram.env"
-          '';
-        }
-      );
   };
 }

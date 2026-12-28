@@ -1,6 +1,5 @@
 {
   config,
-  lib,
   pkgs,
   ...
 }:
@@ -56,20 +55,13 @@ in
 
     # Answer in the room, not in a new thread per message.
     initialSettings.matrix.auto_thread = false;
-
-    environment = {
-      MATRIX_HOMESERVER = "https://matrix.lassul.us";
-      MATRIX_USER_ID = "@hermes-leitung:lassul.us";
-      MATRIX_E2EE_MODE = "optional";
-      MATRIX_RECOVERY_KEY_OUTPUT_FILE = "${cfg.stateDir}/.hermes/matrix-recovery-key";
-    };
-
-    # hermes-leitung shares hermes-brockman's model token.
-    environmentFiles = [
-      vars.hermes-leitung-matrix.files."matrix.env".path
-      vars.hermes-brockman-model.files.env.path
-    ];
   };
+
+  # The Matrix account (homeserver, user ID, access token) is in the bot's own
+  # $HERMES_HOME/.env, not in Nix. Only the model token comes from here, shared
+  # with hermes-brockman.
+  systemd.services.hermes-leitung.serviceConfig.EnvironmentFile =
+    vars.hermes-brockman-model.files.env.path;
 
   # SQLite files are dumped with .backup instead of copied live.
   lass.backup.state.hermes-leitung = {
@@ -96,22 +88,5 @@ in
     '';
     # sqlite needs the WAL/shm files next to each database
     readWritePaths = [ cfg.stateDir ];
-  };
-
-  secrets.store.hermes-leitung-matrix = {
-    prompts.matrix-access-token.description = "Matrix access token for @hermes-leitung:lassul.us";
-    files."matrix.env" = { };
-    generate =
-      { pkgs, ... }:
-      lib.getExe (
-        pkgs.writeShellApplication {
-          name = "hermes-leitung-matrix";
-          runtimeInputs = [ pkgs.coreutils ];
-          excludeShellChecks = [ "SC2154" ];
-          text = ''
-            echo "MATRIX_ACCESS_TOKEN=$(cat "$prompts"/matrix-access-token)" > "$out/matrix.env"
-          '';
-        }
-      );
   };
 }
