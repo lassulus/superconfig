@@ -14,12 +14,6 @@
   config = {
     lass.ports."3091" = "hedgedoc";
 
-    security.acme.certs.${config.clan.hedgedoc.domain}.group = "hedgecert";
-    users.groups.hedgecert.members = [
-      "hedgedoc"
-      "nginx"
-    ];
-
     services.hedgedoc = {
       enable = true;
       # Adds the krebspaste upload type (images to p.krebsco.de/image, other
@@ -46,35 +40,14 @@
         allowedUploadMimeTypes = [ "*" ];
         imageUploadType = "krebspaste";
         # debug = true;
-        # useSSL = true;
-        # hsts.enable = false;
-        # protocolUseSSL = true;
 
-        useSSL = true;
+        # nginx terminates TLS. HedgeDoc only trusts X-Forwarded-For when it
+        # does not speak TLS itself; without it every visitor is localhost and
+        # all share one rate limit.
+        host = "127.0.0.1";
         protocolUseSSL = true;
-        sslCAPath = [ "/etc/ssl/certs/ca-certificates.crt" ];
-        sslCertPath = "/var/lib/acme/${config.clan.hedgedoc.domain}/cert.pem";
-        sslKeyPath = "/var/lib/acme/${config.clan.hedgedoc.domain}/key.pem";
-        dhParamPath = "/var/lib/dhparams/hedgedoc.pem";
       };
     };
-
-    # security.dhparams was removed from nixpkgs (RFC 7919), but HedgeDoc's
-    # HTTPS listener unconditionally reads dhParamPath. Generate the params
-    # ourselves if missing so the service stays self-contained.
-    systemd.services.hedgedoc.serviceConfig.ExecStartPre = [
-      (
-        "+"
-        + pkgs.writeShellScript "hedgedoc-dhparam" ''
-          set -eu
-          if [ ! -s /var/lib/dhparams/hedgedoc.pem ]; then
-            mkdir -p /var/lib/dhparams
-            ${pkgs.openssl}/bin/openssl dhparam -out /var/lib/dhparams/hedgedoc.pem 2048
-            chmod 644 /var/lib/dhparams/hedgedoc.pem
-          fi
-        ''
-      )
-    ];
 
     systemd.services.hedgedoc.serviceConfig.SystemCallFilter = [
       "fchown"
@@ -122,14 +95,22 @@
       enableACME = true;
       forceSSL = true;
       locations."/" = {
-        # proxyPass = "https://localhost:3091";
-        proxyPass = "https://localhost:${toString config.services.hedgedoc.settings.port}";
+        proxyPass = "http://127.0.0.1:${toString config.services.hedgedoc.settings.port}";
         recommendedProxySettings = true;
-        # proxyWebsockets = true;
+      };
+      # A spam bot on many addresses has made over 5000 pads a day since
+      # 2026-12-16, always with this outdated user agent.
+      locations."~* ^/new(/|$)" = {
+        proxyPass = "http://127.0.0.1:${toString config.services.hedgedoc.settings.port}";
+        recommendedProxySettings = true;
+        extraConfig = ''
+          if ($http_user_agent ~ "Chrome/124\.0\.0\.0 ") {
+            return 403;
+          }
+        '';
       };
       locations."/socket.io/" = {
-        # proxyPass = "https://localhost:3091";
-        proxyPass = "https://localhost:${toString config.services.hedgedoc.settings.port}";
+        proxyPass = "http://127.0.0.1:${toString config.services.hedgedoc.settings.port}";
         recommendedProxySettings = true;
         proxyWebsockets = true;
       };
