@@ -203,6 +203,17 @@ let
     in
     {
       options = upstream.options.services.hermes-agent // {
+        initialSettings = lib.mkOption {
+          type = lib.types.nullOr (pkgs.formats.json { }).type;
+          default = null;
+          description = ''
+            Non-null lets the bot own its config.yaml: these settings are
+            written once, after that it changes them itself with `hermes
+            config set` and someone in its chat sends /restart. Keys in
+            `settings` and variables in `environment` still win on every
+            deploy, so they only hold what must stay in Nix.
+          '';
+        };
         output = lib.mkOption {
           type = lib.types.lazyAttrsOf lib.types.anything;
           internal = true;
@@ -220,6 +231,12 @@ let
         output = upstream.config;
       };
     };
+
+  # Adds the keys of initialSettings that config.yaml does not have, once: the
+  # stamp file keeps later deploys from bringing back a key the bot removed.
+  addInitialSettings = pkgs.writers.writePython3 "hermes-initial-settings" {
+    libraries = [ pkgs.python3Packages.ruamel-yaml ];
+  } ./initial-settings.py;
 
   nixos = { inherit config options; };
   forInstances = f: lib.mkMerge (lib.mapAttrsToList f config.lass.hermes.instances);
@@ -304,6 +321,18 @@ in
               i.output.systemd.services.hermes-agent
               {
                 serviceConfig.ExecStop = plannedStop i.package;
+                # /restart in the chat exits with 75 for systemd to restart it
+                serviceConfig.SuccessExitStatus = 75;
+                # not "managed": hermes config set may write config.yaml
+                environment = lib.mkIf (i.initialSettings != null) {
+                  HERMES_MANAGED = lib.mkForce "false";
+                };
+                preStart = lib.mkIf (i.initialSettings != null) ''
+                  rm -f "$HERMES_HOME/.managed"
+                  ${addInitialSettings} ${
+                    (pkgs.formats.json { }).generate "hermes-${name}-initial-settings.json" i.initialSettings
+                  }
+                '';
                 # The activation script writes config.yaml and .env, so a
                 # settings-only change would not touch the unit and the
                 # running gateway would keep the old config.
