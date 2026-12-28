@@ -37,6 +37,8 @@
     ../../configs/services/c3gsm-staging/host.nix
     # Hermes agent that controls the glotz.lassul.us channel
     ../../configs/hermes-agent/bots/glotz.nix
+    # shared Hermes agent for the leitung Matrix room
+    ../../configs/hermes-agent/bots/leitung.nix
     ./backup.nix
   ];
 
