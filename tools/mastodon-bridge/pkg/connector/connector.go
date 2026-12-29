@@ -8,6 +8,7 @@ import (
 
 	up "go.mau.fi/util/configupgrade"
 	"maunium.net/go/mautrix/bridgev2"
+	"maunium.net/go/mautrix/bridgev2/commands"
 	"maunium.net/go/mautrix/bridgev2/database"
 )
 
@@ -30,6 +31,7 @@ func (mc *MastodonConnector) GetName() bridgev2.BridgeName {
 
 func (mc *MastodonConnector) Init(bridge *bridgev2.Bridge) {
 	mc.Bridge = bridge
+	bridge.Commands.(*commands.Processor).AddHandlers(cmdFollow, cmdUnfollow)
 }
 
 func (mc *MastodonConnector) Start(ctx context.Context) error {
@@ -66,6 +68,16 @@ type UserLoginMetadata struct {
 	NotifSince string `json:"notif_since,omitempty"`
 	// the first sync (recent timeline, own posts, direct messages) is done
 	Synced bool `json:"synced,omitempty"`
+}
+
+var _ database.MetaMerger = (*UserLoginMetadata)(nil)
+
+// CopyFrom takes over a new login of the same account. It goes on where the
+// old one was instead of syncing from scratch.
+func (m *UserLoginMetadata) CopyFrom(other any) {
+	homeSince, notifSince, synced := m.HomeSince, m.NotifSince, m.Synced
+	*m = *other.(*UserLoginMetadata)
+	m.HomeSince, m.NotifSince, m.Synced = homeSince, notifSince, synced
 }
 
 type MessageMetadata struct {

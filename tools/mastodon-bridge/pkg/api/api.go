@@ -23,7 +23,7 @@ import (
 )
 
 // Scopes are the OAuth scopes the bridge uses, nothing more.
-const Scopes = "read:accounts read:statuses read:notifications read:search write:statuses write:media write:favourites"
+const Scopes = "read:accounts read:statuses read:notifications read:search write:statuses write:media write:favourites write:follows"
 
 // RedirectURI is the out-of-band redirect: Mastodon shows the code to copy.
 const RedirectURI = "urn:ietf:wg:oauth:2.0:oob"
