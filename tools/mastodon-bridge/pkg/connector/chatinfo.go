@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/mattn/go-mastodon"
 	"go.mau.fi/util/ptr"
 	"maunium.net/go/mautrix/bridgev2"
 	"maunium.net/go/mautrix/bridgev2/database"
@@ -59,34 +60,43 @@ func (c *MastodonClient) GetUserInfo(ctx context.Context, ghost *bridgev2.Ghost)
 	return c.userInfo(acct), nil
 }
 
-// ResolveIdentifier finds an account for start-chat through search, which
-// makes the server fetch accounts it doesn't know yet.
-func (c *MastodonClient) ResolveIdentifier(ctx context.Context, identifier string, createChat bool) (*bridgev2.ResolveIdentifierResponse, error) {
+// findAccount finds an account through search, which makes the server fetch
+// accounts it doesn't know yet.
+func (c *MastodonClient) findAccount(ctx context.Context, identifier string) (*mastodon.Account, error) {
 	h := handle(identifier, c.meta().Domain)
 	results, err := c.API.Search(ctx, "@"+h, true)
 	if err != nil {
 		return nil, err
 	}
 	for _, acct := range results.Accounts {
-		if c.handleOf(acct) != h {
-			continue
+		if c.handleOf(acct) == h {
+			return acct, nil
 		}
-		ghost, err := c.Main.Bridge.GetGhostByID(ctx, networkid.UserID(h))
-		if err != nil {
-			return nil, err
-		}
-		resp := &bridgev2.ResolveIdentifierResponse{
-			Ghost:    ghost,
-			UserID:   networkid.UserID(h),
-			UserInfo: c.userInfo(acct),
-		}
-		if createChat {
-			portalID := dmPortalID([]string{h})
-			resp.Chat = &bridgev2.CreateChatResponse{PortalKey: c.portalKey(portalID), PortalInfo: c.chatInfo(portalID)}
-		}
-		return resp, nil
 	}
 	return nil, fmt.Errorf("no account @%s found", h)
+}
+
+// ResolveIdentifier finds an account for start-chat.
+func (c *MastodonClient) ResolveIdentifier(ctx context.Context, identifier string, createChat bool) (*bridgev2.ResolveIdentifierResponse, error) {
+	acct, err := c.findAccount(ctx, identifier)
+	if err != nil {
+		return nil, err
+	}
+	h := c.handleOf(acct)
+	ghost, err := c.Main.Bridge.GetGhostByID(ctx, networkid.UserID(h))
+	if err != nil {
+		return nil, err
+	}
+	resp := &bridgev2.ResolveIdentifierResponse{
+		Ghost:    ghost,
+		UserID:   networkid.UserID(h),
+		UserInfo: c.userInfo(acct),
+	}
+	if createChat {
+		portalID := dmPortalID([]string{h})
+		resp.Chat = &bridgev2.CreateChatResponse{PortalKey: c.portalKey(portalID), PortalInfo: c.chatInfo(portalID)}
+	}
+	return resp, nil
 }
 
 func (mc *MastodonConnector) GetCapabilities() *bridgev2.NetworkGeneralCapabilities {
