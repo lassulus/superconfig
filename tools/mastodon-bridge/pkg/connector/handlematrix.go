@@ -96,8 +96,29 @@ func (c *MastodonClient) HandleMatrixMessage(ctx context.Context, msg *bridgev2.
 			return nil, refuse("Not posted: that notification has no post to reply to.")
 		}
 	}
-	if parent == nil && (kind == kindTimeline || kind == kindNotifications) {
-		return nil, refuse("Not posted: messages here are only published as replies to a post. Write new posts in %s.", c.postsRoomLink(ctx))
+	isMedia := content.MsgType.IsMedia() || msg.Event.Type == event.EventSticker
+	var body, description string
+	if !isMedia {
+		body = c.mastodonText(ctx, content)
+	}
+	isPostCommand := false
+	if kind == kindTimeline && !isMedia && content.RelatesTo.GetReplyTo() == "" {
+		// a plain message in the timeline is never published as it is, so
+		// these commands work without the prefix
+		switch command, text := splitCommand(body); command {
+		case cmdFollow.Name, cmdUnfollow.Name:
+			c.Main.Bridge.Commands.Handle(ctx, msg.Event.RoomID, msg.Event.ID, c.UserLogin.User, body, "")
+			// the command answers itself, there is no message to save
+			return &bridgev2.MatrixMessageResponse{Pending: true}, nil
+		case cmdPost.Name:
+			if text == "" {
+				return nil, refuse("Not posted: write the text after \"post\".")
+			}
+			body, isPostCommand = text, true
+		}
+	}
+	if parent == nil && !isPostCommand && (kind == kindTimeline || kind == kindNotifications) {
+		return nil, refuse("Not posted: messages here are only published as replies to a post. Write new posts in %s or as \"post <text>\" in the timeline.", c.postsRoomLink(ctx))
 	}
 
 	toot := &mastodon.Toot{}
@@ -127,15 +148,9 @@ func (c *MastodonClient) HandleMatrixMessage(ctx context.Context, msg *bridgev2.
 	prefixHandles = slices.DeleteFunc(slices.Compact(prefixHandles), func(h string) bool { return h == "" || h == c.myHandle() })
 	prefix := mentionPrefix(prefixHandles)
 
-	isMedia := content.MsgType.IsMedia() || msg.Event.Type == event.EventSticker
-	var body, description string
-	if isMedia {
-		// a caption is the alt text
-		if content.FileName != "" && content.Body != content.FileName {
-			description = content.Body
-		}
-	} else {
-		body = c.mastodonText(ctx, content)
+	// a caption is the alt text
+	if isMedia && content.FileName != "" && content.Body != content.FileName {
+		description = content.Body
 	}
 	toot.Status = strings.TrimSpace(prefix + body)
 	if toot.Visibility == mastodon.VisibilityDirectMessage {
@@ -180,6 +195,7 @@ func (c *MastodonClient) HandleMatrixMessage(ctx context.Context, msg *bridgev2.
 	}
 	meta := c.statusMeta(&api.Status{Status: *st})
 	meta.Prefix = prefix
+	meta.PostCommand = isPostCommand
 	return &bridgev2.MatrixMessageResponse{
 		DB: &database.Message{
 			ID:        messageID(kind, st.ID),
@@ -208,6 +224,9 @@ func (c *MastodonClient) HandleMatrixEdit(ctx context.Context, msg *bridgev2.Mat
 		return err
 	}
 	body := c.mastodonText(ctx, msg.Content)
+	if command, text := splitCommand(body); meta.PostCommand && command == cmdPost.Name {
+		body = text
+	}
 	if current.Visibility == mastodon.VisibilityDirectMessage {
 		allowed := dmParticipants(msg.Portal.ID)
 		for _, m := range current.Mentions {

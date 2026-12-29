@@ -5,9 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
+	"unicode"
 
 	"github.com/mattn/go-mastodon"
 	"maunium.net/go/mautrix/bridgev2/commands"
+
+	"mastodon-bridge/pkg/api"
 )
 
 var cmdFollow = &commands.FullHandler{
@@ -30,6 +34,52 @@ var cmdUnfollow = &commands.FullHandler{
 	},
 	RequiresLogin: true,
 	Func:          followCommand((*MastodonClient).unfollow),
+}
+
+var cmdPost = &commands.FullHandler{
+	Name: "post",
+	Help: commands.HelpMeta{
+		Section:     commands.HelpSectionChats,
+		Description: "Publish a post on Mastodon with the default visibility of the account",
+		Args:        "<text>",
+	},
+	RequiresLogin: true,
+	Func: func(ce *commands.Event) {
+		text := strings.TrimSpace(ce.RawArgs)
+		// the command is still in there when it isn't written in lowercase
+		if len(strings.Fields(text)) > len(ce.Args) {
+			_, text = splitCommand(text)
+		}
+		if text == "" {
+			ce.Reply("Usage: `$cmdprefix post <text>`")
+			return
+		}
+		st, err := ce.User.GetDefaultLogin().Client.(*MastodonClient).post(ce.Ctx, text)
+		if err != nil {
+			ce.Reply("Failed to post: %v", err)
+			return
+		}
+		ce.Reply("Posted: %s", st.URL)
+	},
+}
+
+// splitCommand splits off the first word of a message, in lowercase.
+func splitCommand(text string) (command, rest string) {
+	text = strings.TrimSpace(text)
+	end := strings.IndexFunc(text, unicode.IsSpace)
+	if end < 0 {
+		return strings.ToLower(text), ""
+	}
+	return strings.ToLower(text[:end]), strings.TrimSpace(text[end:])
+}
+
+// post publishes text. It comes back on the stream like a post from another
+// app and is shown then.
+func (c *MastodonClient) post(ctx context.Context, text string) (*mastodon.Status, error) {
+	if err := c.lengthCheck(text, ""); err != nil {
+		return nil, err
+	}
+	return c.API.PostStatus(api.WithIdempotencyKey(ctx, string(newTxnID())), &mastodon.Toot{Status: text})
 }
 
 func followCommand(do func(*MastodonClient, context.Context, string) (string, error)) func(*commands.Event) {

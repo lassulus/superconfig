@@ -27,7 +27,7 @@ func (c *MastodonClient) chatInfo(portalID networkid.PortalID) *bridgev2.ChatInf
 	switch portalID {
 	case portalTimeline:
 		info.Name = ptr.Ptr("Mastodon timeline")
-		info.Topic = ptr.Ptr("Home timeline of " + me + ". 👍 likes, 🔁 boosts, a reply is published as a reply; new posts go to the Posts room.")
+		info.Topic = ptr.Ptr("Home timeline of " + me + ". 👍 likes, 🔁 boosts, a reply is published as a reply. \"post <text>\" publishes a new post, \"follow @user@server\" and \"unfollow @user@server\" change who is shown here.")
 	case portalPosts:
 		info.Name = ptr.Ptr("Mastodon posts")
 		info.Topic = ptr.Ptr("Every message here is PUBLISHED on Mastodon as a post of " + me + " with its default visibility. Posts from other apps show up here too.")
