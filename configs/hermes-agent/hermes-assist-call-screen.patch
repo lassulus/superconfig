@@ -1,0 +1,238 @@
+Subject: [PATCH] feat(voice-live): call state, mute and hang-up for the Assist app's call screen
+
+Against lassulus/hermes-agent e04a3f42bc9b47fe43cad20f28a07154287fe464 with
+hermes-voice-parallel-turns.patch, hermes-assist-hooks.patch,
+hermes-voice-start-chime.patch, hermes-voice-call-in-chat.patch and
+hermes-voice-call-tasks.patch applied.
+
+The Assist app (superconfig tools/assist) shows its own call screen over the
+Webapp while a GPT-Live call runs. Additions to `window.Assist`, all optional
+on both sides, so older apps and older pages keep working:
+
+- page -> app: Assist.callState(status, muted) on every change of the
+  running call's status or mute (only for a call the app was told about).
+- app -> page: the `assistmute` event (detail: true or false) mutes or
+  unmutes the running call.
+- app -> page: the `assisthangup` event ends the call the app was told about,
+  also while it is still connecting (`call ended: app hang up`); with no call
+  it does nothing, so a hang-up never starts a call as the assistautostart
+  toggle would. The page cancels the event, which tells the app it is
+  handled.
+---
+diff --git a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.assist.test.tsx b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.assist.test.tsx
+index 76efd8e2..7a0e0f9b 100644
+--- a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.assist.test.tsx
++++ b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.assist.test.tsx
+@@ -10,17 +10,23 @@ import { useVoiceLiveConversation } from './use-voice-live-conversation'
+ // The Assist Android app keeps a GPT-Live call alive in the background while
+ // the Webapp tells it one runs, and starts one from the phone's assist gesture.
+ 
+-const live = vi.hoisted(() => ({ sessions: [] as Array<{ close: Mock; report: Mock }> }))
++const live = vi.hoisted(() => ({
++  hold: null as null | Promise<void>,
++  sessions: [] as Array<{ close: Mock; report: Mock; setMuted: Mock }>
++}))
+ 
+ vi.mock('@/lib/voice-live', async importOriginal => ({
+   ...((await importOriginal()) as Record<string, unknown>),
+   VoiceLiveSession: class {
+     close = vi.fn()
+     report = vi.fn()
++    setMuted = vi.fn()
+     constructor() {
+       live.sessions.push(this)
+     }
+-    async start(): Promise<void> {}
++    async start(): Promise<void> {
++      await live.hold
++    }
+   }
+ }))
+ 
+@@ -35,6 +41,7 @@ function installApp(autostart = false) {
+ 
+ afterEach(() => {
+   cleanup()
++  live.hold = null
+   delete window.Assist
+   delete window.assistAutostart
+ })
+@@ -120,6 +127,84 @@ describe('useVoiceLiveConversation — Assist app call', () => {
+   })
+ })
+ 
++// The app's call screen: the page reports state and mute, the app mutes and hangs up.
++describe('useVoiceLiveConversation — Assist app call screen', () => {
++  it('reports the call state and takes mute from the app', async () => {
++    const app = { ...installApp(), callState: vi.fn() }
++    window.Assist = app
++    const hook = mountLive(false)
++
++    await act(async () => hook.rerender({ enabled: true }))
++    expect(app.callState).toHaveBeenLastCalledWith(hook.result.current.status, false)
++
++    await act(async () => {
++      window.dispatchEvent(new CustomEvent('assistmute', { detail: true }))
++    })
++    expect(live.sessions.at(-1)!.setMuted).toHaveBeenLastCalledWith(true)
++    expect(hook.result.current.muted).toBe(true)
++    expect(app.callState).toHaveBeenLastCalledWith(hook.result.current.status, true)
++
++    await act(async () => hook.rerender({ enabled: false }))
++    const reports = app.callState.mock.calls.length
++    await act(async () => {
++      window.dispatchEvent(new CustomEvent('assistmute', { detail: false }))
++    })
++    expect(app.callState).toHaveBeenCalledTimes(reports)
++  })
++
++  it('hangs up on assisthangup, and a second one neither ends nor starts anything', async () => {
++    const app = installApp()
++    const onEnded = vi.fn()
++    const hook = mountLive(false, onEnded)
++    const start = vi.fn()
++    const stop = onAssistAutostart(start)
++
++    await act(async () => hook.rerender({ enabled: true }))
++    const session = live.sessions.at(-1)!
++    let handled = false
++    await act(async () => {
++      handled = !window.dispatchEvent(new Event('assisthangup', { cancelable: true }))
++    })
++
++    expect(handled).toBe(true)
++    expect(session.report).toHaveBeenCalledWith({ detail: 'call ended: app hang up', kind: 'event' })
++    expect(app.callEnded).toHaveBeenCalledTimes(1)
++    expect(onEnded).toHaveBeenCalledTimes(1)
++    expect($voiceCall.get()).toBeNull()
++
++    await act(async () => {
++      window.dispatchEvent(new Event('assisthangup'))
++    })
++    expect(app.callEnded).toHaveBeenCalledTimes(1)
++    expect(onEnded).toHaveBeenCalledTimes(1)
++    expect(start).not.toHaveBeenCalled()
++    stop()
++  })
++
++  it('hangs up a call that is still connecting', async () => {
++    const app = installApp()
++    const onEnded = vi.fn()
++    const { promise, resolve: connect } = Promise.withResolvers<void>()
++    live.hold = promise
++    const hook = mountLive(false, onEnded)
++
++    await act(async () => hook.rerender({ enabled: true }))
++    expect(app.callStarted).toHaveBeenCalledTimes(1)
++    const session = live.sessions.at(-1)!
++
++    await act(async () => {
++      window.dispatchEvent(new Event('assisthangup'))
++    })
++    expect(app.callEnded).toHaveBeenCalledTimes(1)
++    expect(onEnded).toHaveBeenCalledTimes(1)
++
++    await act(async () => connect())
++    expect(session.close).toHaveBeenCalled()
++    expect($voiceCall.get()).toBeNull()
++    expect(app.callEnded).toHaveBeenCalledTimes(1)
++  })
++})
++
+ describe('onAssistAutostart', () => {
+   it('starts once when the app was opened by the assist gesture', () => {
+     const app = installApp(true)
+diff --git a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts
+index a01f11eb..a0393293 100644
+--- a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts
++++ b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts
+@@ -2,6 +2,7 @@ import { atom, type WritableAtom } from 'nanostores'
+ import { useCallback, useEffect, useRef, useState } from 'react'
+ 
+ import { useI18n } from '@/i18n'
++import { setAssistHangUp } from '@/lib/assist'
+ import { sanitizeTextForSpeech } from '@/lib/speech-text'
+ import {
+   type LiveHistoryMessage,
+@@ -462,6 +463,7 @@ export function useVoiceLiveConversation({
+ 
+       if (assistCallRef.current) {
+         assistCallRef.current = false
++        setAssistHangUp(null)
+         window.Assist?.callEnded()
+       }
+ 
+@@ -493,6 +495,7 @@ export function useVoiceLiveConversation({
+     // One call at a time: a call another composer still runs (its chat is off screen) ends.
+     await $voiceCall.get()?.end('new call')
+     assistCallRef.current = true
++    setAssistHangUp(reason => void end(reason).then(() => latest.current.onEnded?.()))
+     window.Assist?.callStarted()
+ 
+     try {
+@@ -937,6 +940,28 @@ export function useVoiceLiveConversation({
+     })
+   }, [])
+ 
++  // The Assist app shows the call's state and mutes it (assistmute, detail: muted) on its call screen.
++  useEffect(() => {
++    if (assistCallRef.current) {
++      window.Assist?.callState?.(status, muted)
++    }
++  }, [muted, status])
++
++  useEffect(() => {
++    const mute = (event: Event) => {
++      const next = (event as CustomEvent<unknown>).detail === true
++
++      if (sessionRef.current) {
++        sessionRef.current.setMuted(next)
++        setMuted(next)
++      }
++    }
++
++    window.addEventListener('assistmute', mute)
++
++    return () => window.removeEventListener('assistmute', mute)
++  }, [])
++
+   /** No explicit turn boundary in full duplex; a nudge tells the voice to answer now. */
+   const stopTurn = useCallback(() => {
+     sessionRef.current?.instruct('The user has finished speaking. Respond now to what they said.')
+diff --git a/apps/desktop/src/lib/assist.ts b/apps/desktop/src/lib/assist.ts
+index 438582e5..9f71f1de 100644
+--- a/apps/desktop/src/lib/assist.ts
++++ b/apps/desktop/src/lib/assist.ts
+@@ -10,6 +10,9 @@ interface AssistBridge {
+   autostart(): boolean
+   callEnded(): void
+   callStarted(): void
++  /** The running call's status (listening, speaking, thinking, …) and mute, on each change.
++   *  Optional: older apps lack it. */
++  callState?(status: string, muted: boolean): void
+ }
+ 
+ declare global {
+@@ -20,6 +23,22 @@ declare global {
+   }
+ }
+ 
++// The end of the call the app was told about (callStarted), set from its start on.
++let hangUp: null | ((reason: string) => void) = null
++
++export function setAssistHangUp(end: null | ((reason: string) => void)): void {
++  hangUp = end
++}
++
++// The app's Hang up ends that call, also while it still connects; with none it does nothing.
++// The cancel tells the app this page handles it (older pages only toggle on assistautostart).
++if (typeof window !== 'undefined') {
++  window.addEventListener('assisthangup', event => {
++    event.preventDefault()
++    hangUp?.('app hang up')
++  })
++}
++
+ function takeAutostart(): boolean {
+   const fromApp = window.Assist?.autostart() === true
+   const flagged = window.assistAutostart === true

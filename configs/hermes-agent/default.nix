@@ -66,6 +66,7 @@ let
           (hermesPatch ./hermes-voice-start-chime.patch "webapp" "^b/apps/")
           (hermesPatch ./hermes-voice-call-in-chat.patch "webapp" "^b/apps/")
           (hermesPatch ./hermes-voice-call-tasks.patch "webapp" "^b/apps/")
+          (hermesPatch ./hermes-assist-call-screen.patch "webapp" "^b/apps/")
         ];
       })
     else
@@ -121,6 +122,9 @@ let
   # duplicate; a background process outlives its delegation (upstream's
   # persist_on_release) and its end is spoken or lands in the chat
   # (hermes-voice-call-tasks.patch, local).
+  # The Assist app's call screen shows the call's state and mute, which the
+  # page reports, and mutes and hangs up through the page; its hang-up never
+  # starts a call (hermes-assist-call-screen.patch, local).
   # Clarify and approval prompts on Matrix mention the room's allowed users
   # when MATRIX_MENTION_ON_PROMPTS is set, so a user whose push rules only
   # push mentions from the bot still gets pinged for decisions; the clarify
