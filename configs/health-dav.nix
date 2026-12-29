@@ -21,7 +21,7 @@ in
       address = "0.0.0.0";
       port = config.lass.servicePorts.health-dav;
       prefix = "/dav";
-      behindProxy = true;
+      behind_proxy = true;
       directory = dir;
       permissions = "CRUD";
       users = [
@@ -34,6 +34,16 @@ in
     environmentFile = config.secrets.store.health-dav.files.env.path;
   };
   systemd.services.webdav.serviceConfig = {
+    # webdav 6 only takes bcrypt hashes. The secret stays the plaintext
+    # password, which the phone has, and gets hashed at every start.
+    ExecStart = lib.mkForce (
+      pkgs.writeShellScript "webdav" ''
+        set -eu
+        hash=$(printf '%s\n' "$HEALTH_DAV_PASSWORD" | ${lib.getExe config.services.webdav.package} bcrypt)
+        export HEALTH_DAV_PASSWORD="{bcrypt}$hash"
+        exec ${lib.getExe config.services.webdav.package} -c ${config.services.webdav.configFile}
+      ''
+    );
     StateDirectory = "health-dav";
     StateDirectoryMode = "0750";
   };
