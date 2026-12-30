@@ -148,8 +148,9 @@
     # merge queue for Gitea, its CI is nixbot
     ../../configs/services/gitea-mq
 
-    # Lightning wallet
+    # Lightning wallet, and its remote control for the phone (wallet.lassul.us)
     ../../configs/services/phoenixd
+    ../../configs/services/phoenixd/albyhub.nix
 
     # Mastodon (mastodier.ulus.io)
     ../../configs/services/mastodon
