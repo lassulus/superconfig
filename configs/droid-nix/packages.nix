@@ -5,6 +5,7 @@
     curl
     jq
     htop
+    openssh
     android-tools
   ];
 }
