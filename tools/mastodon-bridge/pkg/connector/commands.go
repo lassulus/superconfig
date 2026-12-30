@@ -91,14 +91,20 @@ func followCommand(do func(*MastodonClient, context.Context, string) (string, er
 		client := ce.User.GetDefaultLogin().Client.(*MastodonClient)
 		reply, err := do(client, ce.Ctx, ce.Args[0])
 		if err != nil {
-			reply = fmt.Sprintf("Failed to %s %s: %v", ce.Command, ce.Args[0], err)
-			var apiErr *mastodon.APIError
-			if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusForbidden {
-				reply += "\n\nA login from before the bridge had this command isn't allowed to change follows, `$cmdprefix login` again renews it."
-			}
+			reply = client.followError(ce.Command, ce.Args[0], err)
 		}
 		ce.Reply("%s", reply)
 	}
+}
+
+// followError explains a failed follow or unfollow.
+func (c *MastodonClient) followError(action, account string, err error) string {
+	text := fmt.Sprintf("Failed to %s %s: %v", action, account, err)
+	var apiErr *mastodon.APIError
+	if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusForbidden {
+		text += fmt.Sprintf("\n\nA login from before the bridge could follow accounts isn't allowed to change follows, `%s login` again renews it.", c.Main.Bridge.Config.CommandPrefix)
+	}
+	return text
 }
 
 func (c *MastodonClient) follow(ctx context.Context, identifier string) (string, error) {

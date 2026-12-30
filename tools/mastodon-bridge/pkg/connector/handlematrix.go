@@ -272,8 +272,10 @@ func (c *MastodonClient) PreHandleMatrixReaction(ctx context.Context, msg *bridg
 		resp.EmojiID, resp.Emoji = emojiIDFav, emojiFavourite
 	case emojiReblog:
 		resp.EmojiID, resp.Emoji = emojiIDReblog, emojiReblog
+	case emojiFollow:
+		resp.EmojiID, resp.Emoji = emojiIDFollow, emojiFollow
 	default:
-		return resp, refuse("Only %s (like) and %s (boost) work on Mastodon.", emojiFavourite, emojiReblog)
+		return resp, refuse("Only %s (like), %s (boost) and %s (follow the author) work on Mastodon.", emojiFavourite, emojiReblog, emojiFollow)
 	}
 	return resp, nil
 }
@@ -281,10 +283,17 @@ func (c *MastodonClient) PreHandleMatrixReaction(ctx context.Context, msg *bridg
 func (c *MastodonClient) HandleMatrixReaction(ctx context.Context, msg *bridgev2.MatrixReaction) (*database.Reaction, error) {
 	meta := msg.TargetMessage.Metadata.(*MessageMetadata)
 	if meta.StatusID == "" {
-		return nil, refuse("This notification has no post to like or boost.")
+		return nil, refuse("This notification has no post to react to.")
 	}
 	var err error
-	if msg.PreHandleResp.EmojiID == emojiIDFav {
+	if msg.PreHandleResp.EmojiID == emojiIDFollow {
+		if meta.Author == c.myHandle() {
+			return nil, refuse("This is your own post, there is nobody to follow.")
+		}
+		if _, err = c.follow(ctx, meta.Author); err != nil {
+			err = refuse("%s", c.followError(cmdFollow.Name, "@"+meta.Author, err))
+		}
+	} else if msg.PreHandleResp.EmojiID == emojiIDFav {
 		_, err = c.API.Favourite(ctx, mastodon.ID(meta.StatusID))
 	} else if meta.Visibility == mastodon.VisibilityDirectMessage ||
 		(meta.Visibility == mastodon.VisibilityFollowersOnly && meta.Author != c.myHandle()) {
@@ -305,8 +314,13 @@ func (c *MastodonClient) HandleMatrixReactionRemove(ctx context.Context, msg *br
 	} else if target == nil {
 		return fmt.Errorf("reacted message not found")
 	}
-	statusID := mastodon.ID(target.Metadata.(*MessageMetadata).StatusID)
-	if msg.TargetReaction.EmojiID == emojiIDFav {
+	meta := target.Metadata.(*MessageMetadata)
+	statusID := mastodon.ID(meta.StatusID)
+	if msg.TargetReaction.EmojiID == emojiIDFollow {
+		if _, err = c.unfollow(ctx, meta.Author); err != nil {
+			err = refuse("%s", c.followError(cmdUnfollow.Name, "@"+meta.Author, err))
+		}
+	} else if msg.TargetReaction.EmojiID == emojiIDFav {
 		_, err = c.API.Unfavourite(ctx, statusID)
 	} else {
 		_, err = c.API.Unreblog(ctx, statusID)

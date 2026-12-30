@@ -26,8 +26,10 @@ import (
 const (
 	emojiFavourite = "👍"
 	emojiReblog    = "🔁"
+	emojiFollow    = "➕"
 	emojiIDFav     = networkid.EmojiID("favourite")
 	emojiIDReblog  = networkid.EmojiID("reblog")
+	emojiIDFollow  = networkid.EmojiID("follow")
 )
 
 // original is the status a boost boosts, else the status itself.
@@ -90,7 +92,7 @@ func (c *MastodonClient) routeStatus(ctx context.Context, st *api.Status) {
 		if st.Reblog != nil {
 			// the user's own boost is a 🔁 on the post where it is shown
 			if target := c.findStatusMessage(ctx, orig.ID); target != nil {
-				if sync := c.ownReactionSync(target.Room, target.ID, orig); sync != nil {
+				if sync := c.ownReactionSync(ctx, target.Room, target.ID, orig); sync != nil {
 					c.UserLogin.QueueRemoteEvent(sync)
 				}
 				return
@@ -144,12 +146,12 @@ func (c *MastodonClient) queueStatus(ctx context.Context, portalID networkid.Por
 		HandleExistingFunc: c.handleExistingStatus,
 	})
 	if orig.Favourited == true || orig.Reblogged == true {
-		c.UserLogin.QueueRemoteEvent(c.ownReactionSync(key, msgID, orig))
+		c.UserLogin.QueueRemoteEvent(c.ownReactionSync(ctx, key, msgID, orig))
 	}
 }
 
 // ownReactionSync shows the user's like and boost of a status as 👍 and 🔁.
-func (c *MastodonClient) ownReactionSync(key networkid.PortalKey, msgID networkid.MessageID, st *api.Status) *simplevent.ReactionSync {
+func (c *MastodonClient) ownReactionSync(ctx context.Context, key networkid.PortalKey, msgID networkid.MessageID, st *api.Status) *simplevent.ReactionSync {
 	fav, okFav := st.Favourited.(bool)
 	reblog, okReblog := st.Reblogged.(bool)
 	if !okFav || !okReblog {
@@ -162,6 +164,14 @@ func (c *MastodonClient) ownReactionSync(key networkid.PortalKey, msgID networki
 	}
 	if reblog {
 		user.Reactions = append(user.Reactions, &bridgev2.BackfillReaction{Sender: me, EmojiID: emojiIDReblog, Emoji: emojiReblog})
+	}
+	// a status doesn't say whether its author is followed, keep a ➕ as it is
+	follow, err := c.Main.Bridge.DB.Reaction.GetByIDWithoutMessagePart(ctx, key.Receiver, msgID, me.Sender, emojiIDFollow)
+	if err != nil {
+		zerolog.Ctx(ctx).Err(err).Msg("Failed to look up follow reaction")
+		return nil
+	} else if follow != nil {
+		user.Reactions = append(user.Reactions, &bridgev2.BackfillReaction{Sender: me, EmojiID: emojiIDFollow, Emoji: emojiFollow})
 	}
 	return &simplevent.ReactionSync{
 		EventMeta:     simplevent.EventMeta{Type: bridgev2.RemoteEventReactionSync, PortalKey: key, Sender: me},
@@ -196,7 +206,7 @@ func (c *MastodonClient) handleExistingStatus(
 			ConvertEditFunc: c.convertStatusEdit,
 		})
 	}
-	if sync := c.ownReactionSync(portal.PortalKey, existing[0].ID, orig); sync != nil {
+	if sync := c.ownReactionSync(ctx, portal.PortalKey, existing[0].ID, orig); sync != nil {
 		res.SubEvents = append(res.SubEvents, sync)
 	}
 	return res, nil
