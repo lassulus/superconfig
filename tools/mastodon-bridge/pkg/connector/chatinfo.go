@@ -27,7 +27,7 @@ func (c *MastodonClient) chatInfo(portalID networkid.PortalID) *bridgev2.ChatInf
 	switch portalID {
 	case portalTimeline:
 		info.Name = ptr.Ptr("Mastodon timeline")
-		info.Topic = ptr.Ptr("Home timeline of " + me + ". 👍 likes, 🔁 boosts, a reply is published as a reply. \"post <text>\" publishes a new post, \"follow @user@server\" and \"unfollow @user@server\" change who is shown here.")
+		info.Topic = ptr.Ptr("Home timeline of " + me + ". 👍 likes, 🔁 boosts, ➕ follows the author, a reply is published as a reply. \"post <text>\" publishes a new post, \"follow @user@server\" and \"unfollow @user@server\" change who is shown here.")
 	case portalPosts:
 		info.Name = ptr.Ptr("Mastodon posts")
 		info.Topic = ptr.Ptr("Every message here is PUBLISHED on Mastodon as a post of " + me + " with its default visibility. Posts from other apps show up here too.")
@@ -104,14 +104,14 @@ func (mc *MastodonConnector) GetCapabilities() *bridgev2.NetworkGeneralCapabilit
 }
 
 func (mc *MastodonConnector) GetBridgeInfoVersion() (info, capabilities int) {
-	return 1, 1
+	return 1, 2
 }
 
 // GetCapabilities describes what a post can be, with the limits of the
 // user's server.
 func (c *MastodonClient) GetCapabilities(ctx context.Context, portal *bridgev2.Portal) *event.RoomFeatures {
 	caps := &event.RoomFeatures{
-		ID: "de.lassul.mastodon.capabilities.2026_12_26",
+		ID: "de.lassul.mastodon.capabilities.2026_12_30",
 		Formatting: event.FormattingFeatureMap{
 			event.FmtUserLink:   event.CapLevelFullySupported,
 			event.FmtInlineLink: event.CapLevelPartialSupport,
@@ -121,7 +121,7 @@ func (c *MastodonClient) GetCapabilities(ctx context.Context, portal *bridgev2.P
 		Edit:             event.CapLevelFullySupported,
 		Delete:           event.CapLevelFullySupported,
 		Reaction:         event.CapLevelFullySupported,
-		AllowedReactions: []string{emojiFavourite, emojiReblog},
+		AllowedReactions: []string{emojiFavourite, emojiReblog, emojiFollow},
 	}
 	instance := c.instance.Load()
 	if instance == nil {
