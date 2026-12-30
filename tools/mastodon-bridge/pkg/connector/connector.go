@@ -31,7 +31,7 @@ func (mc *MastodonConnector) GetName() bridgev2.BridgeName {
 
 func (mc *MastodonConnector) Init(bridge *bridgev2.Bridge) {
 	mc.Bridge = bridge
-	bridge.Commands.(*commands.Processor).AddHandlers(cmdFollow, cmdUnfollow)
+	bridge.Commands.(*commands.Processor).AddHandlers(cmdFollow, cmdUnfollow, cmdPost)
 }
 
 func (mc *MastodonConnector) Start(ctx context.Context) error {
@@ -93,4 +93,6 @@ type MessageMetadata struct {
 	EditedAt time.Time `json:"edited_at,omitzero"`
 	// mentions the bridge put before the text the user wrote, kept on edits
 	Prefix string `json:"prefix,omitempty"`
+	// the Matrix message is "post <text>", edits of it start with that too
+	PostCommand bool `json:"post_command,omitempty"`
 }

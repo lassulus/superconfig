@@ -92,6 +92,9 @@ func TestToMastodonText(t *testing.T) {
 	if got != want {
 		t.Errorf("got %q\nwant %q", got, want)
 	}
+	if got = toMastodonText("ignored", `hi <a href="mailto:bob@example.social">@bob@example.social</a>`, true, pill); got != "hi @bob@example.social" {
+		t.Errorf("linked handle: %q", got)
+	}
 	if got = toMastodonText("  plain @bob  ", "", false, pill); got != "plain @bob" {
 		t.Errorf("plain: %q", got)
 	}

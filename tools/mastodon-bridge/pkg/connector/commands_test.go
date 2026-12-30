@@ -81,6 +81,21 @@ func TestFollow(t *testing.T) {
 	}
 }
 
+func TestSplitCommand(t *testing.T) {
+	for text, want := range map[string][2]string{
+		"post hello  world":   {"post", "hello  world"},
+		"Post Post Malone":    {"post", "Post Malone"},
+		"post\nline\n\nother": {"post", "line\n\nother"},
+		"post":                {"post", ""},
+		"posting a lot":       {"posting", "a lot"},
+		"":                    {"", ""},
+	} {
+		if command, rest := splitCommand(text); command != want[0] || rest != want[1] {
+			t.Errorf("splitCommand(%q) = %q, %q, want %q", text, command, rest, want)
+		}
+	}
+}
+
 func TestLoginAgainKeepsPosition(t *testing.T) {
 	meta := &UserLoginMetadata{Token: "old", HomeSince: "5", NotifSince: "6", Synced: true}
 	meta.CopyFrom(&UserLoginMetadata{Token: "new", ClientID: "app"})

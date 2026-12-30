@@ -261,7 +261,8 @@ func toMastodonText(body, formattedBody string, isHTML bool, pill func(mxid id.U
 			return format.DefaultPillConverter(displayname, mxid, eventID, ctx)
 		},
 		LinkConverter: func(text, href string, ctx format.Context) string {
-			if text == href || strings.TrimPrefix(href, "mailto:") == text {
+			// clients also take @user@domain for a mail address
+			if text == href || strings.TrimPrefix(href, "mailto:") == strings.TrimPrefix(text, "@") {
 				return text
 			}
 			return fmt.Sprintf("%s (%s)", text, href)
