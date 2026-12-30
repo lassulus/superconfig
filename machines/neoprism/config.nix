@@ -148,6 +148,9 @@
     # merge queue for Gitea, its CI is nixbot
     ../../configs/services/gitea-mq
 
+    # Lightning wallet
+    ../../configs/services/phoenixd
+
     # Mastodon (mastodier.ulus.io)
     ../../configs/services/mastodon
 
