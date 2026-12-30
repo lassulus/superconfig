@@ -21,11 +21,11 @@ rustPlatform.buildRustPackage {
 
   src = fetchgit {
     url = "https://tangled.org/tangled.org/core";
-    rev = "292e61b8136a15ab249c36b90ebb97f3c80f84d2";
-    hash = "sha256-MVlmHx1wV4w+xCM8uFCWy/n+UFCHq0QLwlHhCshqQwg=";
+    rev = "ecd3fb6347204ac0877ee3e128e63a0600aad2d6";
+    hash = "sha256-FC0i4AXJXHDZh7C+4ro0Fbm/F0+GmiS9UAR5q67+yDA=";
   };
 
-  cargoHash = "sha256-tdZRTNKYVOWoHPzb+QUWw5jqKqfnXyr8sAVvvdZNG3k=";
+  cargoHash = "sha256-pa8LcJeV8/tR+0CND8ThfcnOGCebhsSYu2acNr8tFFk=";
   nativeBuildInputs = [
     cmake
     perl
