@@ -5,6 +5,8 @@
 # cache.lassul.us. On the phone:
 #   droid-nix switch --flake github:lassulus/superconfig#massulus
 {
+  config,
+  lib,
   pkgs,
   ...
 }:
@@ -71,5 +73,22 @@
     setup-storage.enable = true;
     wake-lock.enable = true;
     wake-unlock.enable = true;
+    bluetooth-serial.enable = true;
   };
+
+  # The label printer (Phomemo M220, paired with the phone) on port 9100 for
+  # retiolum, see tools/label. Once it listens, further starts fail to bind.
+  # -t: seconds the printer has for the rest of a job after its last byte.
+  environment.loginHook =
+    lib.concatMapStrings
+      (listen: ''
+        ${pkgs.util-linux}/bin/setsid --fork ${lib.getExe pkgs.socat} -t 10 \
+          ${listen},fork,reuseaddr \
+          EXEC:"${config.user.home}/.nix-profile/bin/droid-nix-bluetooth-serial 6C\:F9\:65\:F8\:A9\:44",stderr \
+          </dev/null >/dev/null 2>&1 || true
+      '')
+      [
+        "TCP4-LISTEN:9100,range=10.243.0.0/16"
+        "TCP6-LISTEN:9100,ipv6only,range=[42::]/16"
+      ];
 }

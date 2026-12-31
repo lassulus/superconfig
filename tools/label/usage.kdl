@@ -1,0 +1,11 @@
+bin "label"
+about "Print text, QR codes and images on the label printer"
+
+flag "-q --qr <data>" help="QR code left of the text"
+flag "-i --image <file>" help="Print an image instead of text"
+flag "-s --size <size>" help="Label size in mm (default: 40x30)"
+flag "-n --copies <n>" help="Number of labels (default: 1)"
+flag "-p --preview <png>" help="Write the label to a PNG instead of printing it"
+flag "-H --host <host>" help="Host that passes on to the printer (default: massulus.r)"
+flag "-h --help" help="Show help message"
+arg "[text]..." help="Text of the label"
